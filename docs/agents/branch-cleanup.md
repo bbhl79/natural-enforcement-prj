@@ -27,10 +27,13 @@ worktree」这一窄用途能力，**不**提供 worktree 创建、切换或通�
   判定后并发新增提交即删除失败，不强删）；删除前再核 tip 仍为判定基准，关闭
   判定→删除 TOCTOU。命令面不暴露任何跳过闸门的旗标。「不得强制删除」指无用户
   可见的强制路径。
-- **活跃运行保护（绝不强拆）**：目标 worktree 持活跃 `stack-<wt>` 排他锁或共享
-  租约即拒绝（exit 6）。gitignored 的 `.devenv-state`（锁/租约槽、凭据、快照绑定）
-  对 `git status --porcelain` 不可见，故按锁/租约持有者存活独立判定——清理是写者，
-  不在测试/构建运行中途拆掉其 worktree（Spec §4 栈使用租约语义）。
+- **活跃运行保护（绝不强拆）**：目标 worktree 持任一活跃 per-worktree 排他锁
+  （`stack`/`migrate`/`gen`/`e2e-image`/`e2e-admit`/`e2e-owner-*`）或共享租约
+  （`stack.lease`）即拒绝（exit 6）。gitignored 的 `.devenv-state`（锁/租约槽、凭据、
+  快照绑定）对 `git status --porcelain` 不可见，故按锁/租约持有者存活独立判定
+  （复用 `lock_is_stale` 宽限口径）——清理是写者，不在测试/构建/生成运行中途拆掉其
+  worktree（Spec §4 栈使用租约语义）。`git worktree lock` 状态的 worktree 与主工作树
+  检出分支同样在 dry-run 即前置拒绝（判定一致）。
 - **豁免与恒拒**：`prototype/*` 留档分支豁免（exit 4，归档分支不清理）；
   `dev`/`main`/当前检出分支恒拒（exit 4）。
 - **默认 dry-run**：不带 `--apply` 只报告判定（可清理 exit 0 / 拒绝 exit 4），不删除；

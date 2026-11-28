@@ -1117,6 +1117,7 @@ cmd_branch_protection() {
 bc_fail_apply() {
   local rc="$1"; shift
   warn "$*"
+  ev bc.reason text="$*"
   final failed "$rc" branch="${branch:-}" reasons=1 pr="${BC_PR_NUMBER:-}" merged_head="${BC_MERGED_HEAD:-}"
   exit "$rc"
 }

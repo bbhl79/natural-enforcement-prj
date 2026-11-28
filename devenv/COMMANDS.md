@@ -76,7 +76,8 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
   git `-d` 不识别 squash 故不用 `branch -d`；ref 在判定后变动即删除失败，不强删）。
   默认 dry-run，`--apply` 才删除。`prototype/*` 豁免、`dev`/`main`/当前检出分支恒拒（exit 4）。
 - **并发语义**：branch-cleanup 不触引擎/运行栈，不持栈锁；但清理是写者——目标
-  worktree 持活跃 `stack-<wt>` 排他锁或共享租约（gitignored `.devenv-state` 对
+  worktree 持任一活跃 per-worktree 锁/租约（stack/migrate/gen/e2e-image/e2e-admit/
+  e2e-owner-*/stack.lease；gitignored `.devenv-state` 对
   `git status` 不可见，独立按锁/租约持有者存活判定）即拒绝（exit 6，绝不强拆）。
   删除前再核 tip 仍为判定基准，关闭判定→删除 TOCTOU。
 - **fail closed**：PR 查询失败 / 合入 head 不在本地对象库 → exit 3，不删除。
@@ -280,7 +281,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 | explore 启动/运行所有权 | e2e-owner-<wt>-<runid>（排他，per-run-id，创建资源前取得 → 回收结束释放）；e2e-admit-<wt>（短临界区） | 同 run id 的第二个进程在启动窗口等待/exit 6，绝不进入清理路径破坏对方尚未启动的资源；admission 锁串行化「取得所有权 → 计数 → 登记」，并发计数含启动中预留名额；锁名与容器 worktree 标签含 worktree 后缀，跨 worktree 同名显式 run id 互不误判 |
 | build / gen 触发的 lockgen | lockgen（机器级） | 跨 worktree 互斥（共享标签/容器清理）；冲突等待或 exit 6（重跑即续） |
 | 只读（ps/logs/status/images/doctor/gen evidence/e2e runs/e2e logs/branch-protection） | 无 | 任意并发（gen evidence 只读绑定镜像内的证据文件，不重建、不触栈；e2e logs 只读容器日志；branch-protection 只读 GitHub） |
-| branch-cleanup（本地 git 写：删 worktree/分支） | 无（不持栈锁） | 不触引擎/运行栈；但目标 worktree 持活跃 stack-<wt> 锁/租约即拒（exit 6，绝不强拆）；删除前再核 tip + 原子 compare-and-delete 关闭判定→删除 TOCTOU；与同分支并发写互斥由原子删除兜底 |
+| branch-cleanup（本地 git 写：删 worktree/分支） | 无（不持栈锁） | 不触引擎/运行栈；但目标 worktree 持任一活跃 per-worktree 锁/租约（stack/migrate/gen/e2e-image/e2e-admit/e2e-owner-*/stack.lease）即拒（exit 6，绝不强拆）；删除前再核 busy+tip + 原子 compare-and-delete 关闭判定→删除 TOCTOU；与同分支并发写互斥由原子删除兜底 |
 | exec / shell（透传调试） | 无 | 交互时长无界，不持租约；需要稳定环境时先结束调试再拆栈 |
 
 ### 栈使用租约（#61）

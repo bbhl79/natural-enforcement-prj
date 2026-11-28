@@ -84,6 +84,11 @@ bc_worktree_is_locked() {
   return 1
 }
 
+# bc_main_worktree → stdout 主工作树路径（worktree list porcelain 首个条目）。
+bc_main_worktree() {
+  git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}'
+}
+
 # bc_find_merged_pr <branch> → stdout 最近一个已合入 PR 的 JSON。
 # rc：0 找到 | 1 无已合入 PR | 3 查询/解析失败（fail closed）。
 bc_find_merged_pr() {
@@ -128,6 +133,12 @@ bc_judge() {
   # ① 未提交文件（检出该分支的 worktree 有未保存改动；含未跟踪文件，不含 gitignored）
   BC_WORKTREE=$(bc_worktree_for "$branch")
   if [[ -n "$BC_WORKTREE" ]]; then
+    # 主工作树：git worktree remove 恒拒（主工作树不可移除）——前置判定，
+    # 保持 dry-run 与 --apply 一致（跨 worktree 清理主工作树检出分支的场景）
+    if [[ "$BC_WORKTREE" == "$(bc_main_worktree)" ]]; then
+      BC_REASONS+=("目标分支检出在主工作树 $BC_WORKTREE——主工作树不可移除，拒绝清理（请先在主工作树切换到 dev）")
+      return 4
+    fi
     # locked worktree（git worktree lock）：worktree remove 必拒——前置判定，
     # 保持 dry-run 与 --apply 一致（不拖到 --apply 才报错）
     if bc_worktree_is_locked "$BC_WORKTREE"; then
