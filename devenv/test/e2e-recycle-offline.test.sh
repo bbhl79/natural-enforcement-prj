@@ -270,6 +270,10 @@ seed_reg() { # <rid> <track> <status> <updatedAtISO> [pinned]
   mkdir -p "$ART/$rid"
   printf '{"stats":{"expected":3,"unexpected":0},"suites":[]}\n' > "$ART/$rid/results.json"
   printf 'artifacts\n' > "$ART/$rid/trace.zip"
+  jq -cn --arg rid "$rid" --arg status "$status" --arg art "$ART/$rid" \
+    '{schemaVersion:1,runId:$rid,track:"explore",status:$status,playwrightExitCode:0,
+      startedAt:"x",finishedAt:"x",resources:{},images:{},artifactsDir:$art,
+      stats:{expected:3,unexpected:0,flaky:0,skipped:0},pin:null}' > "$ART/$rid/run.json"
   # mock 引擎台账：该 run 的数据环境真实存在（供回收删除 / 孤儿枚举）
   grep -qx "$db" "$STATE/dbs.txt" || printf '%s\n' "$db" >> "$STATE/dbs.txt"
   grep -qx "$bucket" "$STATE/buckets.txt" || printf '%s\n' "$bucket" >> "$STATE/buckets.txt"
@@ -277,6 +281,13 @@ seed_reg() { # <rid> <track> <status> <updatedAtISO> [pinned]
 }
 
 echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
+
+# 全局沙箱时钟（所有 run 同一「现在」，避免跨节时间跳变使早先钉住意外超期）
+NOW=1800000000
+export DEVENV_E2E_NOW="$NOW"
+NOW_ISO="$(date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ)"
+AGED_ISO="$(date -u -d "@$((NOW - 8 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+FRESH_ISO="$(date -u -d "@$((NOW - 1 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
 
 # ---------------------------------------------------------------------------
 # R1 explore run 默认钉住：数据环境 + 产物豁免；停计算容器但不删数据
@@ -323,10 +334,6 @@ fi
 # R2 窗口清理：到期且未钉住 run 的资源 + 产物在 explore 启动时机会式清理；
 #    窗口内 run 与钉住 run 保留；开发库/开发 bucket 永不进候选集
 # ---------------------------------------------------------------------------
-NOW=1800000000
-export DEVENV_E2E_NOW="$NOW"
-AGED_ISO="$(date -u -d "@$((NOW - 8 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
-FRESH_ISO="$(date -u -d "@$((NOW - 1 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
 seed_reg aged-a1 explore ok "$AGED_ISO" false
 seed_reg fresh-a1 explore ok "$FRESH_ISO" false
 seed_reg pinned-aged-a1 explore ok "$AGED_ISO" true
@@ -361,12 +368,10 @@ if grep -q 'DROP DATABASE IF EXISTS "natural_enforcement_dev"' "$STATE/calls.log
 else
   pass "R2 开发库无 DROP 命令（最坏情况实证；-d 连接目标不算删除候选）"
 fi
-unset DEVENV_E2E_NOW
 
 # ---------------------------------------------------------------------------
 # R3 删除双条件 WARN 分支：篡改记录（缺 e2e 前缀/派生名不符）+ 孤儿资源（无登记册）
 # ---------------------------------------------------------------------------
-export DEVENV_E2E_NOW="$NOW"
 # (a) 篡改记录：database/bucket 指向开发资源（缺 e2e 前缀）→ 双条件不满足，WARN 不删
 seed_reg tampered-a1 explore ok "$AGED_ISO" false
 jq '.database="natural_enforcement_dev" | .bucket="ne-dev-evidence"' "$REGDIR/tampered-a1.json" > "$REGDIR/t.tmp" && mv "$REGDIR/t.tmp" "$REGDIR/tampered-a1.json"
@@ -393,7 +398,122 @@ grep -qx 'e2e_orphan_x1' "$STATE/dbs.txt" && grep -qx 'e2e-orphan-x1' "$STATE/bu
   && pass "R3 孤儿资源未被删除（库/bucket/产物仍在）" || fail "R3" "孤儿资源被误删"
 grep -qx 'natural_enforcement_dev' "$STATE/dbs.txt" && grep -qx 'ne-dev-evidence' "$STATE/buckets.txt" \
   && pass "R3 开发资源完好" || fail "R3" "开发资源受损"
-unset DEVENV_E2E_NOW
+
+# ---------------------------------------------------------------------------
+# R4 钉住上限：达上限拒绝新 explore（exit 6）+ 待复核清单（零资源创建）
+# ---------------------------------------------------------------------------
+seed_reg cap-p1 explore ok "$NOW_ISO" true
+seed_reg cap-p2 explore ok "$NOW_ISO" true
+: > "$STATE/calls.log"
+run_cmd r4 env E2E_MAX_PINNED_RUNS=2 "$DEVENV" --json explore --run-id cap-new-a1
+[[ "$RC" == 6 ]] && pass "R4 钉住达上限拒绝新 explore exit 6" || fail "R4" "rc=$RC（期望 6）err=$(tail -6 "$SANDBOX/r4.err")"
+if grep -q 'network create' "$STATE/calls.log" || grep -q 'up -d api worker web' "$STATE/calls.log" \
+  || grep -q 'CREATE DATABASE' "$STATE/calls.log"; then
+  fail "R4" "上限拒绝后仍创建资源：$(tail -5 "$STATE/calls.log")"
+else
+  pass "R4 上限拒绝零资源创建"
+fi
+jq -e 'select(.event=="e2e_pins.pending_review") | .count >= 2' "$SANDBOX/r4.out" >/dev/null 2>&1 \
+  && pass "R4 JSONL 待复核清单事件（机器可解析，含全部钉住）" || fail "R4" "缺 pending_review 事件：$(cat "$SANDBOX/r4.out")"
+grep -q 'cap-p1' "$SANDBOX/r4.err" && grep -q 'cap-p2' "$SANDBOX/r4.err" \
+  && pass "R4 人读待复核清单列出钉住 run" || fail "R4" "stderr 缺清单"
+grep -q '上限' "$SANDBOX/r4.err" && pass "R4 拒绝原因说明上限" || fail "R4" "缺上限说明"
+
+# ---------------------------------------------------------------------------
+# R5 到期清单：JSONL 机器可解析、强制显式复核（拒绝新 explore）、到期不自动删
+# ---------------------------------------------------------------------------
+seed_reg due-p1 explore ok "$NOW_ISO" true
+PAST_ISO="$(date -u -d "@$((NOW - 20 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+jq --arg e "$PAST_ISO" '.pin.expires=$e' "$REGDIR/due-p1.json" > "$REGDIR/d.tmp" && mv "$REGDIR/d.tmp" "$REGDIR/due-p1.json"
+: > "$STATE/calls.log"
+run_cmd r5 env E2E_MAX_PINNED_RUNS=50 "$DEVENV" --json explore --run-id due-new-a1
+[[ "$RC" == 6 ]] && pass "R5 钉住超期强制复核拒绝新 explore exit 6" || fail "R5" "rc=$RC（期望 6）err=$(tail -6 "$SANDBOX/r5.err")"
+if jq -e 'select(.event=="e2e_pins.due") | .count >= 1 and (.pins | any(.runId=="due-p1" and .overdue==true))' "$SANDBOX/r5.out" >/dev/null 2>&1; then
+  pass "R5 JSONL 到期清单事件（machine-parseable，overdue 标记 + runId）"
+else
+  fail "R5" "缺到期清单事件：$(cat "$SANDBOX/r5.out")"
+fi
+# 到期不自动删除：钉住 run 数据 + 产物 + pin 状态仍在
+[[ "$(jq -r '.pin.pinned' "$REGDIR/due-p1.json")" == "true" ]] && [[ -d "$ART/due-p1" ]] \
+  && grep -qx 'e2e_due_p1' "$STATE/dbs.txt" \
+  && pass "R5 到期不自动删除（pin/数据/产物保留）" || fail "R5" "到期 run 被自动删除"
+if grep -q 'DROP DATABASE IF EXISTS "e2e_due_p1"' "$STATE/calls.log"; then
+  fail "R5" "到期 run 数据被删"
+else
+  pass "R5 到期 run 无 DROP 命令"
+fi
+# 续钉（记原因）解除到期 → 新 explore 放行
+run_cmd r5repin "$DEVENV" e2e pin due-p1 --reason "取证仍在进行"
+[[ "$RC" == 0 ]] && pass "R5 续钉 exit 0" || fail "R5repin" "rc=$RC err=$(tail -6 "$SANDBOX/r5repin.err")"
+[[ "$(jq -r '.pin.pinned' "$REGDIR/due-p1.json")" == "true" ]] \
+  && [[ "$(jq -r '.pin.reason' "$REGDIR/due-p1.json")" == "取证仍在进行" ]] \
+  && pass "R5 续钉记原因 + 仍钉住" || fail "R5repin" "pin 状态：$(jq -c '.pin' "$REGDIR/due-p1.json")"
+run_cmd r5after env E2E_MAX_PINNED_RUNS=50 "$DEVENV" explore --run-id due-after-a1
+[[ "$RC" == 0 ]] && pass "R5 续钉后到期解除，新 explore 放行" || fail "R5after" "rc=$RC err=$(tail -6 "$SANDBOX/r5after.err")"
+
+# ---------------------------------------------------------------------------
+# R6 解钉：发现全部过门禁登记（关联核对）/ 显式放弃（记原因）/ 绿跑空发现
+# ---------------------------------------------------------------------------
+mkdir -p "$MINI/apps/e2e/defects"
+# 关联且过门禁登记的缺陷记录（evidence 指向 reg-p1 产物）
+jq -cn --arg uri ".artifacts/e2e/reg-p1/results.json" \
+  '{schemaVersion:1,id:"DEF-9001",status:"reported",engine:"fast-check",layer:"api",severity:"low",
+    title:"t",summary:"s",charter:"c",suspectedArea:"a",discoveredAt:"x",discoveredBy:"y",sanitized:true,
+    evidence:[{type:"json-report",uri:$uri}],
+    reproducibility:{kind:"external-state",replayCommand:"node x.mjs",gate:{attempts:3,keySpaces:["reg-p1"],allFailed:true}}}' \
+  > "$MINI/apps/e2e/defects/DEF-9001.json"
+seed_reg reg-p1 explore failed "$NOW_ISO" true
+jq '.stats.unexpected=1 | .status="failed"' "$ART/reg-p1/run.json" > "$ART/reg-p1/r.tmp" && mv "$ART/reg-p1/r.tmp" "$ART/reg-p1/run.json"
+run_cmd r6a "$DEVENV" e2e unpin reg-p1
+[[ "$RC" == 0 ]] && pass "R6 发现已登记 → 解钉 exit 0" || fail "R6a" "rc=$RC err=$(tail -6 "$SANDBOX/r6a.err")"
+[[ "$(jq -r '.pin.pinned' "$REGDIR/reg-p1.json")" == "false" ]] \
+  && [[ "$(jq -r '.pin.unpinReason' "$REGDIR/reg-p1.json")" == *"findings-registered"* ]] \
+  && [[ "$(jq -r '.pin.registeredDefects[0]' "$REGDIR/reg-p1.json")" == "DEF-9001" ]] \
+  && pass "R6 解钉记原因 + 关联缺陷 ID（登记册可查）" || fail "R6a" "pin：$(jq -c '.pin' "$REGDIR/reg-p1.json")"
+# 解钉后转入窗口（updatedAt 重置）：到期清理可回收
+[[ "$(jq -r '.status' "$REGDIR/reg-p1.json")" == "failed" ]] && pass "R6 解钉不改 run 状态（仅 pin）" || fail "R6a" "状态被改"
+# 有发现但无关联登记 → 拒绝解钉（exit 8）
+seed_reg unreg-p1 explore failed "$NOW_ISO" true
+jq '.stats.unexpected=2 | .status="failed"' "$ART/unreg-p1/run.json" > "$ART/unreg-p1/r.tmp" && mv "$ART/unreg-p1/r.tmp" "$ART/unreg-p1/run.json"
+run_cmd r6b "$DEVENV" e2e unpin unreg-p1
+[[ "$RC" == 8 ]] && pass "R6 有发现未登记 → 拒绝解钉 exit 8" || fail "R6b" "rc=$RC（期望 8）"
+# 显式放弃（记原因）总是可用
+run_cmd r6c "$DEVENV" e2e unpin unreg-p1 --abandon --reason "误报，环境故障非缺陷"
+[[ "$RC" == 0 ]] && pass "R6 显式放弃解钉 exit 0" || fail "R6c" "rc=$RC err=$(tail -6 "$SANDBOX/r6c.err")"
+[[ "$(jq -r '.pin.abandoned.reason' "$REGDIR/unreg-p1.json")" == "误报，环境故障非缺陷" ]] \
+  && [[ "$(jq -r '.pin.pinned' "$REGDIR/unreg-p1.json")" == "false" ]] \
+  && pass "R6 放弃记原因入登记册" || fail "R6c" "abandoned：$(jq -c '.pin.abandoned' "$REGDIR/unreg-p1.json")"
+# 放弃缺原因 → exit 2
+seed_reg abandon-noreason explore failed "$NOW_ISO" true
+run_cmd r6d "$DEVENV" e2e unpin abandon-noreason --abandon
+[[ "$RC" == 2 ]] && pass "R6 显式放弃缺 --reason → exit 2" || fail "R6d" "rc=$RC（期望 2）"
+# 绿跑无发现 → 空发现解钉
+seed_reg green-p1 explore ok "$NOW_ISO" true
+run_cmd r6e "$DEVENV" e2e unpin green-p1
+[[ "$RC" == 0 ]] && [[ "$(jq -r '.pin.unpinReason' "$REGDIR/green-p1.json")" == *"no-findings"* ]] \
+  && pass "R6 绿跑无发现 → 解钉（no-findings）" || fail "R6e" "rc=$RC reason=$(jq -r '.pin.unpinReason' "$REGDIR/green-p1.json")"
+# 已解钉再解钉 → exit 8
+run_cmd r6f "$DEVENV" e2e unpin green-p1
+[[ "$RC" == 8 ]] && pass "R6 已解钉重复解钉 → exit 8" || fail "R6f" "rc=$RC（期望 8）"
+
+# ---------------------------------------------------------------------------
+# R7 钉住清单查询（原因 + 时长）+ e2e runs 含 pin 状态
+# ---------------------------------------------------------------------------
+seed_reg query-p1 explore ok "$NOW_ISO" true
+run_cmd r7 "$DEVENV" --json e2e pins
+if [[ "$RC" == 0 ]] && jq -e '.subcommand=="pins" and (.pins | any(.runId=="query-p1" and (.reason|length>0) and (.durationSeconds>=0)))' "$SANDBOX/r7.out" >/dev/null 2>&1; then
+  pass "R7 e2e pins 查询 JSON（原因 + 时长 + 到期标记）"
+else
+  fail "R7" "rc=$RC out=$(cat "$SANDBOX/r7.out")"
+fi
+jq -e '.cap >= 1 and .pinnedCount >= 1' "$SANDBOX/r7.out" >/dev/null 2>&1 \
+  && pass "R7 pins 终值含上限与钉住计数" || fail "R7" "缺 cap/count"
+run_cmd r7runs "$DEVENV" --json e2e runs
+jq -e '.runs | any(.runId=="query-p1" and .pin.pinned==true)' "$SANDBOX/r7runs.out" >/dev/null 2>&1 \
+  && pass "R7 e2e runs JSON 含 pin 状态（向后兼容增量）" || fail "R7runs" "runs 缺 pin"
+run_cmd r7human "$DEVENV" e2e pins
+grep -q 'query-p1' "$SANDBOX/r7human.err" && grep -q '原因=' "$SANDBOX/r7human.err" \
+  && pass "R7 人读钉住清单（原因 + 时长，stderr）" || fail "R7human" "缺人读清单"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

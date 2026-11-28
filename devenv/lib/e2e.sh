@@ -448,6 +448,10 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   [[ -n "$rid" ]] || rid="exp-${WT_SUFFIX}-$(date +%s)-${RANDOM}"
   e2e_run_id_validate "$rid"
 
+  # 钉住门（#113，Spec-e2e §12）：超期强制复核 / 达上限 → 拒绝新 explore（exit 6）+ 清单。
+  # 纯登记册读，在创建任何资源前调用（拒绝即零资源）。
+  e2e_pin_gate_explore
+
   # 栈使用租约（#61）：run 全生命周期持共享租约；down/restart/migrate 排他意图
   # 等待或 exit 6，不会在 run 中途拆栈/迁移。
   lease_acquire "stack-$WT_SUFFIX" 120
@@ -557,12 +561,13 @@ cmd_e2e_runs() { # 运行登记册 + live 状态（只读）
     printf '  无\n' >&2
     return 0
   fi
-  local row rid live
+  local row rid live pin
   while IFS= read -r row; do
     rid="$(jq -r '.runId' <<<"$row")"
     if e2e_run_live "$rid"; then live=yes; else live=no; fi
-    printf '  %-40s status=%-7s live=%-3s db=%-28s bucket=%-30s queue=%s\n' \
-      "$rid" "$(jq -r '.status' <<<"$row")" "$live" \
+    if [[ "$(jq -r '.pin.pinned // false' <<<"$row")" == "true" ]]; then pin=yes; else pin=no; fi
+    printf '  %-40s status=%-9s live=%-3s pin=%-3s db=%-28s bucket=%-30s queue=%s\n' \
+      "$rid" "$(jq -r '.status' <<<"$row")" "$live" "$pin" \
       "$(jq -r '.database' <<<"$row")" "$(jq -r '.bucket' <<<"$row")" \
       "$(jq -r '.queue' <<<"$row")" >&2
   done < <(jq -c '.[]' <<<"$runs")
@@ -595,7 +600,7 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
 
 cmd_e2e() {
   local sub="${1:-}"
-  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report> ..."
+  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|pins|pin|unpin|recycle> ..."
   shift
   case "$sub" in
     build) cmd_e2e_build "$@" ;;
@@ -608,6 +613,11 @@ cmd_e2e() {
     replay)   cmd_e2e_replay "$@" ;;
     # 实测复现门禁与登记（#109；编排在 lib/e2e-report.sh）
     report)   cmd_e2e_report "$@" ;;
-    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report）" ;;
+    # 回收窗口与钉住（#113；编排在 lib/e2e-recycle.sh）
+    pins)     cmd_e2e_pins "$@" ;;
+    pin)      cmd_e2e_pin "$@" ;;
+    unpin)    cmd_e2e_unpin "$@" ;;
+    recycle)  cmd_e2e_recycle "$@" ;;
+    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | pins | pin | unpin | recycle）" ;;
   esac
 }
