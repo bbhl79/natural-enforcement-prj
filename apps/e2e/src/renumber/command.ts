@@ -102,42 +102,44 @@ export function cmdRenumber(args: string[], root: string, sink: OpSink): number 
       return out
     }
 
-    // spec/draft/replay 改名改引用（W 新名在前，D 旧名在后）
+    // spec/draft/replay 改名改引用（W 新名在前，D 旧名在后；路径不变时只 W 不 D）
     for (const rel of tree.reproSpecs.get(e.oldId) ?? []) {
       const c = readIfExists(tree, rel)
+      const newRel = specRel(newId)
       if (c !== undefined) {
-        const newRel = specRel(newId)
         emit(sink, { op: 'W', path: newRel, content: rewrite(c).replace(/defect:\s*DEF-\d{4}/, `defect: ${newId}`) })
         const list = newReproSpecs.get(newId) ?? []
         list.push(newRel)
         newReproSpecs.set(newId, list)
       }
-      emit(sink, { op: 'D', path: rel })
+      if (rel !== newRel) emit(sink, { op: 'D', path: rel })
     }
     for (const rel of tree.draftSpecs.get(e.oldId) ?? []) {
       const c = readIfExists(tree, rel)
+      const newRel = draftRel(newId)
       if (c !== undefined) {
-        const newRel = draftRel(newId)
         emit(sink, { op: 'W', path: newRel, content: rewrite(c).replace(/defect:\s*DEF-\d{4}/, `defect: ${newId}`) })
         const list = newDraftSpecs.get(newId) ?? []
         list.push(newRel)
         newDraftSpecs.set(newId, list)
       }
-      emit(sink, { op: 'D', path: rel })
+      if (rel !== newRel) emit(sink, { op: 'D', path: rel })
     }
     const replayOld = replayRel(e.oldId)
+    const replayNew = replayRel(newId)
     const replayContent = readIfExists(tree, replayOld)
     if (replayContent !== undefined) {
-      emit(sink, { op: 'W', path: replayRel(newId), content: rewrite(replayContent) })
+      emit(sink, { op: 'W', path: replayNew, content: rewrite(replayContent) })
       newReplayScripts.add(`${newId}.mjs`)
     }
-    if (tree.replayScripts.has(`${e.oldId}.mjs`)) emit(sink, { op: 'D', path: replayOld })
+    if (tree.replayScripts.has(`${e.oldId}.mjs`) && replayOld !== replayNew) emit(sink, { op: 'D', path: replayOld })
 
-    // 记录 JSON：id 字段同步 + 内容引用改写
+    // 记录 JSON：id 字段同步 + 内容引用改写（路径不变时只 W 不 D）
     const newRecord: DefectRecord = { ...e.record, id: newId }
     const newJson = `${JSON.stringify(newRecord, null, 2)}\n`
-    emit(sink, { op: 'W', path: defectJsonRel(newId), content: rewrite(newJson) })
-    emit(sink, { op: 'D', path: e.file })
+    const newFile = defectJsonRel(newId)
+    emit(sink, { op: 'W', path: newFile, content: rewrite(newJson) })
+    if (newFile !== e.file) emit(sink, { op: 'D', path: e.file })
     renumbered.set(newId, { file: defectJsonRel(newId), record: newRecord })
     human(sink, `${e.oldId} → ${newId}${e.record.id !== e.oldId ? `（record.id ${e.record.id} 失配已修正）` : ''}`)
   }
