@@ -14,6 +14,7 @@ import { nextDefectId, type NextDefectId } from './numbering.js'
 import { emit, end, human, type OpSink } from './ops.js'
 import { REGISTRY_FILE, rebuildRegistry, registryDrifted } from './registry.js'
 import { extractPropertyFinding, normalizeReportFinding } from './report/finding.js'
+import { cmdGraduate } from './graduate/command.js'
 import { judgeGate, GateRoundInputSchema } from './report/gate.js'
 import { buildReportRecord, resolveReplayCommand } from './report/record.js'
 import { compareSignatureSet } from './signature/compare.js'
@@ -35,7 +36,11 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
                               从 Playwright results.json 提取属性发现（stdin；#107 附件）
   report plan                 登记计划（stdin {finding,remoteMax?}；取号 + 门禁下限 + 脚本字节）
   report register             实测门禁判定 + 登记（stdin {finding,id,gate,remoteMax?}）
-                              门禁不过 → END error 8 零 op；过 → 记录 + 脚本 + 缓存同一事务`
+                              门禁不过 → END error 8 零 op；过 → 记录 + 脚本 + 缓存同一事务
+  graduate transcribe <ID> [--fixed]
+                              毕业转写（只读）：状态机预检 + 转写 → 数据线 + V 校验载荷
+  graduate judge              真跑判定（stdin {results,expect,…}；两方向核对证据真实执行）
+  graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）`
 
 function usage(sink: OpSink): number {
   human(sink, USAGE)
@@ -454,6 +459,8 @@ export function runCli(argv: string[], sink: OpSink, readStdin: StdinReader = re
       return cmdSignature(args.slice(1), sink, readStdin)
     case 'report':
       return cmdReport(args.slice(1), root, sink, readStdin)
+    case 'graduate':
+      return cmdGraduate(args.slice(1), root, sink, readStdin)
     default:
       return usage(sink)
   }

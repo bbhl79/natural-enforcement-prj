@@ -104,7 +104,7 @@ describe('judgeVerifyRun — expect=fail（未修必须失败）', () => {
     expect(v.verdict).toBe('not-executed')
   })
   it('断言弱化（expected 标记 ≠ 派生期望 400）→ assertion-mismatch', () => {
-    const v = judgeVerifyRun({ ...failInput, results: results({ errorMessage: 'expect(received).toBe(expected)\n\nExpected: 400\nReceived: 201', expectStatus: 400 }) })
+    const v = judgeVerifyRun({ ...failInput, results: results({ errorMessage: 'expect(received).toBe(expected)\n\nExpected: 400\nReceived: 201' }) })
     expect(v.ok).toBe(true) // 一致时过
     const weakened = judgeVerifyRun({ ...failInput, expectStatus: 422, results: results() })
     expect(weakened.ok).toBe(false)

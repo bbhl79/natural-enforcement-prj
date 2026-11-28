@@ -142,9 +142,15 @@ function marker(sig: FailureSignature, key: string): string | null {
   return sig.semanticMarkers.find((m) => m.key === key)?.value ?? null
 }
 
-/** 回执核对：请求真发出且方法/路径与反例一致（断言真实行使被测路径的必要证据） */
-function receiptExecutes(receipt: ExecutionReceipt | null, request: { method: string; path: string }): boolean {
-  return receipt !== null && receipt.requestSent === true && receipt.method === request.method && receipt.path === request.path
+/**
+ * 回执核对：请求真发出（断言真实行使被测路径的必要证据）。机械转写另核方法/路径
+ * 与反例一致；草稿转正的请求事实非机械可知（method/path 传空）→ 只核回执在场 +
+ * requestSent + 观测 status（fail 方向仍与签名 actual 标记交叉核对）。
+ */
+function receiptExecutes(receipt: ExecutionReceipt | null, request: { method: string; path: string }): receipt is ExecutionReceipt {
+  if (receipt === null || receipt.requestSent !== true) return false
+  if (request.method === '' && request.path === '') return true
+  return receipt.method === request.method && receipt.path === request.path
 }
 
 /**

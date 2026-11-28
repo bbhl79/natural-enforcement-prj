@@ -125,7 +125,7 @@ describe('transcribeMechanical（反例 → API 复现用例）', () => {
     expect(countFailLines(spec)).toBe(1)
     expect(spec).toContain('request.post("/enforcement-points"')
     expect(spec).toContain(`data: ${JSON.stringify({ name: ' ', lat: 23.1291, lng: 113.2644 })}`)
-    expect(spec).toContain("testInfo.attach('execution-receipt'")
+    expect(spec).toContain('testInfo.attach("execution-receipt"')
     expect(headerDefectId(spec)).toBe('DEF-0001')
   })
   it('断言由门禁基线签名 http.status.expected 机械派生（400），非裸 <500', () => {
@@ -139,7 +139,7 @@ describe('transcribeMechanical（反例 → API 复现用例）', () => {
     const spec = transcribeMechanical(mechanical, false)
     expect(countFailLines(spec)).toBe(0)
     expect(spec).toContain('.toBe(400)')
-    expect(spec).toContain("testInfo.attach('execution-receipt'")
+    expect(spec).toContain('testInfo.attach("execution-receipt"')
   })
   it('无 http.status.expected 基线标记 → 回落契约安全断言 <500', () => {
     const d: DefectRecord = {
