@@ -379,6 +379,8 @@ cmd_e2e_pin() { # 续钉 / 重新钉住（记原因）：e2e pin <rid> --reason 
   [[ -f "$reg" ]] || die 8 "run 不在登记册：$rid（无登记册记录不得钉住）"
   [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收（资源已删）：$rid——无法钉住"
   e2e_recycle_config_validate
+  # 与回收者串行化（防解钉/续钉写登记册时回收者并发删除同一 run）；不触引擎，不取栈租约
+  lock_acquire "e2e-recycle-$WT_SUFFIX" 60
   local now expires now_iso pinned
   now="$(e2e_now)"; expires=$(( now + E2E_PIN_EXPIRY_DAYS * 86400 )); now_iso="$(e2e_epoch_to_iso "$now")"
   pinned="$(jq -r '.pin.pinned // false' "$reg")"
@@ -417,6 +419,8 @@ cmd_e2e_unpin() { # 解钉：e2e unpin <rid> [--abandon --reason R] [--by WHO]
   [[ -f "$reg" ]] || die 8 "run 不在登记册：$rid"
   [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收：$rid——无需解钉"
   [[ "$(jq -r '.pin.pinned // false' "$reg")" == "true" ]] || die 8 "run 未钉住：$rid（已解钉或本不钉住）"
+  # 与回收者串行化（防解钉写登记册时回收者并发删除同一 run）；不触引擎，不取栈租约
+  lock_acquire "e2e-recycle-$WT_SUFFIX" 60
   local now now_iso unpin_reason defects_json="[]"
   now="$(e2e_now)"; now_iso="$(e2e_epoch_to_iso "$now")"
   if (( abandon )); then
