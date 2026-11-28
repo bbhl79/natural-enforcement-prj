@@ -38,16 +38,16 @@ db_exists() { # <dbname> → 0 存在
 }
 # tools 容器偶发启动慢/竞态：S3 探针带超时 + 重试（最多 3 次），避免单次抖动误判
 TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
-s3_node() { # <node-script> [args...] → stdout（retry 3，每次 timeout 90s）
+s3_node() { # <node-script> [args...] → stdout（retry 4，每次 timeout 90s，退避 3s）
   local script="$1"; shift
   local i out
-  for i in 1 2 3; do
+  for i in 1 2 3 4; do
     if [[ -n "$TIMEOUT_BIN" ]]; then
       out="$("$TIMEOUT_BIN" 90 $DEVENV exec tools -- pnpm --filter @ne/api exec node -e "$script" "$@" 2>/dev/null)" && { printf '%s' "$out"; return 0; }
     else
       out="$($DEVENV exec tools -- pnpm --filter @ne/api exec node -e "$script" "$@" 2>/dev/null)" && { printf '%s' "$out"; return 0; }
     fi
-    sleep 2
+    sleep 3
   done
   return 1
 }
@@ -64,6 +64,7 @@ DB="e2e_$(printf '%s' "$RID" | tr -c 'a-z0-9' '_')"; BU="$RID"
 [[ "$(jq -r '.pin.pinned' "$REG/$RID.json" 2>/dev/null)" == "true" ]] \
   && ok "登记册 pin.pinned=true（explore 默认钉住）" || bad "pin-state" "$(jq -c '.pin' "$REG/$RID.json" 2>/dev/null)"
 db_exists "$DB" && ok "钉住 run 数据库存活过 run 结束回收点（$DB）" || bad "db-survive" "$DB 不存在"
+sleep 8   # compose down 后 podman 网络/DNS 短暂 settling，避免 S3 探针竞态误判
 bucket_exists "$BU" && ok "钉住 run bucket 存活（$BU）" || bad "bucket-survive" "$BU 不存在"
 [[ -f "$ART/$RID/run.json" && -f "$ART/$RID/results.json" ]] \
   && ok "钉住 run 产物保留（run.json + results.json）" || bad "artifacts" "$ART/$RID 缺失"
