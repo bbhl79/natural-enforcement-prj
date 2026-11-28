@@ -369,10 +369,18 @@ REG="$DEVENV_STATE_DIR/e2e-runs/success-a1.json"
   && pass "E3 运行登记册登记 status=ok" || fail "E3" "登记册不符：$(cat "$REG" 2>/dev/null)"
 grep -q "down --remove-orphans -v" "$STATE/calls.log" \
   && grep -q "network disconnect -f $PROJECT-e2e-success-a1-net cid-db" "$STATE/calls.log" \
-  && grep -q 'delete-bucket.js e2e-success-a1' "$STATE/calls.log" \
-  && grep -q 'bull:e2e-success-a1-evidence-processing:\*' "$STATE/calls.log" \
-  && pass "E3 资源回收覆盖容器/网络/库/桶/队列键空间" \
-  || fail "E3" "回收命令不全：$(tail -20 "$STATE/calls.log")"
+  && pass "E3 run 结束停 per-run 计算容器 + 拆 per-run 网络" \
+  || fail "E3" "计算容器停止命令不全：$(tail -20 "$STATE/calls.log")"
+# #113：explore run 默认钉住——数据环境（库/bucket/队列键空间）豁免回收，仅停计算容器
+if grep 'DROP DATABASE IF EXISTS "e2e_success_a1"' "$STATE/calls.log" | grep -vq 'CREATE DATABASE' \
+  || grep -q 'delete-bucket.js e2e-success-a1' "$STATE/calls.log" \
+  || grep -q 'bull:e2e-success-a1-evidence-processing:\*' "$STATE/calls.log"; then
+  fail "E3" "钉住 explore run 的数据环境被回收（应豁免，#113）"
+else
+  pass "E3 explore 默认钉住：数据环境豁免回收（库/bucket/队列未删，#113）"
+fi
+[[ "$(jq -r '.pin.pinned' "$DEVENV_STATE_DIR/e2e-runs/success-a1.json" 2>/dev/null)" == "true" ]] \
+  && pass "E3 登记册记录 explore 默认钉住（#113）" || fail "E3" "登记册缺 pin 状态"
 
 # ---------------------------------------------------------------------------
 # E4 探索发现语义：Playwright 非零 → exit 4，产物保留，提示不是事故

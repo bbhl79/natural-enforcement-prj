@@ -170,6 +170,8 @@ e2e_ownership_count() { # 本 worktree 存活的所有权锁数（含当前进�
   local dir count=0
   for dir in "$LOCK_ROOT"/e2e-owner-"$WT_SUFFIX"-*.lock; do
     [[ -d "$dir" ]] || continue
+    # 回收者持有的所有权锁带 recycle-held 标记：不是活动 run，不计入并发上限（#113）
+    [[ -e "$dir/recycle-held" ]] && continue
     if lock_is_stale "$dir"; then rm -rf "$dir"; else count=$((count + 1)); fi
   done
   printf '%s' "$count"
@@ -370,6 +372,7 @@ e2e_write_manifest() { # <playwrightRc> <status>
     --arg workspaceImage "${WS_IMAGE_EFFECTIVE:-}" --arg executorImage "${E2E_IMAGE_EFFECTIVE:-}" \
     --arg playwrightImage "${PLAYWRIGHT_IMAGE:-}" --arg playwrightVersion "${PLAYWRIGHT_VERSION:-}" \
     --arg worktreeSuffix "$WT_SUFFIX" --argjson stats "$stats" --argjson containers "$containers" \
+    --argjson pin "${E2E_PIN_JSON:-null}" \
     --arg appDigest "${E2E_RUNTIME_APP_DIGEST:-}" --arg execDigest "${E2E_RUNTIME_EXECUTOR_DIGEST:-}" \
     --arg migChecksum "${E2E_MIGRATION_CHECKSUM:-}" --arg treeHash "${E2E_SOURCE_TREE_HASH:-}" \
     --arg evidenceHash "${E2E_EVIDENCE_HASH:-}" \
@@ -382,7 +385,7 @@ e2e_write_manifest() { # <playwrightRc> <status>
       runtime:{appImageDigest:$appDigest,executorImageDigest:$execDigest,migrationChecksum:$migChecksum,
                sourceTreeHash:$treeHash,migrations:$migRows,appContainers:$appContainers},
       evidenceHash:$evidenceHash,
-      artifactsDir:$artifactsDir,stats:$stats}' \
+      artifactsDir:$artifactsDir,stats:$stats,pin:$pin}' \
     > "$E2E_RUN_DIR/run.json"
 }
 
@@ -397,6 +400,13 @@ e2e_admission_begin() {
   owner="$(e2e_owner_lock_name)"
   # 同 run id 所有权：启动窗口内第二个进程在此等待/exit 6，绝不进入清理路径
   lock_acquire "$owner" 2
+  # 钉住 run id 复用保护（#113）：复用会 DROP FORCE 重建库，摧毁钉住的取证现场——拒绝
+  if [[ -f "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json" ]] \
+      && [[ "$(jq -r '.pin.pinned // false' "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json" 2>/dev/null)" == "true" ]]; then
+    lock_release_one "$owner"
+    lock_release_one "e2e-admit-$WT_SUFFIX"
+    die 6 "run id [$E2E_RUN_ID] 已钉住（取证现场保留中）：复用会重建数据库摧毁现场。修复：换 --run-id，或先 devenv e2e unpin $E2E_RUN_ID 解钉"
+  fi
   if e2e_run_live "$E2E_RUN_ID"; then
     lock_release_one "$owner"
     lock_release_one "e2e-admit-$WT_SUFFIX"
@@ -431,12 +441,23 @@ e2e_teardown() { # 依赖当前 E2E_* 全局；每一步独立子 shell，任何
 e2e_cleanup_on_exit() {
   [[ -n "${E2E_ACTIVE_RUN_ID:-}" ]] || return 0
   local rid="$E2E_ACTIVE_RUN_ID"
-  e2e_teardown >/dev/null 2>&1 || true
+  if [[ "${E2E_TRACK:-}" == "explore" ]]; then
+    # 探索 run 异常退出也默认钉住（取证现场可能含部分证据）：停计算容器，保留数据 + 产物
+    e2e_compute_stop >/dev/null 2>&1 || true
+  else
+    e2e_teardown >/dev/null 2>&1 || true
+  fi
   # 登记册：若仍是 running（异常退出/信号），标记 aborted，供人工复核
   if [[ -f "$E2E_REGISTRY_DIR/$rid.json" ]] \
       && [[ "$(jq -r '.status' "$E2E_REGISTRY_DIR/$rid.json" 2>/dev/null)" == "running" ]]; then
     E2E_RUN_ID="$rid"
     e2e_registry_write aborted 130 >/dev/null 2>&1 || true
+    if [[ "${E2E_TRACK:-}" == "explore" ]]; then
+      local pin
+      pin="$(e2e_pin_default_json "${NE_AGENT:-${USER:-unknown}}" 2>/dev/null)" || pin=""
+      [[ -n "$pin" ]] && e2e_registry_merge "$rid" '. + {pin:$pin, updatedAt:$now}' \
+        --argjson pin "$pin" --arg now "$(e2e_now_iso)" >/dev/null 2>&1 || true
+    fi
   fi
   E2E_ACTIVE_RUN_ID=""
 }
@@ -454,6 +475,10 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   [[ -n "$rid" ]] || rid="exp-${WT_SUFFIX}-$(date +%s)-${RANDOM}"
   e2e_run_id_validate "$rid"
 
+  # 钉住门（#113，Spec-e2e §12）：超期强制复核 / 达上限 → 拒绝新 explore（exit 6）+ 清单。
+  # 纯登记册读，在创建任何资源前调用（拒绝即零资源）。
+  e2e_pin_gate_explore
+
   # charter 绑定（#114）：五要素 + 认领态复核在任何 run 资源创建之前——拒绝零资源。
   # 绑定后 charter 标识入 run 登记册与产物，执行器注入 E2E_CHARTER（harness 回填）。
   if [[ -n "$charter" ]]; then
@@ -465,6 +490,9 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   # 等待或 exit 6，不会在 run 中途拆栈/迁移。
   lease_acquire "stack-$WT_SUFFIX" 120
   require_services db redis rustfs
+  # 机会式回收（#113，Spec-e2e §12）：启动时顺手清理到期且未钉住的 run 资源 + 产物。
+  # 同一函数 e2e_recycle_cleanup 供 #112 cmd_ci 钩入（ci 启动同口径；本票不建 ci 命令）。
+  e2e_recycle_cleanup
   ensure_fresh_workspace
   e2e_build_image "$ENSURE_SNAPSHOT_HASH"
 
@@ -498,17 +526,23 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   fi
   local status="ok"
   (( test_rc != 0 || export_rc != 0 )) && status="failed"
+  # explore run 默认钉住（Spec-e2e §12）：数据环境 + 产物豁免窗口；pin 块入 run.json 与登记册
+  E2E_PIN_JSON="$(e2e_pin_default_json "${NE_AGENT:-${USER:-unknown}}")"
   e2e_write_manifest "$test_rc" "$status" || warn "run.json 写入失败：$E2E_RUN_DIR/run.json"
   # charter 会话记录（#114）：结构化 session sheet 回答「被检验的规则是否被违反」
   e2e_charter_session_sheet
 
-  e2e_teardown
+  # 钉住 run：停 per-run 计算容器（连接池预算），但保留数据环境 + 产物（不 teardown 删数据）
+  e2e_compute_stop
   local final_code=0
   if (( test_rc != 0 || export_rc != 0 )); then final_code=4; fi
   e2e_registry_write "$status" "$final_code"
+  e2e_registry_merge "$rid" '. + {pin:$pin, updatedAt:$now}' \
+    --argjson pin "$E2E_PIN_JSON" --arg now "$(e2e_now_iso)" \
+    || warn "登记册 pin 状态写入失败：$rid"
   e2e_charter_associate_registry "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json"
   E2E_ACTIVE_RUN_ID=""
-  lock_release_one "$(e2e_owner_lock_name)"  # 回收结束后才释放 run 所有权
+  lock_release_one "$(e2e_owner_lock_name)"  # 计算容器停止后释放 run 所有权（数据按钉住保留）
 
   local -a charter_kv=()
   if [[ -n "$E2E_CHARTER_REF" ]]; then
@@ -578,12 +612,13 @@ cmd_e2e_runs() { # 运行登记册 + live 状态（只读）
     printf '  无\n' >&2
     return 0
   fi
-  local row rid live
+  local row rid live pin
   while IFS= read -r row; do
     rid="$(jq -r '.runId' <<<"$row")"
     if e2e_run_live "$rid"; then live=yes; else live=no; fi
-    printf '  %-40s status=%-7s live=%-3s db=%-28s bucket=%-30s queue=%s\n' \
-      "$rid" "$(jq -r '.status' <<<"$row")" "$live" \
+    if [[ "$(jq -r '.pin.pinned // false' <<<"$row")" == "true" ]]; then pin=yes; else pin=no; fi
+    printf '  %-40s status=%-9s live=%-3s pin=%-3s db=%-28s bucket=%-30s queue=%s\n' \
+      "$rid" "$(jq -r '.status' <<<"$row")" "$live" "$pin" \
       "$(jq -r '.database' <<<"$row")" "$(jq -r '.bucket' <<<"$row")" \
       "$(jq -r '.queue' <<<"$row")" >&2
   done < <(jq -c '.[]' <<<"$runs")
@@ -616,7 +651,7 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
 
 cmd_e2e() {
   local sub="${1:-}"
-  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate|triage> ..."
+  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate|triage|pins|pin|unpin|recycle> ..."
   shift
   case "$sub" in
     build) cmd_e2e_build "$@" ;;
@@ -633,6 +668,11 @@ cmd_e2e() {
     graduate) cmd_e2e_graduate "$@" ;;
     # triage 衔接（#114；编排在 lib/e2e-charter.sh）
     triage)   cmd_e2e_triage "$@" ;;
-    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate | triage）" ;;
+    # 回收窗口与钉住（#113；编排在 lib/e2e-recycle.sh）
+    pins)     cmd_e2e_pins "$@" ;;
+    pin)      cmd_e2e_pin "$@" ;;
+    unpin)    cmd_e2e_unpin "$@" ;;
+    recycle)  cmd_e2e_recycle "$@" ;;
+    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate | triage | pins | pin | unpin | recycle）" ;;
   esac
 }
