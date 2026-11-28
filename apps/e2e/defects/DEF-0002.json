@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "id": "DEF-0002",
+  "title": "点位名称首尾空白填充绕过查重（唯一约束按字节精确匹配）",
+  "summary": "基准名创建后，首尾空白填充名（基准名+尾随空格）仍 201 入库：契约 nameSchema 无 trim/规范化，DB 唯一约束按字节精确匹配，填充名与基准名视觉同名但字节不同→绕过查重产生重复点位记录（记录完整性破坏，证据链分裂锚点）。与 DEF-0001（纯空白名 nonblank 缺席）同根因不同规则。#114 charter #124 绑定探索 GAP-PT-NAME-02 探针产出结构化反例（seed=198451642，收缩后 [\"000000\",\" \"]）。是否收紧契约属业务决策。",
+  "status": "reported",
+  "layer": "api",
+  "discoveredAt": "2026-11-28T17:16:46Z",
+  "discoveredBy": "hulei815-agent",
+  "charter": "#124 Charter-记录完整性-点位名称查重与唯一性",
+  "suspectedArea": "packages/contracts/src/enforcement-point.ts（nameSchema 无 trim/规范化）；apps/api enforcement-point repo（name 唯一约束按字节精确匹配）",
+  "severity": "medium",
+  "evidence": [
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/exp114-c1fc2149-gaps/results.json"
+    },
+    {
+      "type": "trace",
+      "uri": ".artifacts/e2e/exp114-c1fc2149-gaps/test-results"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a1/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a1/logs/api.log"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a2/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a2/logs/api.log"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a3/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt114-c1fc2149-dedup-a3/logs/api.log"
+    }
+  ],
+  "sanitized": true,
+  "engine": "fast-check",
+  "reproducibility": {
+    "kind": "external-state",
+    "seed": "198451642",
+    "path": "0:0:0",
+    "replayPath": "apps/e2e/replay/DEF-0002.mjs",
+    "replayCommand": "node apps/e2e/replay/DEF-0002.mjs",
+    "counterexample": {
+      "property": "P0/GAP-PT-NAME-02/point-name-dedup-normalization",
+      "request": {
+        "method": "POST",
+        "path": "/enforcement-points",
+        "body": {
+          "name": "点位查重-000000 ",
+          "lat": 23.1291,
+          "lng": 113.2644
+        }
+      },
+      "input": [
+        "000000",
+        " "
+      ]
+    },
+    "gate": {
+      "attempts": 3,
+      "keySpaces": [
+        "rpt114-c1fc2149-dedup-a1",
+        "rpt114-c1fc2149-dedup-a2",
+        "rpt114-c1fc2149-dedup-a3"
+      ],
+      "allFailed": true,
+      "signatureMatched": true,
+      "rounds": [
+        {
+          "attempt": 1,
+          "runId": "rpt114-c1fc2149-dedup-a1",
+          "keySpace": {
+            "database": "e2e_rpt114_c1fc2149_dedup_a1",
+            "bucket": "e2e-rpt114-c1fc2149-dedup-a1",
+            "queue": "e2e-rpt114-c1fc2149-dedup-a1-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.padded-name-dedup",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "409"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        },
+        {
+          "attempt": 2,
+          "runId": "rpt114-c1fc2149-dedup-a2",
+          "keySpace": {
+            "database": "e2e_rpt114_c1fc2149_dedup_a2",
+            "bucket": "e2e-rpt114-c1fc2149-dedup-a2",
+            "queue": "e2e-rpt114-c1fc2149-dedup-a2-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.padded-name-dedup",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "409"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        },
+        {
+          "attempt": 3,
+          "runId": "rpt114-c1fc2149-dedup-a3",
+          "keySpace": {
+            "database": "e2e_rpt114_c1fc2149_dedup_a3",
+            "bucket": "e2e-rpt114-c1fc2149-dedup-a3",
+            "queue": "e2e-rpt114-c1fc2149-dedup-a3-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.padded-name-dedup",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "409"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        }
+      ],
+      "precondition": "每轮：空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间，无种子数据；脚本自建立前置——先创建基准名（201 新建/409 幂等），再创建填充名行使查重（固定反例 [\"000000\",\" \"]，该轮库内基准名不存在故首建 201）",
+      "baselineSignature": {
+        "errorClass": "assertion",
+        "assertionId": "post-enforcement-points.padded-name-dedup",
+        "semanticMarkers": [
+          {
+            "key": "body.id",
+            "value": "number"
+          },
+          {
+            "key": "http.status.actual",
+            "value": "201"
+          },
+          {
+            "key": "http.status.expected",
+            "value": "409"
+          }
+        ]
+      },
+      "compareReason": "matched",
+      "measuredAt": "2026-11-28T17:16:46Z",
+      "scriptSha256": "9cdfa564c4753d657d04afc172653f9cf6c39c077149f38ab8c9becc32c36a6c"
+    }
+  },
+  "issue": 126
+}
