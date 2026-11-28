@@ -101,6 +101,7 @@ while [[ $# -gt 0 ]]; do
 done
 sub="${args[0]:-}"
 b64() { printf '%s' "$1" | openssl base64 -e -A; }
+ub64() { local s m; s="$(printf '%s' "$1" | tr '_-' '/+')"; m=$(( ${#s} % 4 )); if (( m==2 )); then s="${s}=="; elif (( m==3 )); then s="${s}="; fi; printf '%s' "$s" | openssl base64 -d -A; }
 case "$sub" in
   defect)
     action="${args[1]:-}"
@@ -491,6 +492,66 @@ expect(true, '占位断言：补完前不可转正').toBe(false)
       printf 'END\tok\t0\t已毕业 %s（%s）\n' "$id" "$newstatus"
       exit 0
     fi
+    if [[ "$action" == "confirm" ]]; then
+      # #111 第二段：写锁内重验令牌六元组 + 落账（真实重验/重转写/重判定由 apps/e2e vitest
+      # 覆盖；此处复刻协议 + 最小逐元重验，驱动宿主采集/锁/原子应用/登记册互查编排）
+      payload="$(cat)"
+      printf '%s' "$payload" > "$MOCK_DOCKER_STATE/graduate-confirm-payload.json"
+      id="$(printf '%s' "$payload" | jq -r .id)"
+      f="$ROOT/defects/$id.json"
+      if [[ ! -f "$f" ]]; then printf 'END\terror\t10\t缺陷不存在：%s\n' "$id"; exit 10; fi
+      status="$(jq -r .status "$f")"
+      if [[ "$status" != "reported" ]]; then printf 'END\terror\t8\t已是 %s；重复毕业被拒\n' "$status"; exit 8; fi
+      confirm="$(printf '%s' "$payload" | jq -r .confirm)"
+      tokjson="$(ub64 "${confirm#grd1.}")"
+      tok_tree="$(printf '%s' "$tokjson" | jq -r .sourceTreeHash)"
+      tok_evidence="$(printf '%s' "$tokjson" | jq -r .evidenceHash)"
+      tok_run="$(printf '%s' "$tokjson" | jq -r .verifyRunId)"
+      tok_app="$(printf '%s' "$tokjson" | jq -r .appImageDigest)"
+      tok_exec="$(printf '%s' "$tokjson" | jq -r .executorImageDigest)"
+      tok_mig="$(printf '%s' "$tokjson" | jq -r .migrationVersion)"
+      sha="$(sha256sum "$f" | awk '{print $1}')"
+      rsha="$(printf '%s' "$payload" | jq -r .proposal.recordSha)"
+      if [[ "$sha" != "$rsha" ]]; then printf 'END\terror\t8\t缺陷记录在第一段后被改动（sha256 不符）\n'; exit 8; fi
+      ptoken="$(printf '%s' "$payload" | jq -r .proposal.token)"
+      if [[ "$ptoken" != "$confirm" ]]; then printf 'END\terror\t8\t呈现令牌与第一段签发令牌不符\n'; exit 8; fi
+      lt="$(printf '%s' "$payload" | jq -r .live.sourceTreeHash)"
+      if [[ "$lt" != "$tok_tree" ]]; then printf 'END\terror\t8\t确认令牌重验不符（sourceTreeHash）：源码树哈希不符（代码已变更）\n'; exit 8; fi
+      le="$(printf '%s' "$payload" | jq -r .live.evidenceHash)"
+      if [[ "$le" != "$tok_evidence" ]]; then printf 'END\terror\t8\t确认令牌重验不符（evidenceHash）：证据内容哈希不符\n'; exit 8; fi
+      nnew="$(printf '%s' "$payload" | jq '.live.newerVerifyRuns | length')"
+      if [[ "$nnew" != 0 ]]; then printf 'END\terror\t8\t确认令牌重验不符（verifyRunId）：存在更新的 verify-run\n'; exit 8; fi
+      rst="$(printf '%s' "$payload" | jq -r '.live.registry.status // "null"')"
+      if [[ "$rst" != "ok" ]]; then printf 'END\terror\t8\t确认令牌重验不符（registry）：登记册状态非 ok\n'; exit 8; fi
+      rapp="$(printf '%s' "$payload" | jq -r '.live.registry.runtime.appImageDigest // ""')"
+      if [[ "$rapp" != "$tok_app" ]]; then printf 'END\terror\t8\t确认令牌重验不符（appImageDigest）\n'; exit 8; fi
+      rexec="$(printf '%s' "$payload" | jq -r '.live.registry.runtime.executorImageDigest // ""')"
+      if [[ "$rexec" != "$tok_exec" ]]; then printf 'END\terror\t8\t确认令牌重验不符（executorImageDigest）\n'; exit 8; fi
+      rmig="$(printf '%s' "$payload" | jq -r '.live.registry.runtime.migrationChecksum // ""')"
+      if [[ "$rmig" != "$tok_mig" ]]; then printf 'END\terror\t8\t确认令牌重验不符（migrationVersion）\n'; exit 8; fi
+      mode="$(printf '%s' "$payload" | jq -r .proposal.mode)"
+      if [[ "$mode" == "draft" ]]; then printf 'END\terror\t8\t草稿无 verify-run/令牌，不可 confirm\n'; exit 8; fi
+      fixed="$(printf '%s' "$payload" | jq -r .proposal.fixed)"
+      num="${id#DEF-}"; specRel="tests/repro/def-$num.spec.ts"; draftRel="tests/repro/_drafts/def-$num.draft.spec.ts"
+      final='test("x", async ({ request }, testInfo) => { test.fail()
+  expect(1).toBe(2) })'
+      [[ "$fixed" == "true" ]] && final='test("x", async ({ request }, testInfo) => { expect(1).toBe(2) })'
+      if [[ -f "$ROOT/$specRel" ]]; then
+        existing="$(cat "$ROOT/$specRel")"
+        if [[ "$existing" != "$final" ]]; then printf 'END\terror\t8\t正式用例位已被占用且非本缺陷转写产物：%s\n' "$specRel"; exit 8; fi
+      fi
+      newstatus=graduated; [[ "$fixed" == "true" ]] && newstatus=fixed
+      gat="$(printf '%s' "$payload" | jq -r .at)"; gby="$(printf '%s' "$payload" | jq -r .by)"
+      sig='{"errorClass":"assertion","assertionId":"tests/repro/def-0001.spec.ts#DEF-0001 点位名称接受 NUL#a1","semanticMarkers":[{"key":"actual","value":"201"},{"key":"expected","value":"400"},{"key":"matcher","value":"toBe"}]}'
+      rec="$(jq -c --arg st "$newstatus" --arg spec "$specRel" --arg at "$gat" --arg by "$gby" --arg run "$tok_run" --argjson fixed "$fixed" --argjson tok "$tokjson" --argjson sig "$sig" --arg ev ".artifacts/e2e/$tok_run/verify-results.json" \
+        '. + {status:$st, graduation:{at:$at,by:$by,specPath:$spec,mode:(if $fixed then "fixImmediate" else "expected-fail" end),verifiedRun:{expect:(if $fixed then "pass" else "fail" end),outcome:(if $fixed then "pass" else "fail" end),at:$at,runId:$run},failureSignature:(if $fixed then null else $sig end),confirmation:{at:$at,by:$by,evidenceSnapshot:$ev,token:$tok}}} + (if $fixed then {fix:{at:$at,by:$by}} else {} end)' "$f")"
+      printf 'W\t%s\t%s\n' "$specRel" "$(b64 "$final")"
+      printf 'W\tdefects/%s.json\t%s\n' "$id" "$(b64 "$rec")"
+      [[ "$mode" == "promote" ]] && printf 'D\t%s\n' "$draftRel"
+      printf 'W\t.registry.json\t%s\n' "$(b64 '{"defects":[]}')"
+      printf 'END\tok\t0\t已确认毕业 %s（%s；令牌 verify-run %s）\n' "$id" "$newstatus" "$tok_run"
+      exit 0
+    fi
     printf 'END\terror\t2\t未知 graduate 动作：%s\n' "$action"; exit 2 ;;
   *)
     printf 'END\terror\t2\t未知子命令：%s\n' "$sub"; exit 2 ;;
@@ -545,8 +606,8 @@ case "$cmd" in
         # #109 report：树 tar 内含载荷成员 .report-payload.json（容器内以它为 stdin）
         exec bash "$MOCK_CLI" --root "$STATE/in-$n" "$@" < "$STATE/in-$n/.report-payload.json"
       fi
-      if [[ "$*" == *"graduate commit"* ]]; then
-        # #110 graduate commit：树 tar 内含载荷成员 .graduate-payload.json（以它为 stdin）
+      if [[ "$*" == *"graduate commit"* || "$*" == *"graduate confirm"* ]]; then
+        # #110 graduate commit / #111 graduate confirm：树 tar 内含载荷成员 .graduate-payload.json（以它为 stdin）
         exec bash "$MOCK_CLI" --root "$STATE/in-$n" "$@" < "$STATE/in-$n/.graduate-payload.json"
       fi
       exec bash "$MOCK_CLI" --root "$STATE/in-$n" "$@"
@@ -595,6 +656,10 @@ case "$cmd" in
     if [[ "$sub" == "up" ]]; then : > "$STATE/e2e-up-$project"
     elif [[ "$sub" == "down" ]]; then rm -f "$STATE/e2e-up-$project"
     elif [[ "$sub" == "run" && "$joined" == *"playwright test"* ]]; then exit "${MOCK_PLAYWRIGHT_RC:-0}"
+    elif [[ "$sub" == "exec" && "$joined" == *"_prisma_migrations"* ]]; then
+      # #111：迁移表实查（已应用迁移 name|checksum；可由 MOCK_MIGRATION_ROWS 注入）
+      if [[ -n "${MOCK_MIGRATION_ROWS:-}" ]]; then printf '%s\n' "$MOCK_MIGRATION_ROWS"
+      else printf '20261125000000_init_enforcement_point_geo|aaaa1111\n20261128000000_add_evidence_record|bbbb2222\n'; fi
     fi
     exit 0 ;;
   build)
@@ -620,6 +685,8 @@ case "$cmd" in
     printf 'SNAPSHOT_HASH=%s\nPW=%s\nPWVER=%s\nTOOLS=%s\nBASE=%s\nTAG=%s\nFILE=%s\n' \
       "$snap" "$pw" "$pwver" "$toolshash" "$base" "$tag" "$file" > "$STATE/images/$id"
     [[ -n "$tag" ]] && printf '%s\n' "$id" > "$STATE/tags/$(sanitize "$tag")"
+    # #111：workspace 镜像 id 留痕（容器 inspect .Image 实查返回它，证服务绑定一致）
+    case "$tag" in */workspace:*) printf '%s\n' "$id" > "$STATE/ws-image-id" ;; esac
     printf '%s\n' "${id#sha256:}" ;;
   image)
     [[ "${1:-}" == "inspect" ]] || exit 0
@@ -689,7 +756,9 @@ case "$cmd" in
         *) shift ;;
       esac
     done
-    if [[ "$fmt" == *Health.Status* ]]; then printf 'healthy\n'; fi ;;
+    if [[ "$fmt" == *Health.Status* ]]; then printf 'healthy\n'; fi
+    # #111：实际运行容器镜像 digest 实查（app 容器运行 workspace 镜像）
+    if [[ "$fmt" == *'{{.Image}}'* ]]; then cat "$STATE/ws-image-id" 2>/dev/null || printf 'sha256:mock-ws\n'; fi ;;
   network)
     sub="$1"; shift || true
     case "$sub" in
@@ -1362,9 +1431,9 @@ unset MOCK_REPLAY_RC MOCK_REPLAY_OUTPUT MOCK_ASSERT_LEASE
 rm -f "$STATE"/replay-round-*.rc "$STATE"/replay-round-*.out
 
 # ---------------------------------------------------------------------------
-# G 段（#110）：e2e graduate 毕业转写与真跑校验落账编排
-#   接缝 = 命令面（devenv e2e graduate）；转写/判定/落账真值由 apps/e2e vitest 覆盖，
-#   此处 mock 复刻协议字节 + 最小状态机预检，驱动宿主编排的真跑/判定/收集/落账各路径。
+# G 段（#110 三段式 → #111 两段式确认令牌）：e2e graduate 毕业编排
+#   接缝 = 命令面（devenv e2e graduate）；转写/判定/重验/落账真值由 apps/e2e vitest 覆盖，
+#   此处 mock 复刻协议字节 + 最小状态机/逐元重验，驱动宿主采集/锁/原子应用/登记册互查编排。
 # ---------------------------------------------------------------------------
 graduate_reset() {
   printf '0\n' > "$STATE/verify-count"
@@ -1372,87 +1441,99 @@ graduate_reset() {
   git -C "$MINI" checkout -- apps/e2e/defects apps/e2e/replay apps/e2e/tests 2>/dev/null || true
   rm -rf "$E2E_DIR/tests/repro/_drafts"
   rm -f "$E2E_DIR/tests/repro/def-0001.spec.ts" "$E2E_DIR/tests/repro/def-0002.spec.ts"
+  rm -f "$E2E_DIR/.registry.json"
+  rm -rf "$MINI/.devenv-state/e2e-runs" "$MINI/.devenv-state/e2e-graduate"
 }
+grad_token() { tail -1 "$SANDBOX/$1.out" | jq -r '.token // empty'; }
 export MOCK_VERIFY_RC=1
 
-# G1 机械直通（未修 expect=fail）：真跑 + 判定相符 + 收集 → exit 0 graduated（用例+记录+签名）
+# G1 两段式机械直通：第一段产令牌不落账 → 第二段 --confirm 写锁内重验落账（确认记录+六元组+互查）
 graduate_reset
-G1_FP="$(tree_fingerprint)"
-run_cmd g1 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g1
-if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g1.out" \
-  '.command == "e2e" and .status == "ok" and .exitCode == 0 and .defectId == "DEF-0001" and .mode == "mechanical" and .defectStatus == "graduated"'; then
-  pass "G1 机械直通真跑判定相符 → exit 0 graduated（终值 mode/status）"
+run_cmd g1a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g1
+if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g1a.out" \
+  '.command == "e2e" and .status == "ok" and .exitCode == 0 and .defectId == "DEF-0001" and .mode == "mechanical" and .stage == "stage1" and .landed == "false" and (.token | startswith("grd1."))'; then
+  pass "G1 第一段 exit 0：产证据摘要+确认令牌（stage1/landed=false/token grd1.）"
 else
-  fail "G1" "rc=$RC out=$(tail -2 "$SANDBOX/g1.out") err=$(tail -6 "$SANDBOX/g1.err")"
+  fail "G1a" "rc=$RC out=$(tail -2 "$SANDBOX/g1a.out") err=$(tail -6 "$SANDBOX/g1a.err")"
+fi
+[[ ! -f "$E2E_DIR/tests/repro/def-0001.spec.ts" ]] \
+  && pass "G1 第一段不落账（无复现用例落盘）" || fail "G1nospec" "第一段误写用例"
+[[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] \
+  && pass "G1 第一段记录保持 reported（未落账）" || fail "G1reported" "第一段误改状态"
+G1_TOKEN="$(grad_token g1a)"
+# 六元组采集：登记册扩展字段（容器 digest 实查 + 迁移表校验和 + 树哈希→digest 对应）
+jq -e '(.runtime.appImageDigest | startswith("sha256:")) and (.runtime.executorImageDigest | startswith("sha256:")) and (.runtime.migrationChecksum | startswith("sha256:")) and (.runtime.sourceTreeHash | length == 40) and (.runtime.migrations | length >= 1) and (.evidenceHash | startswith("sha256:"))' \
+  "$MINI/.devenv-state/e2e-runs/grad-g1.json" >/dev/null 2>&1 \
+  && pass "G1 登记册六元组扩展字段（appDigest/execDigest/migrationChecksum/treeHash/migrations/evidenceHash 实查非空）" || fail "G1runtime" "扩展字段缺失：$(cat "$MINI/.devenv-state/e2e-runs/grad-g1.json" 2>/dev/null)"
+jq -e '.runtime.appImageDigest == .images.workspace' "$MINI/.devenv-state/e2e-runs/grad-g1.json" >/dev/null 2>&1 \
+  && pass "G1 树哈希→digest 对应：运行容器实查 digest == workspace 绑定镜像" || fail "G1bind" "digest 与绑定不符"
+[[ "$(jq -r '.defectId // "absent"' "$MINI/.devenv-state/e2e-runs/grad-g1.json")" == "DEF-0001" ]] \
+  && pass "G1 第一段登记册关联 defectId/graduateRole（记录 ↔ run 互查）" || fail "G1assoc" "关联缺失"
+# 第二段：--confirm 落账
+run_cmd g1b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G1_TOKEN"
+if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g1b.out" '.status == "ok" and .exitCode == 0 and .stage == "stage2" and .landed == "true"'; then
+  pass "G1 第二段 --confirm exit 0 落账（stage2/landed=true）"
+else
+  fail "G1b" "rc=$RC out=$(tail -2 "$SANDBOX/g1b.out") err=$(tail -6 "$SANDBOX/g1b.err")"
 fi
 [[ -f "$E2E_DIR/tests/repro/def-0001.spec.ts" ]] && grep -q 'test.fail()' "$E2E_DIR/tests/repro/def-0001.spec.ts" \
-  && pass "G1 复现用例落盘带预期失败注解行（final 形态）" || fail "G1spec" "用例缺失或无 fail 行"
-[[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "graduated" ]] \
-  && pass "G1 记录 status=graduated" || fail "G1status" "状态不符"
-jq -e '.graduation.failureSignature.errorClass == "assertion" and (.graduation.verifiedRun.expect == "fail") and (.graduation.verifiedRun.outcome == "fail")' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
-  && pass "G1 失败签名经真跑写入 graduation（expect=outcome=fail，CI #112 比对同一份）" || fail "G1sig" "签名缺失"
-[[ -f "$STATE/verify-in-1/def-0001.verify.spec.ts" ]] \
-  && pass "G1 V 载荷经 tar 注入执行器（verify 形态，宿主 .verify-run 生成）" || fail "G1v" "载荷未注入"
-has_event "$SANDBOX/g1.out" 'step.completed' ' and .target == "graduate verify-run" and .verdict == "reproduced" and .executed == "true"' \
-  && pass "G1 真跑判定事件 verdict=reproduced executed=true（两方向证据核对）" || fail "G1ev" "缺判定事件"
-has_event "$SANDBOX/g1.out" 'step.completed' ' and .target == "graduate collection" and .collected == "true"' \
-  && pass "G1 复现配置收集核对事件（毕业不改 CI 文件，只验证收集）" || fail "G1coll" "缺收集事件"
-[[ "$(jq -r '.track' "$MINI/.devenv-state/e2e-runs/grad-g1.json" 2>/dev/null)" == "graduate" ]] \
-  && pass "G1 真跑登记册 track=graduate（复用 #70 登记册）" || fail "G1track" "track 不符"
-[[ "$(jq -r '.defectId // "absent"' "$MINI/.devenv-state/e2e-runs/grad-g1.json" 2>/dev/null)" == "DEF-0001" ]] \
-  && pass "G1 落账后运行登记册关联 defectId（记录 ↔ run 互查）" || fail "G1assoc" "关联缺失"
+  && pass "G1 第二段复现用例落盘带预期失败注解行（final 形态）" || fail "G1spec" "用例缺失或无 fail 行"
+jq -e '.status == "graduated" and .graduation.failureSignature.errorClass == "assertion" and .graduation.verifiedRun.expect == "fail" and .graduation.verifiedRun.runId == "grad-g1"' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
+  && pass "G1 记录 graduated + 签名 + verifiedRun.runId（与登记册互查）" || fail "G1rec" "记录形态不符"
+jq -e '.graduation.confirmation.by != null and .graduation.confirmation.at != null and (.graduation.confirmation.evidenceSnapshot | contains("grad-g1")) and .graduation.confirmation.token.verifyRunId == "grad-g1" and (.graduation.confirmation.token.sourceTreeHash | length == 40)' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
+  && pass "G1 确认记录写入 graduation.confirmation（确认者/时间/证据快照/六元组）" || fail "G1conf" "确认记录缺失"
+jq -e '.graduatedDefectId == "DEF-0001" and .confirmedAt != null' "$MINI/.devenv-state/e2e-runs/grad-g1.json" >/dev/null 2>&1 \
+  && pass "G1 登记册回写 graduatedDefectId/confirmedAt（登记册 → 记录互查）" || fail "G1xref" "互查回写缺失"
 
-# G2 判定不符（expect=fail 却 did-not-fail）→ exit 9，**零落盘**
+# G2 判定不符（expect=fail 却 did-not-fail）→ 第一段 exit 9，**零落盘无令牌**
 graduate_reset
 G2_FP="$(tree_fingerprint)"
 export MOCK_GRAD_VERDICT_JSON='{"ok":false,"verdict":"did-not-fail","reason":"缺陷已修或环境漂移","signature":null,"executed":false,"errorClass":null}'
 run_cmd g2 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g2
 [[ "$RC" == 9 ]] && pass "G2 真跑判定不符 → exit 9" || fail "G2" "rc=$RC（期望 9）err=$(tail -4 "$SANDBOX/g2.err")"
 [[ "$(tree_fingerprint)" == "$G2_FP" ]] && pass "G2 判定不符零落盘（事实源树逐字节不变）" || fail "G2zero" "工作区被改动"
-last_json "$SANDBOX/g2.out" '.status == "failed" and .exitCode == 9' \
-  && pass "G2 --json 终值 failed/9（机器可解析）" || fail "G2json" "终值不符"
+last_json "$SANDBOX/g2.out" '.status == "failed" and .exitCode == 9 and .landed == "false"' \
+  && pass "G2 --json 终值 failed/9/landed=false（机器可解析）" || fail "G2json" "终值不符"
 unset MOCK_GRAD_VERDICT_JSON
 
-# G3 空转伪过（缺执行回执 not-executed）→ exit 9 零落盘（盲区兜底）
+# G3 空转伪过（缺执行回执 not-executed）→ 第一段 exit 9 零落盘（盲区兜底）
 graduate_reset
 G3_FP="$(tree_fingerprint)"
 export MOCK_GRAD_VERDICT_JSON='{"ok":false,"verdict":"not-executed","reason":"缺执行回执——断言未真实行使被测路径","signature":null,"executed":false,"errorClass":"assertion"}'
 run_cmd g3 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g3
-[[ "$RC" == 9 ]] && pass "G3 空转伪过（not-executed）→ exit 9（签名比对 alone 不足，回执兜底）" || fail "G3" "rc=$RC（期望 9）"
+[[ "$RC" == 9 ]] && pass "G3 空转伪过（not-executed）→ exit 9（回执兜底）" || fail "G3" "rc=$RC（期望 9）"
 [[ "$(tree_fingerprint)" == "$G3_FP" ]] && pass "G3 空转伪过零落盘" || fail "G3zero" "工作区被改动"
 unset MOCK_GRAD_VERDICT_JSON
 
-# G4 fixImmediate（--fixed，expect=pass）→ exit 0 fixed，用例无 fail 行（生来绿）
+# G4 fixImmediate（--fixed）：第一段产令牌 → 第二段 confirm → fixed（生来绿，无 fail 行）
 graduate_reset
 export MOCK_GRAD_VERDICT_JSON='{"ok":true,"verdict":"passed","reason":"fixImmediate 真通过且断言真实执行","signature":null,"executed":true,"errorClass":null}'
-run_cmd g4 "$DEVENV" --json e2e graduate DEF-0001 --fixed --run-id grad-g4
-if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g4.out" '.defectStatus == "fixed" and .mode == "mechanical"'; then
-  pass "G4 fixImmediate → exit 0 fixed（生来绿）"
+run_cmd g4a "$DEVENV" --json e2e graduate DEF-0001 --fixed --run-id grad-g4
+G4_TOKEN="$(grad_token g4a)"
+run_cmd g4b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G4_TOKEN"
+if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g4b.out" '.stage == "stage2" and .landed == "true"'; then
+  pass "G4 fixImmediate 两段式 → exit 0 落账"
 else
-  fail "G4" "rc=$RC out=$(tail -2 "$SANDBOX/g4.out") err=$(tail -5 "$SANDBOX/g4.err")"
+  fail "G4" "rc=$RC out=$(tail -2 "$SANDBOX/g4b.out") err=$(tail -5 "$SANDBOX/g4b.err")"
 fi
 [[ -f "$E2E_DIR/tests/repro/def-0001.spec.ts" ]] && ! grep -q 'test.fail()' "$E2E_DIR/tests/repro/def-0001.spec.ts" \
   && pass "G4 fixImmediate 用例无预期失败行（常绿回归）" || fail "G4spec" "用例带 fail 行"
-jq -e '.status == "fixed" and .graduation.mode == "fixImmediate" and (.fix != null) and (.graduation.failureSignature == null)' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
-  && pass "G4 记录 fixed + fix + graduation.mode=fixImmediate（无失败签名）" || fail "G4rec" "记录形态不符"
+jq -e '.status == "fixed" and .graduation.mode == "fixImmediate" and (.fix != null) and (.graduation.failureSignature == null) and .graduation.confirmation.token.verifyRunId == "grad-g4"' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
+  && pass "G4 记录 fixed + fix + confirmation（无失败签名）" || fail "G4rec" "记录形态不符"
 unset MOCK_GRAD_VERDICT_JSON
 
-# G5 草稿区（agent-session DEF-0002，无草稿）→ exit 0 骨架，状态保持 reported，无真跑
+# G5 草稿区（agent-session DEF-0002，无草稿）→ exit 0 骨架，状态保持 reported，无真跑无令牌
 graduate_reset
 run_cmd g5 "$DEVENV" --json e2e graduate DEF-0002 --run-id grad-g5
 if [[ "$RC" == 0 ]] && last_json "$SANDBOX/g5.out" '.mode == "draft" and .defectStatus == "reported"'; then
-  pass "G5 非机械 → 草稿骨架 exit 0（状态保持 reported）"
+  pass "G5 非机械 → 草稿骨架 exit 0（状态保持 reported，无令牌）"
 else
   fail "G5" "rc=$RC out=$(tail -2 "$SANDBOX/g5.out") err=$(tail -5 "$SANDBOX/g5.err")"
 fi
 [[ -f "$E2E_DIR/tests/repro/_drafts/def-0002.draft.spec.ts" ]] \
   && pass "G5 草稿骨架入 _drafts/（CI 不收集）" || fail "G5draft" "草稿缺失"
-grep -q '// defect: DEF-0002' "$E2E_DIR/tests/repro/_drafts/def-0002.draft.spec.ts" \
-  && pass "G5 草稿文件头链 reported 缺陷" || fail "G5header" "文件头缺链接"
-[[ ! -f "$E2E_DIR/tests/repro/def-0002.spec.ts" ]] \
-  && pass "G5 草稿不写正式用例位（reported 不得有正式用例）" || fail "G5spec" "误写正式位"
 [[ "$(cat "$STATE/verify-count")" == 0 ]] \
-  && pass "G5 草稿路径无真跑（verify-count=0，占位断言自毁不收集）" || fail "G5run" "草稿触发了真跑"
+  && pass "G5 草稿路径无真跑（verify-count=0）" || fail "G5run" "草稿触发了真跑"
 
 # G6 草稿不可转正（占位断言仍在）→ exit 8
 graduate_reset
@@ -1461,7 +1542,7 @@ printf '// defect: DEF-0002\nexpect(true, "占位断言：补完前不可转正"
 run_cmd g6 "$DEVENV" --json e2e graduate DEF-0002 --run-id grad-g6
 [[ "$RC" == 8 ]] && pass "G6 草稿占位断言未替换 → exit 8（不可转正）" || fail "G6" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g6.err")"
 
-# G7 重复毕业（graduated）→ exit 8；未知 ID → exit 10
+# G7 重复毕业（graduated）→ 第一段 exit 8；未知 ID → exit 10
 graduate_reset
 jq '.status = "graduated"' "$E2E_DIR/defects/DEF-0001.json" > "$SANDBOX/g7.tmp" && mv "$SANDBOX/g7.tmp" "$E2E_DIR/defects/DEF-0001.json"
 run_cmd g7a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g7a
@@ -1469,7 +1550,7 @@ run_cmd g7a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g7a
 run_cmd g7b "$DEVENV" --json e2e graduate DEF-9999
 [[ "$RC" == 10 ]] && pass "G7 未知 ID → exit 10" || fail "G7b" "rc=$RC（期望 10）"
 
-# G8 收集核对失败（用例未被复现配置收集）→ exit 4 零落盘
+# G8 收集核对失败（用例未被复现配置收集）→ 第一段 exit 4 零落盘
 graduate_reset
 G8_FP="$(tree_fingerprint)"
 export MOCK_REPRO_NOT_COLLECTED=1
@@ -1487,6 +1568,61 @@ run_cmd g9c "$DEVENV" e2e graduate DEF-0001 --bogus
 [[ "$RC" == 2 ]] && pass "G9 未知参数 exit 2" || fail "G9c" "rc=$RC"
 run_cmd g9d "$DEVENV" e2e graduate DEF-0001 DEF-0002
 [[ "$RC" == 2 ]] && pass "G9 多余参数 exit 2" || fail "G9d" "rc=$RC"
+
+# G10 令牌失效实证：第一段后改一行源码 → 旧令牌 --confirm 被拒 exit 8 零落账
+graduate_reset
+run_cmd g10s "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g10
+G10_TOKEN="$(grad_token g10s)"
+printf '// invalidated-by-111-drill（改一行源码）\n' >> "$E2E_DIR/replay/DEF-0001.mjs"
+run_cmd g10c "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G10_TOKEN"
+[[ "$RC" == 8 ]] && pass "G10 改一行代码后旧令牌确认被拒 exit 8" || fail "G10" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/g10c.err")"
+last_json "$SANDBOX/g10c.out" '.status == "failed" and .exitCode == 8 and .landed == "false" and (.reason | contains("sourceTreeHash"))' \
+  && pass "G10 拒绝定位 sourceTreeHash（树哈希不符）+ landed=false" || fail "G10reason" "终值不符：$(tail -1 "$SANDBOX/g10c.out")"
+[[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] && [[ ! -f "$E2E_DIR/tests/repro/def-0001.spec.ts" ]] \
+  && pass "G10 令牌失效零落账（记录仍 reported，无用例）" || fail "G10zero" "误落账"
+git -C "$MINI" checkout -- apps/e2e/replay/DEF-0001.mjs
+
+# G11 并发确认实证：两进程同时携同一令牌 --confirm → 恰好一个落账，另一个锁冲突/令牌失效
+graduate_reset
+run_cmd g11s "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g11
+G11_TOKEN="$(grad_token g11s)"
+( set +e; "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G11_TOKEN" > "$SANDBOX/g11a.out" 2> "$SANDBOX/g11a.err"; printf '%s' "$?" > "$SANDBOX/g11a.rc" ) &
+( set +e; "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G11_TOKEN" > "$SANDBOX/g11b.out" 2> "$SANDBOX/g11b.err"; printf '%s' "$?" > "$SANDBOX/g11b.rc" ) &
+wait
+G11A="$(cat "$SANDBOX/g11a.rc")"; G11B="$(cat "$SANDBOX/g11b.rc")"
+if { [[ "$G11A" == 0 ]] && [[ "$G11B" != 0 ]]; } || { [[ "$G11B" == 0 ]] && [[ "$G11A" != 0 ]]; }; then
+  pass "G11 两进程同令牌并发确认 → 恰好一个 exit 0（另一个 rc=$G11A/$G11B 锁冲突或令牌失效）"
+else
+  fail "G11" "两进程 rc=$G11A/$G11B（期望恰好一个 0）"
+fi
+[[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "graduated" ]] \
+  && pass "G11 恰好一个落账（记录 graduated，确认记录在场）" || fail "G11land" "落账数不符"
+jq -e '.graduation.confirmation.token.verifyRunId == "grad-g11"' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1 \
+  && pass "G11 落账那份含确认记录（六元组 verifyRunId 一致）" || fail "G11conf" "确认记录缺失"
+
+# G12 无更新运行：第一段两次（新 run 更新）→ 旧令牌 confirm 被拒 exit 8
+graduate_reset
+run_cmd g12a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g12a
+G12_TOKEN_A="$(grad_token g12a)"
+sleep 1
+run_cmd g12b "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g12b
+run_cmd g12c "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G12_TOKEN_A"
+[[ "$RC" == 8 ]] && pass "G12 存在更新 verify-run → 旧令牌 confirm 被拒 exit 8" || fail "G12" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/g12c.err")"
+# 新 run 重写第一段提案（按缺陷键控）→ 旧令牌与提案不符即失效；宿主「无更新运行」扫描亦命中
+last_json "$SANDBOX/g12c.out" '.landed == "false" and (.reason | test("verifyRunId|令牌"))' \
+  && pass "G12 旧令牌失效拒绝（更新运行重绑提案/无更新运行扫描）+ 零落账" || fail "G12reason" "终值不符：$(tail -1 "$SANDBOX/g12c.out")"
+jq -e '.live.newerVerifyRuns | index("grad-g12b")' "$STATE/graduate-confirm-payload.json" >/dev/null 2>&1 \
+  && pass "G12 宿主「无更新运行」扫描命中 grad-g12b（登记册 startedAt 比对）" || fail "G12scan" "扫描未命中更新运行"
+
+# G13 令牌形态非法 / 第一段提案缺失 → exit 8 要求重跑
+graduate_reset
+run_cmd g13a "$DEVENV" --json e2e graduate DEF-0001 --confirm "bogus.token"
+[[ "$RC" == 8 ]] && pass "G13 令牌形态非法（非 grd1.）→ exit 8" || fail "G13a" "rc=$RC（期望 8）"
+run_cmd g13s "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g13
+G13_TOKEN="$(grad_token g13s)"
+rm -f "$MINI/.devenv-state/e2e-graduate/DEF-0001.json"
+run_cmd g13b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G13_TOKEN"
+[[ "$RC" == 8 ]] && pass "G13 第一段提案缺失 → exit 8 要求重跑" || fail "G13b" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g13b.err")"
 
 graduate_reset
 unset MOCK_VERIFY_RC

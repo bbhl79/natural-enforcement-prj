@@ -33,6 +33,17 @@ E2E_PROJECT=""
 E2E_NETWORK=""
 E2E_RUN_DIR=""
 
+# #111 确认令牌六元组采集（graduate 起栈时 docker inspect 实查 + 迁移表实查填充；
+# 其它 track 留空——登记册/run.json 的 runtime/evidenceHash 字段为 additive 扩展，
+# 既有读者（#70/#108/#109/#110）只读 images/resources 等字段，向后兼容）。
+E2E_RUNTIME_APP_DIGEST=""        # 实际运行 api/worker/web 容器的镜像 digest（docker inspect .Image）
+E2E_RUNTIME_EXECUTOR_DIGEST=""   # e2e 执行器镜像 digest（docker image inspect .Id，非 tag）
+E2E_RUNTIME_APP_CONTAINERS="[]"  # 逐容器实查明细（审计：service/containerId/image）
+E2E_MIGRATION_CHECKSUM=""        # e2e 库已应用迁移校验和聚合（迁移表实查 → sha256）
+E2E_MIGRATION_ROWS="[]"          # 逐条已应用迁移（name/checksum，迁移表实查）
+E2E_SOURCE_TREE_HASH=""          # 构建镜像所用源码树哈希（树哈希→digest 对应关系）
+E2E_EVIDENCE_HASH=""             # verify-run 证据内容哈希（verify-results.json sha256）
+
 e2e_hash8() { printf '%s' "$1" | sha256sum | awk '{print $1}' | cut -c1-8; }
 
 e2e_run_id_validate() { # <id>
@@ -176,11 +187,18 @@ e2e_registry_write() { # <status> [exitCode]
     --arg workspaceImage "${WS_IMAGE_EFFECTIVE:-}" --arg executorImage "${E2E_IMAGE_EFFECTIVE:-}" \
     --arg playwrightImage "${PLAYWRIGHT_IMAGE:-}" --arg playwrightVersion "${PLAYWRIGHT_VERSION:-}" \
     --arg worktreeSuffix "$WT_SUFFIX" \
+    --arg appDigest "${E2E_RUNTIME_APP_DIGEST:-}" --arg execDigest "${E2E_RUNTIME_EXECUTOR_DIGEST:-}" \
+    --arg migChecksum "${E2E_MIGRATION_CHECKSUM:-}" --arg treeHash "${E2E_SOURCE_TREE_HASH:-}" \
+    --arg evidenceHash "${E2E_EVIDENCE_HASH:-}" \
+    --argjson migRows "${E2E_MIGRATION_ROWS:-[]}" --argjson appContainers "${E2E_RUNTIME_APP_CONTAINERS:-[]}" \
     '{schemaVersion:1,runId:$runId,track:$track,status:$status,exitCode:$exitCode,
       startedAt:$startedAt,updatedAt:$updatedAt,worktreeSuffix:$worktreeSuffix,
       database:$database,bucket:$bucket,queue:$queue,project:$project,network:$network,
       artifactsDir:$artifactsDir,
-      images:{workspace:$workspaceImage,executor:$executorImage,playwright:$playwrightImage,playwrightVersion:$playwrightVersion}}' \
+      images:{workspace:$workspaceImage,executor:$executorImage,playwright:$playwrightImage,playwrightVersion:$playwrightVersion},
+      runtime:{appImageDigest:$appDigest,executorImageDigest:$execDigest,migrationChecksum:$migChecksum,
+               sourceTreeHash:$treeHash,migrations:$migRows,appContainers:$appContainers},
+      evidenceHash:$evidenceHash}' \
     > "$tmp" || { rm -f "$tmp"; die 4 "运行登记册写入失败：$E2E_RUN_ID"; }
   mv "$tmp" "$dir/$E2E_RUN_ID.json"
 }
@@ -351,11 +369,18 @@ e2e_write_manifest() { # <playwrightRc> <status>
     --arg workspaceImage "${WS_IMAGE_EFFECTIVE:-}" --arg executorImage "${E2E_IMAGE_EFFECTIVE:-}" \
     --arg playwrightImage "${PLAYWRIGHT_IMAGE:-}" --arg playwrightVersion "${PLAYWRIGHT_VERSION:-}" \
     --arg worktreeSuffix "$WT_SUFFIX" --argjson stats "$stats" --argjson containers "$containers" \
+    --arg appDigest "${E2E_RUNTIME_APP_DIGEST:-}" --arg execDigest "${E2E_RUNTIME_EXECUTOR_DIGEST:-}" \
+    --arg migChecksum "${E2E_MIGRATION_CHECKSUM:-}" --arg treeHash "${E2E_SOURCE_TREE_HASH:-}" \
+    --arg evidenceHash "${E2E_EVIDENCE_HASH:-}" \
+    --argjson migRows "${E2E_MIGRATION_ROWS:-[]}" --argjson appContainers "${E2E_RUNTIME_APP_CONTAINERS:-[]}" \
     '{schemaVersion:1,runId:$runId,track:$track,status:$status,
       playwrightExitCode:($playwrightExitCode|tonumber),startedAt:$startedAt,finishedAt:$finishedAt,
       worktreeSuffix:$worktreeSuffix,
       resources:{database:$database,bucket:$bucket,queue:$queue,project:$project,network:$network,containers:$containers},
       images:{workspace:$workspaceImage,executor:$executorImage,playwright:$playwrightImage,playwrightVersion:$playwrightVersion},
+      runtime:{appImageDigest:$appDigest,executorImageDigest:$execDigest,migrationChecksum:$migChecksum,
+               sourceTreeHash:$treeHash,migrations:$migRows,appContainers:$appContainers},
+      evidenceHash:$evidenceHash,
       artifactsDir:$artifactsDir,stats:$stats}' \
     > "$E2E_RUN_DIR/run.json"
 }
