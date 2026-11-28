@@ -43,6 +43,8 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
                               毕业转写（只读）：状态机预检 + 转写 → 数据线 + V 校验载荷
   graduate judge              真跑判定（stdin {results,expect,…}；两方向核对证据真实执行）
   graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）
+  graduate confirm            两段式第二段（stdin {id,confirm,proposal,live}；写锁内重验令牌
+                              六元组 + 重转写/重判定 + 落账，确认记录写入缺陷 JSON；#111）
   charter session-sheet       会话记录（stdin {charter,runId,artifactsDir,rulesUnderTest?,results}；
                               #114：回答「被检验的规则是否被违反」；SHEET/SHEET_MD 数据线）
   triage plan <DEF-NNNN>      needs-triage issue 计划（过门禁 reported 缺陷；TITLE/BODY_B64 数据线）

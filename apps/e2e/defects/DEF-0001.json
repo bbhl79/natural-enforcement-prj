@@ -208,15 +208,15 @@
     }
   },
   "graduation": {
-    "at": "2026-11-28T16:42:54Z",
+    "at": "2026-11-28T19:42:28Z",
     "by": "hulei815-agent",
     "specPath": "tests/repro/def-0001.spec.ts",
     "mode": "expected-fail",
     "verifiedRun": {
       "expect": "fail",
       "outcome": "fail",
-      "at": "2026-11-28T16:42:54Z",
-      "runId": "grad-6358c7ce-1795884174-22860"
+      "at": "2026-11-28T19:13:25Z",
+      "runId": "grad111-retro2"
     },
     "failureSignature": {
       "errorClass": "assertion",
@@ -235,6 +235,19 @@
           "value": "toBe"
         }
       ]
+    },
+    "confirmation": {
+      "at": "2026-11-28T19:42:28Z",
+      "by": "hulei815-agent",
+      "evidenceSnapshot": ".artifacts/e2e/grad111-retro2/verify-results.json",
+      "token": {
+        "verifyRunId": "grad111-retro2",
+        "evidenceHash": "sha256:fe93be9d404b4b6605b874cfc56ed8b2c28a0b21b907ed6ae6d3bf0abb8c6a08",
+        "sourceTreeHash": "a5a7cc28575d15e8858f0b5959455c58f3bb71b1",
+        "appImageDigest": "sha256:1821925d57d120f22172576d740671b6c2a02bb778dd2bdbf5a8a525bbdd1e9a",
+        "executorImageDigest": "sha256:7d71851a5a2b7ca3d74c9711f16d480fb04d169dca0fff39a9150f7ed7283c02",
+        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
+      }
     }
   }
 }

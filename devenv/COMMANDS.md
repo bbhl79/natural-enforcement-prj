@@ -48,7 +48,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 观察 per-run 容器日志（透传原始流；api\|worker\|web，默认 api） | `devenv e2e logs --run-id ID [svc] [-f] [--tail N]` | 0 或 2/3 或子进程码 |
 | 登记探索发现为标准缺陷报告（**复现门禁由命令实测回填，非自查申报**）：起隔离栈跑发现载荷内 `replayCommand`，按**被测路径**分类——`kind=pure` 1 轮 / `kind=external-state` ≥3 轮，**每轮独立 run id → 独立库/bucket/队列键空间**且从明确前置状态开始（空库 DROP FORCE+CREATE → migrate deploy → 空桶/空队列）；逐轮失败签名经 #108 同一原语比对判「同一断言处因同一原因失败」。任一轮不符 / `errorClass=unknown`\|`infrastructure` / 未复现 → **门禁不过 exit 8、零登记**；过则缺陷 JSON（`status=reported`）+ 零依赖复现脚本经 op 协议**同一事务原子入库**，gate 证据（轮次/键空间/逐轮比对/前置状态声明）回填 `reproducibility.gate`，`defectId` 写回运行登记册；`issue` 回链位留空（写入归 #114）。`--from-results` 从 Playwright `results.json` 提取 #107 `property-finding` 附件；`--attempts` 只可上调不可低于路径下限；`--remote` 编号叠读 best-effort | `devenv e2e report --finding <file.json> [--from-results <results.json>] [--property NAME] [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]` | 0 或 2/3/4/5/6/8/10 |
 | 探索轨道：共享基础设施容器 + 每 run 独立数据库/bucket/队列键空间；per-run API/worker 绑定本 run 资源；运行期持共享栈使用租约；产物导出宿主 `.artifacts/e2e/<run-id>/`；探索发现=产出（exit 4，不提示误修测试栈）。`--charter <issue#>` 绑定已认领探索任务书（#114）：五要素 + 认领态复核在任何 run 资源创建之前（不符 exit 8 零资源）；charter 标识入 run 登记册与 `run.json`，执行器注入 `E2E_CHARTER=#<n>`（#107 harness 预留位机械回填 finding.charter）；会话产出结构化 session sheet（`session-sheet.json`/`.md`，回答「被检验的规则是否被违反」）。**run 默认钉住**（#113）：数据环境+产物豁免保留窗口，run 结束停 per-run 计算容器但不删数据；**启动机会式回收**到期未钉住 run + **钉住门**（超期强制复核 / 达上限 → exit 6 + 待复核清单，零资源创建） | `devenv explore [--run-id ID] [--charter <issue#>]` | 0 或 2/3/4/5/6/8 |
-| 毕业转写与真跑校验落账（**一段式原子落账**；两段式确认令牌归 #111）：把 `reported` 缺陷转写为复现轨道用例。机械引擎（fast-check/schemathesis）直通转写（属性 seed→反例重放 / 契约 curl→API 用例）；非机械（agent 会话/monkey）→ `_drafts/` 草稿骨架（CI 不收集、文件头链 reported 缺陷，补完断言后重跑转正）。转写产 final（带预期失败行）/verify（去该行）两形态，**verify 形态在独立 verify 配置真跑一次**（per-run 隔离栈，testDir 在 repro/explore 树外）：未修必须失败、`--fixed`（fixImmediate）必须通过，**两方向都核对证据真实执行**（失败=预期断言失败 `errorClass=assertion` 非环境错误 + 执行回执证请求真发出；通过=断言真跑非空转）。判定不符 → **exit 9 零落盘**；前置健康检查失败按环境错误报（3/5，v1 归因盲区接受）。失败签名经 verify-run 产生、rebased 到复现轨道身份后写入 `graduation.failureSignature`（CI #112 比对同一份）；并核对用例被复现配置收集。状态机 reported→graduated（fixImmediate 生来绿→fixed）；重复毕业/退役后毕业 8、未知 ID/非法记录 10、草稿不可转正 8。**任一步失败工作区全量还原**；**不改任何 CI 文件**（目录约定+独立配置使双轨自动生效）；**不自动 commit**（用例+记录同一 commit 由人合入） | `devenv e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO]` | 0 或 2/3/4/5/6/8/9/10 |
+| 毕业（**两段式 + 确认令牌**，#111）：把 `reported` 缺陷转写为复现轨道用例。**第一段**（无 `--confirm`）预检→转写→verify 真跑→产**证据摘要 + 确认令牌**，**不落账**（记录保持 reported、无用例落盘）；机械引擎（fast-check/schemathesis）直通转写，非机械（agent 会话/monkey）→ `_drafts/` 草稿骨架（CI 不收集、无令牌、状态保持 reported，补完断言后重跑转正）。转写产 final（带预期失败行）/verify（去该行）两形态，**verify 形态在独立 verify 配置真跑一次**（per-run 隔离栈，testDir 在 repro/explore 树外）：未修必须失败、`--fixed`（fixImmediate）必须通过，**两方向都核对证据真实执行**（失败=预期断言失败 `errorClass=assertion` 非环境错误 + 执行回执证请求真发出；通过=断言真跑非空转）。判定不符 → **exit 9 零落盘**；前置健康检查失败按环境错误报（3/5）。起栈时 **docker inspect 实查**运行容器镜像 digest（api/worker/web `.Image` 一致=workspace 绑定）+ 执行器镜像 `.Id`（非 tag）+ **迁移表实查** `_prisma_migrations` 已应用校验和聚合 + 源码树哈希，连同证据内容哈希写入 run 登记册/run.json `runtime`/`evidenceHash` 扩展字段（树哈希→digest 对应）。**令牌绑定六元组**：verify-run 编号 + 证据内容哈希 + 源码树哈希 + 应用镜像 digest + 执行器镜像 digest + 迁移版本校验和（`grd1.<base64url>`）。**第二段** `--confirm <令牌>` 在 **per-worktree 生命周期写锁单一临界区**内重验令牌（树哈希/证据/无更新运行/登记册一致，**任一不符 exit 8 要求重跑**）并重转写+重判定后落账——**校验与写入之间无间隙**；确认记录（确认者/时间/证据快照/六元组）写入 `graduation.confirmation`，与 run 登记册互查（记录→登记册 via `verifiedRun.runId`；登记册→记录 via `defectId`/`graduatedDefectId`）。失败签名 rebased 到复现轨道身份写入 `graduation.failureSignature`（CI #112 比对同一份）；核对用例被复现配置收集。状态机 reported→graduated（fixImmediate 生来绿→fixed）；重复毕业/退役后毕业 8、未知 ID/非法记录 10、草稿不可转正 8。**任一步失败工作区全量还原**；**不改任何 CI 文件**；**不自动 commit**（用例+记录同一 commit 由人合入）。「确认者须为人类」是制度约定（PR review + 审计追责），CLI 不鉴别操作者身份；措辞口径：记录被测镜像及构建来源供**审计追溯**，不声称可证明构建内容。跨 worktree 并发由合入时校验兜底（#116） | `devenv e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO]`（第一段）；`devenv e2e graduate <DEF-NNNN> --confirm <令牌> [--by WHO]`（第二段） | 0 或 2/3/4/5/6/8/9/10 |
 | triage 衔接（#114；Spec-e2e §16）：**过门禁缺陷**（reported + gate 实测通过）→ 经 `devenv gh` 以 App 身份创建 `needs-triage` issue + 缺陷 JSON `issue` 字段回链（op 协议原子应用，生命周期写锁临界区内重核前置）；门禁未过/状态不符/已回链 → exit 8 零写入。**证据不全的发现**（`--needs-info`）→ `needs-info` issue（补证责任人 + 缺失证据明确，**零缺陷登记**）；缺 `--missing` → exit 2 | `devenv e2e triage <DEF-NNNN> [--by WHO]`、`devenv e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]` | 0 或 2/3/4/6/8/10/20–23 |
 | 钉住清单查询（#113；原因 + 时长 + 到期标记；只读；`--json` 终值含 `pins`/`cap`/`pinnedCount`/`dueCount`，人读表走 stderr） | `devenv e2e pins` | 0 或 2 |
 | 续钉 / 重新钉住（#113；超期复核出口之一，**记原因**；保留原始 since 计总时长，expires 顺延；已回收 run 拒绝 exit 8；与回收者串行化 `e2e-recycle-<wt>`，不触引擎） | `devenv e2e pin <rid> --reason R [--by WHO]` | 0 或 2/6/8 |
@@ -67,7 +67,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 认证入口真实集成测试（默认只读；写操作需显式旗标） | `devenv test:auth:integration [旗标]` | 0 或 1 或 2 |
 | 命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/供应链门禁/CI workflow 静态门禁/脚手架生成/e2e 隔离编排/e2e 生命周期决策引擎/e2e charter 认领与 triage 衔接，mock docker/gh） | `devenv test:devenv` | 0 或 1 |
 
-## 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记：9/10 已登记（#106）、8 已登记（#109/#114）、8/9 毕业场景扩展（#110），7 由 #116 登记）
+## 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记：9/10 已登记（#106）、8 已登记（#109/#114）、8/9 毕业场景扩展（#110）、8 确认令牌场景扩展（#111），7 由 #116 登记）
 
 | 码 | 含义 | 典型修复 |
 |---|---|---|
@@ -78,7 +78,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 5 | 超时（健康等待/镜像拉取） | `devenv logs <svc>` 排查；prefetch 重跑续跑 |
 | 6 | 独占锁或栈使用租约冲突（另一会话持锁 / 测试运行中；含生命周期写锁 `e2e-lifecycle-<wt>`、回收锁 `e2e-recycle-<wt>`）；**钉住防失控（#113）**：每 worktree 钉住达上限（`E2E_MAX_PINNED_RUNS`，默认 8）拒绝新 explore，或钉住超期（`E2E_PIN_EXPIRY_DAYS`，默认 14 天）强制显式复核——两者均 exit 6 + 待复核/到期清单（JSONL 事件），零资源创建；复用已钉住 run id 亦 exit 6（防重建库摧毁取证现场） | 等待或确认持有者已死（失效锁与失效租约会自动清理）；错误消息列出持有者与修复线索；钉住上限/超期：`devenv e2e pins` 查清单，`e2e unpin <rid>`（发现已登记 / `--abandon --reason` 放弃）或 `e2e pin <rid> --reason R` 续钉后重试 |
 | 7 | 生命周期校验失败（索引/注解/编号/diff 级；**由 #116 登记**，本表留位） | 见 #116 |
-| 8 | 状态转移/前置条件不合法（**#109 已登记：`e2e report` 复现门禁未过或前置不符——零登记**）：① 轮次低于被测路径下限（pure 1 / external-state ≥3）；② 任一轮未复现（`replayCommand` exit≠0）；③ 任一轮 `errorClass=infrastructure`（环境故障不是缺陷复现）或脚本 exit 2；④ 任一轮 `errorClass=unknown`（证据不足档**永不过门禁**，不得伪装成确定分类）；⑤ 任一轮无失败签名（脚本未按约定打 `NE-E2E-SIGNATURE` 哨兵行）；⑥ 多轮签名比对不符（不是同一断言处因同一原因失败）；⑦ 键空间不独立（各轮 run id / 库 / bucket / 队列须互异）；⑧ 前置状态声明为空白（字段**缺失**属输入契约违规，归 2）；⑨ 实测脚本与登记脚本 sha256 不符（门禁证的不是入库那份复现面）；⑩ 编号或脚本位已被占用（重跑取号）。**#110 毕业同码（零落盘）**：⑪ 重复毕业（记录已 graduated/fixed）或退役后毕业（retired 终态）；⑫ 复现脚本缺失（毕业前置）；⑬ 正式用例位已被占用（毕业是唯一合法写入路径）；⑭ 草稿不可转正（占位断言未替换/缺锚行）；⑮ 记录绑定哈希不符（transcribe 后记录被改，重跑 graduate）；⑯ expected-fail 毕业缺失败签名（verify-run 未产出证据）。**#114 已登记（charter/triage 前置不符，零写入）**：⑰ charter 五要素缺失（认领/绑定被拒，拒绝原因**逐项点名**缺哪项；内容为空/纯空白视同缺失）；⑱ charter 已被认领（`charter:claimed` 标签在场，并发探索互不重复）/已关闭（非 OPEN）/未认领即绑定（先 `charter claim`）；⑲ triage 门禁未过（`allFailed=false` 或轮次低于路径下限——证据不全走 needs-info，不冒充过门禁）/状态非 reported/已回链（不重复建 issue）。**#113 钉住状态转移/前置不符**：解钉时关联缺陷未过门禁登记 / 有失败发现但无已登记关联缺陷（先 report 或 `--abandon`）、对未钉住/已回收 run 解钉或续钉、run 不在登记册。后续票沿用本码：退役（#116） | **工作区零改动**（全有或全无）。读 stderr 拒绝原因与终值 `gate.reason`（机器可消费）；核对各轮 `.artifacts/e2e/<run-id>/replay.json` 的 `signature`/`verdict`/`keySpace`；基础设施档先按证据修运行环境再重报；签名不符核对脚本约定标记与断言是否被弱化；编号被占用重跑 `report` 重新取号（跨 worktree 撞号由 #116 renumber 收敛）；**毕业被拒**核对记录状态（重复毕业/退役）与草稿补完度，重跑 `graduate`；**charter 缺要素**按点名补全 issue 正文五要素小节再认领；**已认领**另选 charter 或待会话结束；**triage 门禁未过**先补证（needs-info）或重跑 report；**钉住解钉被拒**先 `report` 登记发现或 `--abandon --reason` 显式放弃 |
+| 8 | 状态转移/前置条件不合法（**#109 已登记：`e2e report` 复现门禁未过或前置不符——零登记**）：① 轮次低于被测路径下限（pure 1 / external-state ≥3）；② 任一轮未复现（`replayCommand` exit≠0）；③ 任一轮 `errorClass=infrastructure`（环境故障不是缺陷复现）或脚本 exit 2；④ 任一轮 `errorClass=unknown`（证据不足档**永不过门禁**，不得伪装成确定分类）；⑤ 任一轮无失败签名（脚本未按约定打 `NE-E2E-SIGNATURE` 哨兵行）；⑥ 多轮签名比对不符（不是同一断言处因同一原因失败）；⑦ 键空间不独立（各轮 run id / 库 / bucket / 队列须互异）；⑧ 前置状态声明为空白（字段**缺失**属输入契约违规，归 2）；⑨ 实测脚本与登记脚本 sha256 不符（门禁证的不是入库那份复现面）；⑩ 编号或脚本位已被占用（重跑取号）。**#110 毕业同码（零落盘）**：⑪ 重复毕业（记录已 graduated/fixed）或退役后毕业（retired 终态）；⑫ 复现脚本缺失（毕业前置）；⑬ 正式用例位已被占用（毕业是唯一合法写入路径）；⑭ 草稿不可转正（占位断言未替换/缺锚行）；⑮ 记录绑定哈希不符（transcribe 后记录被改，重跑 graduate）；⑯ expected-fail 毕业缺失败签名（verify-run 未产出证据）。**#114 已登记（charter/triage 前置不符，零写入）**：⑰ charter 五要素缺失（认领/绑定被拒，拒绝原因**逐项点名**缺哪项；内容为空/纯空白视同缺失）；⑱ charter 已被认领（`charter:claimed` 标签在场，并发探索互不重复）/已关闭（非 OPEN）/未认领即绑定（先 `charter claim`）；⑲ triage 门禁未过（`allFailed=false` 或轮次低于路径下限——证据不全走 needs-info，不冒充过门禁）/状态非 reported/已回链（不重复建 issue）。**#111 两段式确认令牌同码（零落盘）**：⑳ 令牌形态非法（非 `grd1.<base64url>` 或六元组 schema 不符）；㉑ 源码树哈希不符（第一段后代码变更，旧令牌失效）；㉒ 证据内容哈希不符（证据变更/缺失）；㉓ 存在更新 verify-run（旧令牌失效）；㉔ 登记册不一致（缺失/状态非 ok/应用镜像 digest/执行器镜像 digest/迁移校验和/树哈希/证据哈希与令牌不符）；㉕ 呈现令牌与第一段签发令牌不符，或第一段提案缺失/损坏；㉖ 正式用例位被占且非本缺陷转写产物（幂等重毕业仅允许字节一致）；㉗ 草稿无 verify-run/令牌不可 confirm。**#113 钉住状态转移/前置不符**：解钉时关联缺陷未过门禁登记 / 有失败发现但无已登记关联缺陷（先 report 或 `--abandon`）、对未钉住/已回收 run 解钉或续钉、run 不在登记册。后续票沿用本码：退役（#116） | **工作区零改动**（全有或全无）。读 stderr 拒绝原因与终值 `gate.reason`（机器可消费）；核对各轮 `.artifacts/e2e/<run-id>/replay.json` 的 `signature`/`verdict`/`keySpace`；基础设施档先按证据修运行环境再重报；签名不符核对脚本约定标记与断言是否被弱化；编号被占用重跑 `report` 重新取号（跨 worktree 撞号由 #116 renumber 收敛）；**毕业被拒**核对记录状态（重复毕业/退役）与草稿补完度，重跑 `graduate`；**令牌被拒**读终值 `reason` 定位六元组元素（sourceTreeHash/evidenceHash/verifyRunId/registry/appImageDigest/executorImageDigest/migrationVersion），重跑 `graduate` 第一段产新令牌再 `--confirm`（代码/证据/运行已变，旧确认自动失效）；**charter 缺要素**按点名补全 issue 正文五要素小节再认领；**已认领**另选 charter 或待会话结束；**triage 门禁未过**先补证（needs-info）或重跑 report；**钉住解钉被拒**先 `report` 登记发现或 `--abandon --reason` 显式放弃 |
 | 9 | 毕业校验运行判定不符（op 协议 V 载荷：expect=fail 却通过 / expect=pass 却失败）——**工作区零落盘**（全有或全无）。**#110 毕业真跑两方向证据核对不符同码**：expect=fail 却 `did-not-fail`（缺陷已修/环境漂移）、`wrong-error-class`（失败属 infrastructure/locator/unknown 而非预期断言失败）、`not-executed`（缺执行回执——断言未真实行使被测路径，空转/标记伪过盲区兜底）、`execution-mismatch`（回执观测值与签名 actual 不符）、`assertion-mismatch`（不在预期断言处失败/断言被弱化）；expect=pass 却 `still-failing` 或 `not-executed`（通过可能是空转） | 读 stderr 拒绝原因与 `verdict` 事件（did-not-fail/still-failing/wrong-error-class/not-executed/execution-mismatch/assertion-mismatch）；核对 `.artifacts/e2e/<run-id>/verify-results.json` 的失败签名与执行回执（`execution-receipt` 附件）；缺陷已修走 confirm-fix（#111），环境漂移先修栈，断言弱化核对模板派生期望值 |
 | 10 | 缺陷不存在或 schema 不符（未知 `DEF-NNNN`、记录 JSON 解析失败、zod 判别联合校验失败、ID 形态非法；**replay 复现脚本缺失** `apps/e2e/replay/<ID>.mjs`、`replayCommand` 含 tab/换行——脚本随记录入库是长期重建依据，事实源完整性同档拒绝） | 核对 `apps/e2e/defects/` 下记录与 `apps/e2e/replay/` 下脚本；按 stderr 给出的字段路径修正记录（schema 见 `apps/e2e/src/defect/schema.ts`）；**report 同档**——事实源树内有非法记录（取号/编号占用核对前即拒，零资源创建）、DEF 编号容量耗尽（DEF-0001..DEF-9999） |
 | 20 | 配置/授权不符（认证入口） | 核对 `devenv/github-app.json` 与本机授权 |
@@ -261,7 +261,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 | explore 启动/运行所有权 | e2e-owner-<wt>-<runid>（排他，per-run-id，创建资源前取得 → 回收结束释放）；e2e-admit-<wt>（短临界区） | 同 run id 的第二个进程在启动窗口等待/exit 6，绝不进入清理路径破坏对方尚未启动的资源；admission 锁串行化「取得所有权 → 计数 → 登记」，并发计数含启动中预留名额；锁名与容器 worktree 标签含 worktree 后缀，跨 worktree 同名显式 run id 互不误判 |
 | e2e replay（#108，运行期；每轮 attempt 一个独立 run） | stack-<wt> 共享租约（从起 per-run 资源到最后一轮回收全程）；每轮 e2e-owner-<wt>-<runid> + e2e-admit-<wt>（与 explore 同一准入/所有权机制）；e2e-image-<wt>（仅镜像构建/核对窗口） | 与 explore 同口径：多个 run 可并行（受 `E2E_MAX_CONCURRENT_RUNS` 硬上限，含启动预留），与 down/restart/migrate 等排他意图双向互斥（等待/exit 6）；同 run id 第二个进程启动窗口即拒，绝不进入清理路径；**不取生命周期写锁 `e2e-lifecycle-<wt>`**——replay 只读事实源（门禁回填归 #109 report、修复确认归 #111 confirm-fix），与生命周期写命令无互斥；轮次间串行（上一轮回收结束才起下一轮键空间） |
 | e2e report（#109；门禁轮次运行期 + 登记临界区） | **门禁轮次**：stack-<wt> 共享租约（从起 per-run 资源到最后一轮回收全程）+ 每轮 e2e-owner-<wt>-<runid> / e2e-admit-<wt>（与 explore/replay 同一准入与所有权机制）+ e2e-image-<wt>（仅镜像构建/核对窗口）；**登记阶段**：e2e-lifecycle-<wt> 排他写锁（取锁 → 引擎判定 → op 原子应用结束持同一把） | 门禁轮次与 explore/replay 同口径：多 run 可并行（受 `E2E_MAX_CONCURRENT_RUNS` 硬上限，含启动预留），与 down/restart/migrate 双向互斥（等待/exit 6）；同 run id 第二个进程启动窗口即拒；轮次间串行（上一轮回收结束才起下一轮键空间——**独立键空间是门禁的硬要求**，同库重复重放会撞唯一约束伪装成未复现）。**锁序：stack 共享租约 → lifecycle 排他写锁**（无反向持有者：registry rebuild 只取 lifecycle 锁不取栈锁，故无环）；登记阶段与同 worktree 其它生命周期写命令互斥（冲突等待 60s 或 exit 6，零落盘）。取号在 plan 阶段（只读，不持写锁），登记阶段重核编号占用——被占用即 exit 8 要求重跑，跨 worktree 撞号由合入时 renumber 收敛 |
-| e2e graduate（#110；真跑运行期 + 落账临界区） | **真跑运行期**：stack-<wt> 共享租约（从起 per-run 资源到回收全程）+ e2e-owner-<wt>-<runid> / e2e-admit-<wt>（与 explore/replay/report 同一准入与所有权机制）+ e2e-image-<wt>（仅镜像构建/核对窗口）；**落账阶段**：e2e-lifecycle-<wt> 排他写锁（取锁 → 引擎重预检 → op 原子应用结束持同一把） | 真跑与 explore/replay/report 同口径：多 run 可并行（受 `E2E_MAX_CONCURRENT_RUNS` 硬上限，含启动预留），与 down/restart/migrate 双向互斥（等待/exit 6）；同 run id 第二个进程启动窗口即拒。**锁序：stack 共享租约 → lifecycle 排他写锁**（无反向持有者，故无环）；落账阶段与同 worktree 其它生命周期写命令互斥（冲突等待 60s 或 exit 6，零落盘）。转写在只读阶段（不持写锁），落账阶段重核状态/记录绑定哈希/位占用——不符即 exit 8 要求重跑（#111 两段式令牌在此边界插入）。**毕业不改 CI 文件**，复现轨道收集由独立配置自动生效 |
+| e2e graduate（#110 真跑；#111 两段式确认落账） | **第一段真跑运行期**：stack-<wt> 共享租约（从起 per-run 资源到回收全程）+ e2e-owner-<wt>-<runid> / e2e-admit-<wt>（与 explore/replay/report 同一准入与所有权机制）+ e2e-image-<wt>（仅镜像构建/核对窗口）；**第二段 --confirm 落账**：e2e-lifecycle-<wt> 排他写锁（**单一临界区**：取锁 → 采集现场事实（树哈希/证据哈希/登记册/无更新运行）→ 引擎重验令牌六元组 → op 原子应用结束持同一把，**校验与写入之间无间隙**） | 真跑与 explore/replay/report 同口径：多 run 可并行（受 `E2E_MAX_CONCURRENT_RUNS` 硬上限，含启动预留），与 down/restart/migrate 双向互斥（等待/exit 6）；同 run id 第二个进程启动窗口即拒。**锁序：stack 共享租约 → lifecycle 排他写锁**（无反向持有者，故无环）；第二段确认与同 worktree 其它生命周期写命令互斥（冲突等待 60s 或 exit 6，零落盘）。**两进程携同一令牌并发 --confirm：写锁串行化 → 恰好一个落账，另一个重验时记录已 graduated/树哈希已变 → exit 8（或锁等待超时 exit 6）**。第一段转写/真跑不持写锁（只产令牌不落账）；第二段重验树哈希/证据/无更新运行/登记册一致——任一不符 exit 8 要求重跑。跨 worktree 并发由合入时校验兜底（撞号 renumber/索引一致性/diff 级，#116）。**毕业不改 CI 文件**，复现轨道收集由独立配置自动生效 |
 | e2e 回收（#113：explore/ci 启动机会式清理 + `e2e recycle`） | stack-<wt> 共享租约（调用方持有或自取）→ e2e-recycle-<wt>（排他，串行化回收者）→ 每候选 e2e-owner-<wt>-<rid>（排他，带 `recycle-held` 标记） | 锁序 stack 租约 → recycle → owner（无反向持有者，无环）。回收者持有的所有权锁带标记，**不计入 `E2E_MAX_CONCURRENT_RUNS` 并发上限**（不是活动 run）；同 run id 新 run 在回收窗口被所有权锁拒绝（exit 6），绝不与回收者竞态删建。best-effort：单候选失败/锁占用只 WARN 跳过，不阻塞启动；到期不自动删钉住 run |
 | e2e pin / unpin（#113 钉住状态写） | e2e-recycle-<wt>（排他，与回收者串行化） | 防解钉/续钉写登记册时回收者并发删除同一 run；**不取栈锁/租约**（纯登记册写，不触引擎），与生命周期写锁正交；冲突等待 60s 或 exit 6。`e2e pins` 只读不持锁 |
 | build / gen 触发的 lockgen | lockgen（机器级） | 跨 worktree 互斥（共享标签/容器清理）；冲突等待或 exit 6（重跑即续） |
@@ -974,13 +974,15 @@ orphan`、`e2e_pins.due/pending_review/list`、`e2e_pin.renewed/unpinned`）；`
 die 硬错误路径（exit 6 上限/超期、exit 8 状态不符）不发终值事件，但**清单 JSONL 事件在
 die 前已发出**（机器可消费）。
 
-## e2e graduate 毕业转写与真跑校验落账（#110）
+## e2e graduate 毕业转写与真跑校验落账（#110 三段式；#111 两段式确认令牌）
 
-**命令语义（Spec-e2e §6 / GLOSSARY「毕业」）**：`devenv e2e graduate <ID>` 把 `reported`
-缺陷转写为复现轨道用例并落账——复现轨道用例的**唯一合法写入路径**。本票**一段式原子
-落账**；两段式确认令牌（证据摘要 → 人核对 → `--confirm` 落账）归 #111，transcribe→commit
-边界已为其留位。**毕业不改任何 CI 文件**：目录约定（`tests/repro/`）+ 独立 Playwright
-配置使双轨自动生效，毕业只**验证用例被复现配置收集**。
+**命令语义（Spec-e2e §6 / GLOSSARY「毕业」「确认令牌」）**：`devenv e2e graduate <ID>` 把
+`reported` 缺陷转写为复现轨道用例——复现轨道用例的**唯一合法写入路径**。**两段式**（#111）：
+第一段（无 `--confirm`）预检→转写→verify 真跑→产**证据摘要 + 确认令牌**，**不落账**（记录保持
+reported、无用例落盘）；人类指挥者核对证据摘要后执行第二段 `--confirm <令牌>`，在 per-worktree
+生命周期写锁**单一临界区**内重验令牌并落账（校验与写入之间无间隙）。**毕业不改任何 CI 文件**：
+目录约定（`tests/repro/`）+ 独立 Playwright 配置使双轨自动生效，毕业只**验证用例被复现配置收集**。
+草稿区骨架（非机械引擎）无真跑/无令牌，直接落骨架（状态保持 reported），补完断言后重跑转正走两段式。
 
 ### 转写模板（机械直通 vs 草稿区）
 
@@ -1027,35 +1029,79 @@ verify-run 的 `.verify-run/…` file 分量替换为 repro 路径）后写入 `
 CI（#112）对复现轨道真跑提取的签名与入库这份**比对同一份**（同一判定器、同一来源命名空间）。
 fixImmediate（通过）无失败签名（`graduation.mode=fixImmediate`，`status=fixed` + `fix`）。
 
+### 两段式确认令牌（#111）
+
+**第一段（产令牌，不落账）**：过判定 + 收集核对后，采集**六元组**并产确认令牌
+`grd1.<base64url(JSON 六元组)>`，持久化第一段提案 `.devenv-state/e2e-graduate/<ID>.json`
+（gitignored 派生状态：令牌/证据摘要/六元组/记录绑定哈希）。终值 `stage="stage1" landed="false"
+token=… evidenceHash=… runId=…`；stderr 打印证据摘要路径与令牌。**记录保持 reported，无用例落盘**。
+
+**六元组采集（起栈时实查，非 tag）**：
+- **应用镜像 digest**：`docker inspect` 实际运行的 api/worker/web 容器 `.Image`（三者须一致，
+  且 == workspace 绑定镜像 `WS_IMAGE_EFFECTIVE`——服务绑定核对）；逐容器明细入 `runtime.appContainers`。
+- **执行器镜像 digest**：`docker image inspect` 按不可变 ID 实查 `.Id`（compose 注入的执行器镜像）。
+- **迁移版本校验和**：e2e 库 `_prisma_migrations` 已应用行实查（`finished_at IS NOT NULL`，
+  按 name 排序）→ 逐条 `{name,checksum}` 入 `runtime.migrations`，聚合 sha256 入 `runtime.migrationChecksum`。
+- **源码树哈希**：构建镜像所用快照哈希（`ENSURE_SNAPSHOT_HASH`）入 `runtime.sourceTreeHash`
+  ——**树哈希→digest 对应关系**（镜像 label `devenv.snapshot.hash` + 状态文件绑定 + 登记册同记录）。
+- **证据内容哈希**：`verify-results.json` 字节 sha256 入 `evidenceHash`。
+- 以上写入 run 登记册 `.devenv-state/e2e-runs/<run-id>.json` 与 `run.json` 的 `runtime`/`evidenceHash`
+  扩展字段（**additive**，既有读者 #70/#108/#109/#110 只读 `images`/`resources` 等，向后兼容）。
+
+**第二段（`--confirm <令牌>`，写锁单一临界区落账）**：`ensure_fresh_workspace`（锁外镜像刷新）→
+取 `e2e-lifecycle-<wt>` 排他写锁 → **锁内**采集现场事实（`snapshot_capture` 当前树哈希、证据文件
+sha256、令牌 verify-run 登记册条目、本缺陷更新 verify-run 扫描）→ 装载荷（提案投影 + 现场事实）→
+引擎 `graduate confirm` **逐元重验**（树哈希/证据哈希/无更新运行/登记册一致 + 记录绑定 + 呈现令牌==
+签发令牌）→ **重转写 final + 重判定证据派生签名**（落账内容派生自已验证的记录与证据，不信任提案字节）
+→ op 原子应用 → 登记册回写 `graduatedDefectId`/`confirmedAt`。**校验与写入之间无间隙**。
+
+**确认记录**写入 `graduation.confirmation{at,by,evidenceSnapshot,token}`（token 为六元组对象）；
+`graduation.verifiedRun.runId` = 令牌 verifyRunId。**互查**：记录→登记册 via runId；登记册→记录 via
+`defectId`（第一段）/`graduatedDefectId`（第二段）。**幂等重毕业**：正式位被占且字节 == 重转写 final
+（同一缺陷先前毕业产物，如夹具 retrofit 重置后重跑）→ 允许覆盖；否则 8。
+
+**令牌失效**：代码变更（树哈希）/证据变更/缺失/更新 verify-run/登记册不一致 → 旧令牌 `--confirm`
+**exit 8 零落账**，要求重跑第一段。**并发确认**：两进程携同一令牌同时 `--confirm`，写锁串行化 →
+恰好一个落账，另一个重验时记录已 graduated/树哈希已变 → exit 8（或锁等待超时 exit 6）。
+
+**措辞口径（Spec-e2e §6）**：记录被测镜像及其构建来源用于**审计与追溯**，**不声称可证明测的就是
+这份代码**（构建缓存/未锁定依赖/未被哈希覆盖的 Dockerfile 输入都可能使同源码产出不同构建；可复现
+构建是后续增强）。「确认者须为人类」是**制度约定**（PR review + 审计追责保障），CLI 不鉴别本地操作者
+身份；agent 侧 GitHub 操作以 App 身份出现，合入者可在 PR 记录中区分。跨 worktree 并发由合入时校验
+兜底（撞号 renumber/索引一致性/diff 级，#116）。
+
 ### 落账事务与状态机
 
-过判定 → **同一事务**经 op 行协议宿主侧原子应用（全有或全无）：
+第二段重验过 → **同一事务**经 op 行协议宿主侧原子应用（全有或全无）：
 - `apps/e2e/tests/repro/def-NNNN.spec.ts`（final 形态；转正另 `D` 草稿）；
-- `apps/e2e/defects/<ID>.json`（`status=graduated` + `graduation{mode,verifiedRun,failureSignature}`；
+- `apps/e2e/defects/<ID>.json`（`status=graduated` + `graduation{mode,verifiedRun,failureSignature,confirmation}`；
   fixImmediate → `status=fixed` + `fix`）；
 - `apps/e2e/.registry.json`（派生缓存同事务重建）；
-- 运行登记册 `.devenv-state/e2e-runs/<run-id>.json`：落账成功后写回 `defectId` + `graduateRole=verify-run`。
+- 运行登记册 `.devenv-state/e2e-runs/<run-id>.json`：第一段写回 `defectId`/`graduateRole=verify-run`/
+  `graduateStage=stage1`；第二段写回 `graduatedDefectId`/`confirmedAt`/`graduateStage=stage2-confirmed`。
 
 状态机：`reported → graduated`（expected-fail）；fixImmediate 生来绿 `→ fixed`。
 **重复毕业**（graduated/fixed）/退役后毕业 → 8；未知 ID/非法记录 → 10；草稿不可转正 → 8；
-记录绑定哈希不符（transcribe 后记录被改）→ 8。**任一步失败工作区全量还原**（op 原子应用）。
+记录绑定哈希不符/令牌六元组任一不符 → 8。**任一步失败工作区全量还原**（op 原子应用）。
 **不自动 commit**：用例与缺陷记录同一 commit 由人合入（修复 PR 顺带毕业走 `--fixed`）。
 
 ### 引擎桥与三段式
 
-决策引擎（`apps/e2e/src/graduate/command.ts` 的 `transcribe|judge|commit`）容器内运行、不落盘。
+决策引擎（`apps/e2e/src/graduate/command.ts` 的 `transcribe|judge|commit|confirm`）容器内运行、不落盘。
 `lib/e2e-graduate.sh` 编排：① transcribe（#106 树 tar 桥，数据线 + V 载荷）→ ② 宿主 per-run
-真跑 + 导出 `verify-results.json` + judge（#108 stdin 载荷桥）+ 收集核对 → ③ commit（树 tar +
-载荷 `.graduate-payload.json` 同一 stdin 通道，镜像 #109 report 桥；写锁内重预检 + op 原子应用）。
+真跑 + 导出 `verify-results.json` + judge（#108 stdin 载荷桥）+ 收集核对 + 六元组采集 → 第一段产
+令牌/提案（不落账）；第二段 confirm（树 tar + 载荷 `.graduate-payload.json` 同一 stdin 通道，镜像
+#109 report 桥；**写锁单一临界区**内采集现场事实 + 引擎重验 + 重转写/重判定 + op 原子应用）。
+令牌纯引擎 `apps/e2e/src/graduate/token.ts`（构造/解析/逐元重验，零基础设施单测）。
 
 **输出协议**：长命令 JSONL（`step.started/completed target="e2e database"|"graduate verify-run"|
-"graduate collection"|"graduate commit"|"graduate"`，verdict=reproduced/passed/did-not-fail/
-still-failing/wrong-error-class/not-executed/…）+ `--json` 终值单行 JSON（`command/subcommand:
-"graduate"/status/exitCode/defectId/mode/status/runId/specPath/recordPath/reason/hint`）。
+"graduate collection"|"graduate confirm"|"graduate"`，verdict=reproduced/passed/did-not-fail/
+still-failing/wrong-error-class/not-executed/token-issued/graduated/refused…）+ `--json` 终值单行 JSON
+（`command:"e2e"/status/exitCode/defectId/mode/stage/landed/runId/token/evidenceHash/specPath/recordPath/reason/hint`）。
 非 `--json` 模式 stdout 为空，人类摘要走 stderr。
 
-**退出码**：0 毕业成功 | 2 用法 | 3 环境未就绪 | 4 任务失败（容器/落盘/收集）| 5 超时 |
-6 锁/租约冲突 | **8 状态转移/前置不符（零落盘）** | **9 真跑判定不符（零落盘）** | 10 缺陷不存在/schema。
+**退出码**：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败（容器/落盘/收集）| 5 超时 |
+6 锁/租约冲突 | **8 状态转移/前置不符/令牌重验不符（零落盘）** | **9 真跑判定不符（零落盘）** | 10 缺陷不存在/schema。
 
 ## e2e charter 认领与 triage 衔接（#114）
 

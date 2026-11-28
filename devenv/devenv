@@ -118,12 +118,14 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             登记探索发现：门禁由命令**实测**（按被测路径 pure 1 轮 /
                             external-state ≥3 轮，每轮独立键空间 + 明确前置状态 +
                             逐轮签名比对）；不过 exit 8 零登记；过则记录+脚本原子入库
-  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO]
-                            毕业转写与真跑校验落账（一段式；两段式令牌归 #111）：reported
-                            缺陷转写为复现轨道用例，verify 形态独立配置真跑一次（未修必须
-                            失败/fixImmediate 必须通过，两方向核对证据真实执行）；判定不符
-                            exit 9 零落盘；重复毕业 8、未知 ID 10；签名写入 graduation；
-                            不改 CI 文件、不自动 commit（用例+记录同一 commit 由人合入）
+  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO] [--confirm 令牌]
+                            毕业（两段式，#111）：第一段（无 --confirm）预检→转写→verify
+                            形态独立配置真跑一次（未修必须失败/fixImmediate 必须通过，两方向
+                            核对证据真实执行）→ 产证据摘要 + 确认令牌（六元组），**不落账**；
+                            第二段 --confirm <令牌> 在生命周期写锁单一临界区内重验令牌（树哈希/
+                            证据/无更新运行/登记册一致，任一不符 exit 8 要求重跑）并落账，确认
+                            记录写入 graduation.confirmation。判定不符 exit 9 零落盘；重复毕业
+                            8、未知 ID 10；不改 CI 文件、不自动 commit（用例+记录同一 commit）
   e2e logs --run-id ID [svc] [-f] [--tail N]
                             观察 per-run 容器日志（透传原始流；api|worker|web，默认 api）
   e2e triage <DEF-NNNN> [--by WHO]
