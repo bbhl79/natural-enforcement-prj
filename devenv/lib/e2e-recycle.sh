@@ -462,7 +462,7 @@ cmd_e2e_unpin() { # 解钉：e2e unpin <rid> [--abandon --reason R] [--by WHO]
     unpin_reason="no-findings（绿跑，无发现需登记）"
   else
     unpin_reason="findings-registered: ${registered[*]}"
-    defects_json="$(printf '%s\n' "${registered[@]}" | jq -R -s 'split("\n") | map(select(length > 0))')"
+    defects_json="$(printf '%s\n' ${registered[@]+"${registered[@]}"} | jq -R -s 'split("\n") | map(select(length > 0))')"
     if e2e_run_had_findings "$rid"; then
       warn "run 失败计数可能多于已登记缺陷数（${#registered[@]}）——若仍有未登记发现，解钉后窗口仅保留 ${E2E_RETENTION_WINDOW_DAYS} 天；必要时续钉或补登记"
     fi

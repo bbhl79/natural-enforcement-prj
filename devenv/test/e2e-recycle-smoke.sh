@@ -36,8 +36,23 @@ db_exists() { # <dbname> → 0 存在
   n="$($DEVENV exec db -- psql -U ne -d natural_enforcement_dev -Atc "SELECT count(*) FROM pg_database WHERE datname='$1'" 2>/dev/null || echo 0)"
   [[ "$n" == "1" ]]
 }
-bucket_list() { $DEVENV exec tools -- pnpm --filter @ne/api exec node -e \
-  'const{S3Client,ListBucketsCommand}=require("@aws-sdk/client-s3");const c=new S3Client({endpoint:process.env.S3_ENDPOINT,region:process.env.S3_REGION||"us-east-1",forcePathStyle:true,credentials:{accessKeyId:process.env.S3_ACCESS_KEY,secretAccessKey:process.env.S3_SECRET_KEY}});c.send(new ListBucketsCommand({})).then(r=>{(r.Buckets||[]).forEach(b=>console.log(b.Name))}).catch(e=>{console.error(e.message);process.exit(1)});' 2>/dev/null; }
+# tools 容器偶发启动慢/竞态：S3 探针带超时 + 重试（最多 3 次），避免单次抖动误判
+TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+s3_node() { # <node-script> [args...] → stdout（retry 3，每次 timeout 90s）
+  local script="$1"; shift
+  local i out
+  for i in 1 2 3; do
+    if [[ -n "$TIMEOUT_BIN" ]]; then
+      out="$("$TIMEOUT_BIN" 90 $DEVENV exec tools -- pnpm --filter @ne/api exec node -e "$script" "$@" 2>/dev/null)" && { printf '%s' "$out"; return 0; }
+    else
+      out="$($DEVENV exec tools -- pnpm --filter @ne/api exec node -e "$script" "$@" 2>/dev/null)" && { printf '%s' "$out"; return 0; }
+    fi
+    sleep 2
+  done
+  return 1
+}
+S3_CLIENT='const{S3Client}=require("@aws-sdk/client-s3");const c=new S3Client({endpoint:process.env.S3_ENDPOINT,region:process.env.S3_REGION||"us-east-1",forcePathStyle:true,credentials:{accessKeyId:process.env.S3_ACCESS_KEY,secretAccessKey:process.env.S3_SECRET_KEY}});'
+bucket_list() { s3_node "${S3_CLIENT}const{ListBucketsCommand}=require(\"@aws-sdk/client-s3\");c.send(new ListBucketsCommand({})).then(r=>{(r.Buckets||[]).forEach(b=>console.log(b.Name))}).catch(e=>{console.error(e.message);process.exit(1)});"; }
 bucket_exists() { bucket_list | grep -qx "$1"; }
 
 # --- 1. explore 默认钉住 -------------------------------------------------------
@@ -61,8 +76,7 @@ LIVE="$($DEVENV --json ps -a 2>/dev/null | jq -s --arg p "${PROJ}-e2e-${RID}" '[
 # --- 2. 单 run 占用实测（窗口校准）---------------------------------------------
 ART_KB="$(du -sk "$ART/$RID" 2>/dev/null | awk '{print $1}')"
 DB_BYTES="$($DEVENV exec db -- psql -U ne -d natural_enforcement_dev -Atc "SELECT pg_database_size('$DB')" 2>/dev/null || echo 0)"
-BU_BYTES="$($DEVENV exec tools -- pnpm --filter @ne/api exec node -e \
-  'const{S3Client,ListObjectsV2Command}=require("@aws-sdk/client-s3");const c=new S3Client({endpoint:process.env.S3_ENDPOINT,region:process.env.S3_REGION||"us-east-1",forcePathStyle:true,credentials:{accessKeyId:process.env.S3_ACCESS_KEY,secretAccessKey:process.env.S3_SECRET_KEY}});(async()=>{let t=0,n=0,token;do{const p=await c.send(new ListObjectsV2Command({Bucket:process.argv[1],ContinuationToken:token}));for(const o of p.Contents||[]){t+=o.Size||0;n++}token=p.IsTruncated?p.NextContinuationToken:undefined}while(token);console.log(JSON.stringify({objects:n,bytes:t}))})().catch(e=>{console.error(e.message);process.exit(1)});' "$BU" 2>/dev/null || echo '{"objects":0,"bytes":0}')"
+BU_BYTES="$(s3_node "${S3_CLIENT}const{ListObjectsV2Command}=require(\"@aws-sdk/client-s3\");(async()=>{let t=0,n=0,token;do{const p=await c.send(new ListObjectsV2Command({Bucket:process.argv[1],ContinuationToken:token}));for(const o of p.Contents||[]){t+=o.Size||0;n++}token=p.IsTruncated?p.NextContinuationToken:undefined}while(token);console.log(JSON.stringify({objects:n,bytes:t}))})().catch(e=>{console.error(e.message);process.exit(1)});" "$BU" || echo '{"objects":0,"bytes":0}')"
 {
   printf 'run=%s\n' "$RID"
   printf 'artifacts_kb=%s\n' "${ART_KB:-0}"
@@ -78,6 +92,9 @@ ev_run explore-aged "$DEVENV" explore --run-id "$AGED"
 [[ "$?" == 0 ]] && ok "老化演练 run exit 0（run=$AGED）" || bad "explore-aged" "见 explore-aged.err"
 ev_run unpin-aged "$DEVENV" e2e unpin "$AGED" --abandon --reason "回收演练：显式放弃转窗口"
 [[ "$?" == 0 ]] && ok "老化 run 显式放弃解钉（转窗口）" || bad "unpin-aged" "见 unpin-aged.err"
+# 开发 bucket 懒创建（首次 dev 上传才建）：显式建立以便实证「清理永不触碰开发 bucket」
+s3_node "${S3_CLIENT}const{CreateBucketCommand}=require(\"@aws-sdk/client-s3\");c.send(new CreateBucketCommand({Bucket:\"ne-dev-evidence\"})).then(()=>console.log(\"created\")).catch(e=>{if(/BucketAlreadyOwnedByYou|BucketAlreadyExists/.test(e.name||e.message))console.log(\"exists\");else{console.error(e.message);process.exit(1)}});" >/dev/null \
+  && ok "开发 bucket ne-dev-evidence 在场（供清理豁免实证）" || bad "dev-bucket-setup" "无法建立开发 bucket"
 AGED_DB="e2e_$(printf '%s' "$AGED" | tr -c 'a-z0-9' '_')"
 # 沙箱时间前拨 8 天（> 7 天窗口）触发机会式清理
 NOW_REAL="$(date +%s)"; export DEVENV_E2E_NOW="$((NOW_REAL + 8 * 86400))"
