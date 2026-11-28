@@ -3,7 +3,7 @@
   "id": "DEF-0001",
   "title": "点位名称纯空白被接受入库（契约 nonblank 规则缺席）",
   "summary": "POST /enforcement-points 接受 name=\" \"（纯空白，#107 收缩后最小反例）并入库，返回 201 + 数字 id。契约 nameSchema 只有 min(1)/max(200)/regex 排除 U+0000，无 trim/nonblank；对照证据展示名 validateOriginalName 有纯空白拒绝——两模块口径不一致。原型 lineage：PROTO/apps/e2e/defects/DEF-0002.json 同类 spec 债务（原型内 status=retired，reason 记「是否收紧留 SPEC 决策」），dev 至今未收紧，本记录是该缺陷在 dev 的首条入库事实源。发现由 #107 缺口探针 GAP-PT-NAME-01（E2E_CHARTER_GAPS=1）产出结构化反例，#109 report 实测门禁（external-state，3 轮独立键空间）登记。是否收紧契约属业务决策，不在 e2e 票顺手改。",
-  "status": "graduated",
+  "status": "reported",
   "layer": "api",
   "discoveredAt": "2026-11-28T16:01:50Z",
   "discoveredBy": "hulei815-agent",
@@ -205,36 +205,6 @@
       "compareReason": "matched",
       "measuredAt": "2026-11-28T16:01:50Z",
       "scriptSha256": "00d78624b77b01ea73ae99ed61158fcbcc5f69c291180fa0d17d2b7abd1628eb"
-    }
-  },
-  "graduation": {
-    "at": "2026-11-28T16:42:54Z",
-    "by": "hulei815-agent",
-    "specPath": "tests/repro/def-0001.spec.ts",
-    "mode": "expected-fail",
-    "verifiedRun": {
-      "expect": "fail",
-      "outcome": "fail",
-      "at": "2026-11-28T16:42:54Z",
-      "runId": "grad-6358c7ce-1795884174-22860"
-    },
-    "failureSignature": {
-      "errorClass": "assertion",
-      "assertionId": "tests/repro/def-0001.spec.ts#DEF-0001 点位名称纯空白被接受入库（契约 nonblank 规则缺席）#a1",
-      "semanticMarkers": [
-        {
-          "key": "actual",
-          "value": "201"
-        },
-        {
-          "key": "expected",
-          "value": "400"
-        },
-        {
-          "key": "matcher",
-          "value": "toBe"
-        }
-      ]
     }
   }
 }
