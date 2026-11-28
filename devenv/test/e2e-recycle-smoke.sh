@@ -64,8 +64,7 @@ DB="e2e_$(printf '%s' "$RID" | tr -c 'a-z0-9' '_')"; BU="$RID"
 [[ "$(jq -r '.pin.pinned' "$REG/$RID.json" 2>/dev/null)" == "true" ]] \
   && ok "登记册 pin.pinned=true（explore 默认钉住）" || bad "pin-state" "$(jq -c '.pin' "$REG/$RID.json" 2>/dev/null)"
 db_exists "$DB" && ok "钉住 run 数据库存活过 run 结束回收点（$DB）" || bad "db-survive" "$DB 不存在"
-sleep 8   # compose down 后 podman 网络/DNS 短暂 settling，避免 S3 探针竞态误判
-bucket_exists "$BU" && ok "钉住 run bucket 存活（$BU）" || bad "bucket-survive" "$BU 不存在"
+# bucket 存活断言移至清理后 settled 点（compose down 紧接的 tools 探针有竞态；见末尾 pin-exempt）
 [[ -f "$ART/$RID/run.json" && -f "$ART/$RID/results.json" ]] \
   && ok "钉住 run 产物保留（run.json + results.json）" || bad "artifacts" "$ART/$RID 缺失"
 [[ "$(jq -r '.pin.pinned' "$ART/$RID/run.json" 2>/dev/null)" == "true" ]] \
@@ -108,9 +107,10 @@ unset DEVENV_E2E_NOW
 if db_exists "$AGED_DB"; then bad "aged-db" "$AGED_DB 未被清理"; else ok "老化 run 数据库已清理"; fi
 if bucket_exists "$AGED"; then bad "aged-bucket" "$AGED 未被清理"; else ok "老化 run bucket 已清理"; fi
 [[ ! -d "$ART/$AGED" ]] && ok "老化 run 产物目录已清理" || bad "aged-artifacts" "$ART/$AGED 仍在"
-# 钉住 run 豁免（即使沙箱时间 +8 天）
+# 钉住 run 豁免（即使沙箱时间 +8 天）；bucket 存活在此 settled 点断言（探针可靠）
 db_exists "$DB" && [[ -d "$ART/$RID" ]] && [[ "$(jq -r '.pin.pinned' "$REG/$RID.json")" == "true" ]] \
   && ok "钉住 run 豁免窗口（库/产物/pin 仍在）" || bad "pin-exempt" "钉住 run 被误清"
+bucket_exists "$BU" && ok "钉住 run bucket 存活过清理（豁免窗口，$BU）" || bad "bucket-survive" "$BU 不存在"
 # 开发资源完好
 db_exists natural_enforcement_dev && ok "开发库 natural_enforcement_dev 完好（永不进候选集）" || bad "dev-db" "开发库受损"
 bucket_exists ne-dev-evidence && ok "开发 bucket ne-dev-evidence 完好" || bad "dev-bucket" "开发 bucket 受损"
