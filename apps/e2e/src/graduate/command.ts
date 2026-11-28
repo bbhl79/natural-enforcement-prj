@@ -117,7 +117,6 @@ export function cmdGraduateTranscribe(args: string[], root: string, sink: OpSink
   }
 
   // 机械直通 / 草稿转正：产 verify + final 两形态
-  if (specOccupied) return end(sink, 'error', 8, `正式用例位已被占用：${spec}（毕业是唯一合法写入路径）`)
   let verify: string
   let final: string
   let mode: 'mechanical' | 'promote'
@@ -139,6 +138,14 @@ export function cmdGraduateTranscribe(args: string[], root: string, sink: OpSink
     if (!af.ok) return end(sink, 'error', 8, `草稿不可转正：${af.error}`)
     verify = av.content
     final = af.content
+  }
+  // 正式位占用：字节 == 重转写 final（同一缺陷先前毕业产物）→ 幂等重毕业（夹具 retrofit/重置后重跑）；
+  // 否则 8（毕业是唯一合法写入路径，外来用例不得占用）
+  if (specOccupied) {
+    const existing = readIfExists(tree, spec) ?? ''
+    if (existing !== final) {
+      return end(sink, 'error', 8, `正式用例位已被占用且非本缺陷转写产物：${spec}（毕业是唯一合法写入路径）`)
+    }
   }
   const expect: 'fail' | 'pass' = fixed ? 'pass' : 'fail'
   const expectStatus = t.kind === 'mechanical' ? deriveStatus(r) : null
