@@ -5,13 +5,14 @@
 // 结构化 RunDetails（seed / 收缩后反例 / counterexamplePath / numShrinks），
 // 违规时以附件写入 results.json，供 report（#109）机械提取登记与反例重放。
 //
-// 属性命名 ↔ charter 联动口径（#107 预留；charter 认领机制归 #114）：
+// 属性命名 ↔ charter 联动口径（#107 预留；#114 落地认领绑定）：
 // - property 全名：`P0/<RULE-ID>/<slug>`——P0=引擎阶段（Spec-e2e §14），
 //   RULE-ID=业务规则标识（EV-STATE/EV-NAME/EV-BYTES/PT-GEO/PT-BOUND/PT-NAME；
 //   GAP-*=规则缺席探针，FORCE-*=验收夹具，SELF-*=harness 自检），slug=可读短名。
 // - rule：RULE-ID，report 归因与 charter 选题的稳定锚点。
-// - charter：探索任务书联动预留位——#114 落地认领后填所认领 charter 的标识；
-//   当前为规则分组 slug（占位），finding 载荷原样携带以便后续机械回填。
+// - charter：探索任务书联动位——绑定运行（devenv explore --charter <issue#>）时
+//   由 E2E_CHARTER 注入所认领 charter 的标识（#<n>），机械回填进 finding 载荷；
+//   未绑定运行退化为规则分组 slug（占位）。
 //
 // 违规产物（Spec-e2e §4 reproducibility kind=property/seed 的消费面）：
 //   results.json → 该用例 results[].attachments[]，name=property-finding，
@@ -30,7 +31,7 @@ export interface PropertyRef {
   readonly property: string
   /** 业务规则标识（RULE-ID） */
   readonly rule: string
-  /** charter 联动预留位（认领机制归 #114；当前为规则分组 slug） */
+  /** charter 联动位（绑定运行时由 E2E_CHARTER 回填 #<n>；未绑定为规则分组 slug） */
   readonly charter: string
 }
 
@@ -110,13 +111,16 @@ export async function runProperty<Ts extends unknown[]>(
   property: IAsyncProperty<Ts>,
   options: RunPropertyOptions = {},
 ): Promise<RunDetails<Ts>> {
+  // charter 绑定回填（#114）：绑定运行（explore --charter）时 E2E_CHARTER 注入
+  // 所认领 charter 的标识（#<n>），finding/绿跑摘要载荷原样携带供 report 派生。
+  const boundRef: PropertyRef = { ...ref, charter: process.env.E2E_CHARTER?.trim() || ref.charter }
   const params: { numRuns: number; seed?: number } = { numRuns: options.numRuns ?? 25 }
   if (options.seed !== undefined) params.seed = options.seed
   const details = await fc.check(property, params)
   if (details.failed) {
     const request =
       details.counterexample === null ? undefined : options.requestOf?.(details.counterexample)
-    const finding = buildPropertyFinding(ref, details, request)
+    const finding = buildPropertyFinding(boundRef, details, request)
     await testInfo.attach(PROPERTY_FINDING_ATTACHMENT, {
       body: JSON.stringify(finding),
       contentType: 'application/json',
@@ -137,9 +141,9 @@ export async function runProperty<Ts extends unknown[]>(
     body: JSON.stringify({
       schemaVersion: 1,
       engine: 'fast-check',
-      property: ref.property,
-      rule: ref.rule,
-      charter: ref.charter,
+      property: boundRef.property,
+      rule: boundRef.rule,
+      charter: boundRef.charter,
       seed: details.seed,
       numRuns: details.numRuns,
       failed: false,

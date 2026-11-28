@@ -20,6 +20,8 @@ import { buildReportRecord, resolveReplayCommand } from './report/record.js'
 import { compareSignatureSet } from './signature/compare.js'
 import { extractPlaywrightSignatures, extractReplaySignature } from './signature/extract.js'
 import { FailureSignatureSchema, type FailureSignature } from './signature/model.js'
+import { buildSessionSheet, renderSessionSheetMarkdown } from './session-sheet.js'
+import { linkTriageIssue, planNeedsInfo, planTriage } from './triage.js'
 import { loadTree, replayRel, defectJsonRel, type DefectTree } from './tree.js'
 import { z } from 'zod'
 
@@ -42,7 +44,12 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
   graduate judge              真跑判定（stdin {results,expect,…}；两方向核对证据真实执行）
   graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）
   graduate confirm            两段式第二段（stdin {id,confirm,proposal,live}；写锁内重验令牌
-                              六元组 + 重转写/重判定 + 落账，确认记录写入缺陷 JSON；#111）`
+                              六元组 + 重转写/重判定 + 落账，确认记录写入缺陷 JSON；#111）
+  charter session-sheet       会话记录（stdin {charter,runId,artifactsDir,rulesUnderTest?,results}；
+                              #114：回答「被检验的规则是否被违反」；SHEET/SHEET_MD 数据线）
+  triage plan <DEF-NNNN>      needs-triage issue 计划（过门禁 reported 缺陷；TITLE/BODY_B64 数据线）
+  triage link <DEF-NNNN>      issue 回链（stdin {issue}；写锁临界区内重核前置；W 记录 + 缓存）
+  triage needs-info-plan      证据不全 issue 计划（stdin {title,summary,missing,owner?,…}；零登记）`
 
 function usage(sink: OpSink): number {
   human(sink, USAGE)
@@ -426,6 +433,97 @@ function cmdReport(args: string[], root: string, sink: OpSink, readStdin: StdinR
 }
 
 /**
+ * 会话记录（#114；Spec-e2e §15）：charter 绑定运行的结构化 session sheet。
+ * 载荷走 stdin（charter 标识 + run 坐标 + results.json）；数据线 SHEET（单行
+ * 紧凑 JSON）+ SHEET_MD（base64 markdown），宿主落盘 .artifacts/e2e/<run>/。
+ * 必须回答「被检验的规则是否被违反」——规则判定来自属性附件，技术异常单列。
+ */
+function cmdCharter(args: string[], sink: OpSink, readStdin: StdinReader): number {
+  if (args[0] !== 'session-sheet' || args.length !== 1) return usage(sink)
+  let raw: unknown
+  try {
+    raw = JSON.parse(readStdin())
+  } catch (e) {
+    return end(sink, 'error', 2, `session sheet 载荷 JSON 解析失败：${String(e instanceof Error ? e.message : e)}`)
+  }
+  let sheet
+  try {
+    sheet = buildSessionSheet(raw)
+  } catch (e) {
+    return end(sink, 'error', 2, `session sheet 载荷不符：${String(e instanceof Error ? e.message : e)}`)
+  }
+  const md = renderSessionSheetMarkdown(sheet)
+  sink.protocol(`SHEET\t${JSON.stringify(sheet)}`)
+  sink.protocol(`SHEET_MD\t${Buffer.from(md, 'utf8').toString('base64')}`)
+  return end(sink, 'ok', 0, `session sheet：${sheet.verdict}（${sheet.ruleVerdicts.length} 条规则违反，${sheet.greenProperties.length} 条绿跑，${sheet.technicalAnomalies.length} 条技术异常）`)
+}
+
+/**
+ * triage 衔接（#114；Spec-e2e §16）：
+ *   plan            只读事实源 → 过门禁 reported 缺陷的 needs-triage issue 文案
+ *                   （门禁未过/状态不符/已回链 → 8；缺陷不存在/非法 → 10）。
+ *   link            stdin {issue} → 写锁临界区内重核前置 → W 记录（issue 回链）
+ *                   + 派生缓存同事务重建。gh 创建 issue 在宿主（App 身份）。
+ *   needs-info-plan stdin 载荷 → 证据不全 issue 文案（补证责任明确；零缺陷登记）。
+ */
+function cmdTriage(args: string[], root: string, sink: OpSink, readStdin: StdinReader): number {
+  const action = args[0]
+
+  if (action === 'needs-info-plan') {
+    if (args.length !== 1) return usage(sink)
+    let raw: unknown
+    try {
+      raw = JSON.parse(readStdin())
+    } catch (e) {
+      return end(sink, 'error', 2, `needs-info 载荷 JSON 解析失败：${String(e instanceof Error ? e.message : e)}`)
+    }
+    const r = planNeedsInfo(raw)
+    if (!r.ok) return end(sink, 'error', r.code, r.error)
+    sink.protocol(`TITLE\t${flat(r.title)}`)
+    sink.protocol(`BODY_B64\t${Buffer.from(r.body, 'utf8').toString('base64')}`)
+    return end(sink, 'ok', 0, 'needs-info issue 计划已输出（零缺陷登记）')
+  }
+
+  const id = args[1]
+  if ((action !== 'plan' && action !== 'link') || id === undefined || args.length !== 2) return usage(sink)
+  if (!/^DEF-\d{4}$/.test(id)) return end(sink, 'error', 10, `ID 格式应为 DEF-NNNN：${id}`)
+  const tree = loadTree(root)
+  const refused = refuseParseErrors(tree, sink)
+  if (refused !== null) return refused
+  const bad = tree.parseErrors.find((e) => e.file === `defects/${id}.json`)
+  if (bad) return end(sink, 'error', 10, `${bad.file}: ${bad.error}`)
+  const loaded = tree.defects.get(id)
+  if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${id}（defects/ 下无对应 JSON）`)
+
+  if (action === 'plan') {
+    const r = planTriage(loaded.record)
+    if (!r.ok) return end(sink, 'error', r.code, r.error)
+    sink.protocol(`TITLE\t${flat(r.title)}`)
+    sink.protocol(`BODY_B64\t${Buffer.from(r.body, 'utf8').toString('base64')}`)
+    return end(sink, 'ok', 0, `needs-triage issue 计划已输出（${id}）`)
+  }
+
+  // link：stdin {issue} → 重核前置 → W 记录 + 缓存（宿主在生命周期写锁内应用）
+  let raw: unknown
+  try {
+    raw = JSON.parse(readStdin())
+  } catch (e) {
+    return end(sink, 'error', 2, `回链载荷 JSON 解析失败：${String(e instanceof Error ? e.message : e)}`)
+  }
+  const issue = (raw as { issue?: unknown } | null)?.issue
+  if (typeof issue !== 'number') return end(sink, 'error', 2, '回链载荷需为 {issue:正整数}')
+  const r = linkTriageIssue(loaded.record, issue)
+  if (!r.ok) return end(sink, 'error', r.code, r.error)
+  emit(sink, { op: 'W', path: defectJsonRel(id), content: `${JSON.stringify(r.record, null, 2)}\n` })
+  const withLinked: DefectTree = {
+    ...tree,
+    defects: new Map([...tree.defects, [id, { file: defectJsonRel(id), record: r.record }]]),
+  }
+  emit(sink, { op: 'W', path: REGISTRY_FILE, content: rebuildRegistry(withLinked) })
+  return end(sink, 'ok', 0, `已回链 ${id} → issue #${issue}（needs-triage；记录与缓存同一事务）`)
+}
+
+/**
  * 决策引擎入口（可单测）：argv → 退出码；输出全部经 sink（协议/人类两通道）。
  * 全局旗标 --root DIR（宿主树解包目录）与 --json 位置无关。
  * readStdin 可注入（签名命令的载荷通道）；缺省同步读进程 stdin。
@@ -463,6 +561,10 @@ export function runCli(argv: string[], sink: OpSink, readStdin: StdinReader = re
       return cmdReport(args.slice(1), root, sink, readStdin)
     case 'graduate':
       return cmdGraduate(args.slice(1), root, sink, readStdin)
+    case 'charter':
+      return cmdCharter(args.slice(1), sink, readStdin)
+    case 'triage':
+      return cmdTriage(args.slice(1), root, sink, readStdin)
     default:
       return usage(sink)
   }

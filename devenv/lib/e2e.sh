@@ -120,6 +120,7 @@ e2e_compose() {
     E2E_PARALLEL_SOAK_MS="${E2E_PARALLEL_SOAK_MS:-0}" \
     E2E_FORCE_FINDING="${E2E_FORCE_FINDING:-}" \
     E2E_CHARTER_GAPS="${E2E_CHARTER_GAPS:-}" \
+    E2E_CHARTER="${E2E_CHARTER:-}" \
     docker compose -p "$E2E_PROJECT" -f "$E2E_COMPOSE_FILE" "$@"
 }
 
@@ -442,15 +443,23 @@ e2e_cleanup_on_exit() {
 
 # --- 命令面 -------------------------------------------------------------------
 cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不是环境事故
-  local rid=""
+  local rid="" charter=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --run-id) rid="${2:?--run-id 需要值}"; shift 2 ;;
-      *) die 2 "未知参数：$1（用法：explore [--run-id ID]）" ;;
+      --charter) charter="${2:?--charter 需要值}"; shift 2 ;;
+      *) die 2 "未知参数：$1（用法：explore [--run-id ID] [--charter <issue#>]）" ;;
     esac
   done
   [[ -n "$rid" ]] || rid="exp-${WT_SUFFIX}-$(date +%s)-${RANDOM}"
   e2e_run_id_validate "$rid"
+
+  # charter 绑定（#114）：五要素 + 认领态复核在任何 run 资源创建之前——拒绝零资源。
+  # 绑定后 charter 标识入 run 登记册与产物，执行器注入 E2E_CHARTER（harness 回填）。
+  if [[ -n "$charter" ]]; then
+    [[ "$charter" =~ ^[1-9][0-9]*$ ]] || die 2 "--charter 需为正整数 issue 编号：$charter"
+    e2e_charter_bind "$charter"
+  fi
 
   # 栈使用租约（#61）：run 全生命周期持共享租约；down/restart/migrate 排他意图
   # 等待或 exit 6，不会在 run 中途拆栈/迁移。
@@ -463,6 +472,7 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   E2E_ACTIVE_RUN_ID=""
   mkdir -p "$E2E_RUN_DIR"
   e2e_admission_begin  # 所有权 + 上限（含启动预留）→ 登记 running；拒绝时不留活动标记
+  e2e_charter_associate_registry "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json"
   note "e2e 探索 run=${rid}：db=${E2E_DB_NAME} bucket=${E2E_BUCKET} queue=${E2E_QUEUE_NAME}"
   note "基础设施容器共享（db/redis/rustfs），每 run API/worker/web 绑定本 run 资源"
 
@@ -489,30 +499,46 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   local status="ok"
   (( test_rc != 0 || export_rc != 0 )) && status="failed"
   e2e_write_manifest "$test_rc" "$status" || warn "run.json 写入失败：$E2E_RUN_DIR/run.json"
+  # charter 会话记录（#114）：结构化 session sheet 回答「被检验的规则是否被违反」
+  e2e_charter_session_sheet
 
   e2e_teardown
   local final_code=0
   if (( test_rc != 0 || export_rc != 0 )); then final_code=4; fi
   e2e_registry_write "$status" "$final_code"
+  e2e_charter_associate_registry "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json"
   E2E_ACTIVE_RUN_ID=""
   lock_release_one "$(e2e_owner_lock_name)"  # 回收结束后才释放 run 所有权
 
+  local -a charter_kv=()
+  if [[ -n "$E2E_CHARTER_REF" ]]; then
+    charter_kv=(charter="$E2E_CHARTER_REF" sessionSheetVerdict="$E2E_CHARTER_VERDICT" sessionSheet="$E2E_RUN_DIR/session-sheet.json")
+  fi
   if (( test_rc != 0 )); then
     note "探索轨道失败（退出码 ${test_rc}）—— 按产出处理：先读证据判读是「探索发现」还是「环境/服务绑定故障」，不要未经判读就改测试栈。"
     note "证据：${E2E_RUN_DIR}/（results.json / trace / video / html-report / logs；run.json 记录本 run 资源）"
     note "判读为探索发现 → 登记缺陷；判读为环境/服务绑定故障 → 按证据修复运行环境（logs/ 与 run.json 可用于区分）。"
+    if [[ -n "$E2E_CHARTER_REF" ]]; then
+      note "charter ${E2E_CHARTER_REF} 会话记录：${E2E_RUN_DIR}/session-sheet.md（被检验的规则是否被违反：${E2E_CHARTER_VERDICT}）"
+    fi
     final failed 4 runId="$rid" track=explore artifacts="$E2E_RUN_DIR" \
-      database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME"
+      database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME" \
+      ${charter_kv[@]+"${charter_kv[@]}"}
     exit 4
   fi
   if (( export_rc != 0 )); then
-    final failed 4 runId="$rid" track=explore artifacts="$E2E_RUN_DIR" reason=artifact-export
+    final failed 4 runId="$rid" track=explore artifacts="$E2E_RUN_DIR" reason=artifact-export \
+      ${charter_kv[@]+"${charter_kv[@]}"}
     die 4 "探索轨道通过但产物导出失败（退出码 ${export_rc}）——无法留存证据，判任务失败"
   fi
   note "探索轨道本轮无失败发现（run=${rid}）"
   note "证据：${E2E_RUN_DIR}/（run.json 记录本 run 库/bucket/队列与镜像绑定）"
+  if [[ -n "$E2E_CHARTER_REF" ]]; then
+    note "charter ${E2E_CHARTER_REF} 会话记录：${E2E_RUN_DIR}/session-sheet.md（被检验的规则是否被违反：${E2E_CHARTER_VERDICT}）"
+  fi
   final ok 0 runId="$rid" track=explore artifacts="$E2E_RUN_DIR" \
-    database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME"
+    database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME" \
+    ${charter_kv[@]+"${charter_kv[@]}"}
 }
 
 cmd_e2e_build() { # e2e 执行器镜像显式构建（AC1：可经 devenv 构建）
@@ -590,7 +616,7 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
 
 cmd_e2e() {
   local sub="${1:-}"
-  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate> ..."
+  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate|triage> ..."
   shift
   case "$sub" in
     build) cmd_e2e_build "$@" ;;
@@ -605,6 +631,8 @@ cmd_e2e() {
     report)   cmd_e2e_report "$@" ;;
     # 毕业转写与真跑校验落账（#110；编排在 lib/e2e-graduate.sh）
     graduate) cmd_e2e_graduate "$@" ;;
-    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate）" ;;
+    # triage 衔接（#114；编排在 lib/e2e-charter.sh）
+    triage)   cmd_e2e_triage "$@" ;;
+    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate | triage）" ;;
   esac
 }
