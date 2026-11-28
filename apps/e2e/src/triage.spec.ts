@@ -104,9 +104,7 @@ describe('linkTriageIssue（缺陷 JSON issue 字段回链）', () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.record.issue).toBe(130)
-    const { issue: _a, ...rest } = r.record as DefectRecord & { issue?: number }
-    const { issue: _b, ...orig } = rec as DefectRecord & { issue?: number }
-    expect(rest).toEqual(orig)
+    expect(r.record).toEqual({ ...rec, issue: 130 })
     expect(DefectRecordSchema.safeParse(r.record).success).toBe(true)
   })
 

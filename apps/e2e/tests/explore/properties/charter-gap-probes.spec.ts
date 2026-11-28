@@ -69,8 +69,8 @@ test('GAP-PT-NAME-02 点位名称查重应规范化首尾空白（缺席——�
     testInfo,
     REF_DEDUP,
     fc.asyncProperty(
-      // 基准名后缀（每输入唯一，收缩确定性）× 首尾空白填充变体（含全角空格）
-      fc.hexaString({ minLength: 6, maxLength: 12 }),
+      // 基准名后缀（每输入唯一，收缩确定性：integer 收缩至 0 → '000000'）× 首尾空白填充变体（含全角空格）
+      fc.integer({ min: 0, max: 0xffffff }).map((n) => n.toString(16).padStart(6, '0')),
       fc.constantFrom(' ', '  ', '\t', '\n', '\u3000'),
       async (suffix, pad) => {
         const base = `点位查重-${suffix}`
