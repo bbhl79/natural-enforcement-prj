@@ -98,7 +98,7 @@ function seed(root: string, signature: unknown = SIG): void {
   put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
 }
 
-const matchedResults = reproReport([{ title: TITLE }])
+const matchedResults = reproReport({ title: TITLE })
 
 describe('ci judge — 判定结果走 VERDICT 数据线', () => {
   it('预期失败且签名匹配 → END ok 0 + green=true（判绿不是静默：逐条可见）', () => {
@@ -111,14 +111,14 @@ describe('ci judge — 判定结果走 VERDICT 数据线', () => {
   })
   it('签名不符 → END ok 0 但 green=false（判红是数据，宿主翻译 exit 4）', () => {
     const root = tempTree(); seed(root)
-    const weakened = reproReport([{ title: TITLE, errors: ['expect(received).toBe(expected)\n\nExpected: 500\nReceived: 201'] }])
+    const weakened = reproReport({ title: TITLE, errors: ['expect(received).toBe(expected)\n\nExpected: 500\nReceived: 201'] })
     const r = run(root, ['ci', 'judge'], JSON.stringify({ results: weakened }))
     expect(r.code).toBe(0)
     expect(r.verdict?.green).toBe(false)
   })
   it('基础设施错误 → green=false 且 branch=infrastructure', () => {
     const root = tempTree(); seed(root)
-    const infra = reproReport([{ title: TITLE, errors: ['apiRequestContext.post: fetch failed'] }])
+    const infra = reproReport({ title: TITLE, errors: ['apiRequestContext.post: fetch failed'] })
     const r = run(root, ['ci', 'judge'], JSON.stringify({ results: infra }))
     expect(r.verdict?.green).toBe(false)
     const cases = r.verdict?.cases as { branch: string }[]
@@ -138,11 +138,9 @@ describe('ci judge — 输入契约与事实源完整性', () => {
     const root = tempTree()
     expect(run(root, ['ci', 'judge'], '{bad').code).toBe(2)
   })
-  it('载荷缺 results 字段仍可判定（results=undefined → 非法结果，红）', () => {
+  it('载荷缺 results 字段 → 2（输入契约：判定必须有结果 JSON）', () => {
     const root = tempTree(); seed(root)
-    const r = run(root, ['ci', 'judge'], JSON.stringify({ runId: 'x' }))
-    expect(r.code).toBe(0)
-    expect(r.verdict?.green).toBe(false)
+    expect(run(root, ['ci', 'judge'], JSON.stringify({ runId: 'x' })).code).toBe(2)
   })
   it('事实源含非法记录 → 10（不派生半成品判定）', () => {
     const root = tempTree(); seed(root)
