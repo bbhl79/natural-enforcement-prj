@@ -16,7 +16,6 @@ import { createHash } from 'node:crypto'
 import {
   FailureSignatureSchema,
   type DefectRecord,
-  type FailureSignature,
   type Graduation,
 } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'

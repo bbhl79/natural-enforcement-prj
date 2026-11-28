@@ -1,6 +1,6 @@
 // 毕业命令决策面单测（#110）——CLI 接缝，mkdtemp 临时树，零基础设施。
 // 只测外部行为：argv + stdin → 退出码 / 协议 op / 数据线 / 落账记录形态。
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
