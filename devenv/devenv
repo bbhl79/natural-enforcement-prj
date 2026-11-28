@@ -58,6 +58,8 @@ source "$REPO_ROOT/devenv/lib/e2e-ci.sh"
 source "$REPO_ROOT/devenv/lib/e2e-confirm-fix.sh"
 # shellcheck source=lib/e2e-charter.sh
 source "$REPO_ROOT/devenv/lib/e2e-charter.sh"
+# shellcheck source=lib/e2e-recycle.sh
+source "$REPO_ROOT/devenv/lib/e2e-recycle.sh"
 # shellcheck source=lib/github-app-auth.sh
 source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 
@@ -125,12 +127,14 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             登记探索发现：门禁由命令**实测**（按被测路径 pure 1 轮 /
                             external-state ≥3 轮，每轮独立键空间 + 明确前置状态 +
                             逐轮签名比对）；不过 exit 8 零登记；过则记录+脚本原子入库
-  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO]
-                            毕业转写与真跑校验落账（一段式；两段式令牌归 #111）：reported
-                            缺陷转写为复现轨道用例，verify 形态独立配置真跑一次（未修必须
-                            失败/fixImmediate 必须通过，两方向核对证据真实执行）；判定不符
-                            exit 9 零落盘；重复毕业 8、未知 ID 10；签名写入 graduation；
-                            不改 CI 文件、不自动 commit（用例+记录同一 commit 由人合入）
+  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO] [--confirm 令牌]
+                            毕业（两段式，#111）：第一段（无 --confirm）预检→转写→verify
+                            形态独立配置真跑一次（未修必须失败/fixImmediate 必须通过，两方向
+                            核对证据真实执行）→ 产证据摘要 + 确认令牌（六元组），**不落账**；
+                            第二段 --confirm <令牌> 在生命周期写锁单一临界区内重验令牌（树哈希/
+                            证据/无更新运行/登记册一致，任一不符 exit 8 要求重跑）并落账，确认
+                            记录写入 graduation.confirmation。判定不符 exit 9 零落盘；重复毕业
+                            8、未知 ID 10；不改 CI 文件、不自动 commit（用例+记录同一 commit）
   e2e confirm-fix <ID> [--run-id BASE] [--by WHO]
                             修复确认闭环：仅 graduated 可确认；摘注解后的 verify 形态在
                             独立配置真跑一次（expect=pass，**核对断言真实执行**非空转）→
@@ -144,12 +148,19 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             门禁未过/已回链 exit 8 零写入
   e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]
                             证据不全的发现 → needs-info issue（补证责任明确；零缺陷登记）
+  e2e pins                  钉住清单查询（原因 + 时长 + 到期标记；只读，--json 含 cap/pinnedCount/dueCount）
+  e2e pin <rid> --reason R [--by WHO]
+                            续钉 / 重新钉住（记原因；超期复核出口之一；到期不自动删除）
+  e2e unpin <rid> [--abandon --reason R] [--by WHO]
+                            解钉：默认核对发现全部过门禁登记（登记册关联）；--abandon 显式放弃（记原因）
+  e2e recycle               显式机会式回收（与 explore/ci 启动钩子同一函数；到期未钉住 run 资源 + 产物）
   explore [--run-id ID] [--charter <issue#>]
                             探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
                             API/worker 绑定本 run 资源；运行期持共享栈使用租约；
                             产物导出 .artifacts/e2e/<run-id>/；发现失败=产出（exit 4）；
                             --charter 绑定已认领探索任务书（五要素复核；charter 入登记册/产物；
-                            session sheet 回答「被检验的规则是否被违反」）
+                            session sheet 回答「被检验的规则是否被违反」）；
+                            run 默认钉住（数据环境+产物豁免窗口）；启动机会式回收 + 钉住门（超期/上限 exit 6）
 
 GitHub App 认证入口（身份：GitHub App，非个人账号）：
   gh <args...>              以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库）
@@ -1119,7 +1130,7 @@ case "$CMD" in
   charter)                cmd_charter "$@" ;;
   test:auth)              bash "$REPO_ROOT/devenv/test/offline.test.sh" ;;
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;

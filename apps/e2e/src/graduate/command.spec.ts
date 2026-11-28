@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runCli } from '../cli.js'
 import type { OpSink } from '../ops.js'
-import { PLACEHOLDER_ASSERT, DRAFT_FAIL_MARKER, countFailLines } from './transcribe.js'
+import { PLACEHOLDER_ASSERT, DRAFT_FAIL_MARKER, countFailLines, transcribeMechanical } from './transcribe.js'
 
 const temps: string[] = []
 function tempTree(): string {
@@ -98,6 +98,14 @@ describe('graduate transcribe — 状态机与非法转移', () => {
     const root = tempTree(); seedMechanical(root)
     put(root, 'tests/repro/def-0001.spec.ts', '// defect: DEF-0001\n')
     expect(run(root, ['graduate', 'transcribe', 'DEF-0001']).code).toBe(8)
+  })
+  it('正式位被占但字节==重转写 final（先前毕业产物）→ 幂等重转写 ok（夹具 retrofit）', () => {
+    const root = tempTree(); seedMechanical(root)
+    const rec = JSON.parse(mechanicalRecord('DEF-0001'))
+    put(root, 'tests/repro/def-0001.spec.ts', transcribeMechanical(rec, true))
+    const r = run(root, ['graduate', 'transcribe', 'DEF-0001'])
+    expect(r.code).toBe(0)
+    expect(r.data.get('MODE')).toBe('mechanical')
   })
 })
 
