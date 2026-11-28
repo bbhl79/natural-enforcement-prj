@@ -326,7 +326,7 @@ cmd_e2e_graduate() { # e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by W
       die "$rc" "$E2E_GRAD_REFUSAL"
     fi
     ev step.completed target="graduate" defect="$id" mode=draft verdict="draft-created"
-    final ok 0 defectId="$id" mode=draft status=reported draftPath="apps/e2e/$E2E_GRAD_DRAFT_REL" \
+    final ok 0 defectId="$id" mode=draft defectStatus=reported draftPath="apps/e2e/$E2E_GRAD_DRAFT_REL" \
       hint="草稿骨架已生成（CI 不收集，文件头链 reported 缺陷）：补完断言后重跑 graduate 转正；不自动 commit"
     note "草稿区：apps/e2e/$E2E_GRAD_DRAFT_REL（补完断言 + 执行回执后重跑 devenv e2e graduate $id 转正）"
     return 0
@@ -415,7 +415,7 @@ cmd_e2e_graduate() { # e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by W
   local new_status="graduated"; [[ "$E2E_GRAD_FIXED" == "1" ]] && new_status="fixed"
   ev step.completed target="graduate commit" defect="$id" mode="$mode" verdict="graduated" status="$new_status"
   ev step.completed target="graduate" defect="$id" mode="$mode" verdict="graduated" status="$new_status"
-  final ok 0 defectId="$id" mode="$mode" status="$new_status" runId="$run_id" \
+  final ok 0 defectId="$id" mode="$mode" defectStatus="$new_status" runId="$run_id" \
     specPath="apps/e2e/$E2E_GRAD_SPEC_REL" recordPath="apps/e2e/defects/${id}.json" \
     hint="已毕业 ${id}（${new_status}）：用例 + 记录同一 commit 入库（由人合入）；毕业不改 CI 文件，复现配置自动收集"
   note "毕业落账：${id} → ${new_status}（${mode}）；用例 apps/e2e/$E2E_GRAD_SPEC_REL"
