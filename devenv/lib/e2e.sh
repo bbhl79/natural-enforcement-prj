@@ -565,7 +565,7 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
 
 cmd_e2e() {
   local sub="${1:-}"
-  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report> ..."
+  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate> ..."
   shift
   case "$sub" in
     build) cmd_e2e_build "$@" ;;
@@ -578,6 +578,8 @@ cmd_e2e() {
     replay)   cmd_e2e_replay "$@" ;;
     # 实测复现门禁与登记（#109；编排在 lib/e2e-report.sh）
     report)   cmd_e2e_report "$@" ;;
-    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report）" ;;
+    # 毕业转写与真跑校验落账（#110；编排在 lib/e2e-graduate.sh）
+    graduate) cmd_e2e_graduate "$@" ;;
+    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate）" ;;
   esac
 }
