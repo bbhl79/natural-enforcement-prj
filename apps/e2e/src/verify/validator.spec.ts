@@ -277,7 +277,7 @@ describe('防降级校验器：注解纪律（annotation）', () => {
   it('fixImmediate fixed 无签名但有确认记录 → 零违规（生来绿无需签名）', () => {
     const root = tempTree()
     const r = graduatedRecord('DEF-0001') as Record<string, unknown>
-    const g = { ...(r.graduation as Record<string, unknown>), mode: 'fixImmediate' }
+    const g: Record<string, unknown> = { ...(r.graduation as Record<string, unknown>), mode: 'fixImmediate' }
     delete g.failureSignature
     g.verifiedRun = { expect: 'pass', outcome: 'pass', at: '2026-11-29T00:00:00Z', runId: 'grad-test' }
     r.graduation = g
@@ -320,7 +320,7 @@ describe('防降级校验器：门禁/复现面/状态（gate/replay/status）',
   it('门禁轮次不足（external-state attempts=2 < 3）→ gate 违规', () => {
     const root = tempTree()
     const r = reportedRecord('DEF-0001') as Record<string, unknown>
-    const repro = { ...(r.reproducibility as Record<string, unknown>), kind: 'external-state' }
+    const repro: Record<string, unknown> = { ...(r.reproducibility as Record<string, unknown>), kind: 'external-state' }
     repro.gate = { attempts: 2, keySpaces: ['a', 'b'], allFailed: true }
     r.reproducibility = repro
     put(root, 'defects/DEF-0001.json', JSON.stringify(r))
@@ -331,7 +331,7 @@ describe('防降级校验器：门禁/复现面/状态（gate/replay/status）',
   it('allFailed=false → gate 违规', () => {
     const root = tempTree()
     const r = reportedRecord('DEF-0001') as Record<string, unknown>
-    const repro = { ...(r.reproducibility as Record<string, unknown>) }
+    const repro: Record<string, unknown> = { ...(r.reproducibility as Record<string, unknown>) }
     repro.gate = { attempts: 1, keySpaces: ['a'], allFailed: false }
     r.reproducibility = repro
     put(root, 'defects/DEF-0001.json', JSON.stringify(r))
