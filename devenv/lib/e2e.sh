@@ -651,7 +651,7 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
 
 cmd_e2e() {
   local sub="${1:-}"
-  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate|triage|pins|pin|unpin|recycle> ..."
+  [[ -n "$sub" ]] || die 2 "用法：e2e <build|runs|logs|defect|registry|replay|report|graduate|confirm-fix|triage|pins|pin|unpin|recycle> ..."
   shift
   case "$sub" in
     build) cmd_e2e_build "$@" ;;
@@ -666,6 +666,8 @@ cmd_e2e() {
     report)   cmd_e2e_report "$@" ;;
     # 毕业转写与真跑校验落账（#110；编排在 lib/e2e-graduate.sh）
     graduate) cmd_e2e_graduate "$@" ;;
+    # 修复确认闭环（#112；编排在 lib/e2e-confirm-fix.sh）
+    confirm-fix) cmd_e2e_confirm_fix "$@" ;;
     # triage 衔接（#114；编排在 lib/e2e-charter.sh）
     triage)   cmd_e2e_triage "$@" ;;
     # 回收窗口与钉住（#113；编排在 lib/e2e-recycle.sh）
@@ -673,6 +675,6 @@ cmd_e2e() {
     pin)      cmd_e2e_pin "$@" ;;
     unpin)    cmd_e2e_unpin "$@" ;;
     recycle)  cmd_e2e_recycle "$@" ;;
-    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate | triage | pins | pin | unpin | recycle）" ;;
+    *) die 2 "未知 e2e 子命令：${sub}（当前：build | runs | logs | defect | registry | replay | report | graduate | confirm-fix | triage | pins | pin | unpin | recycle）" ;;
   esac
 }
