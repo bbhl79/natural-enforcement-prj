@@ -364,6 +364,38 @@ fi
 unset DEVENV_E2E_NOW
 
 # ---------------------------------------------------------------------------
+# R3 删除双条件 WARN 分支：篡改记录（缺 e2e 前缀/派生名不符）+ 孤儿资源（无登记册）
+# ---------------------------------------------------------------------------
+export DEVENV_E2E_NOW="$NOW"
+# (a) 篡改记录：database/bucket 指向开发资源（缺 e2e 前缀）→ 双条件不满足，WARN 不删
+seed_reg tampered-a1 explore ok "$AGED_ISO" false
+jq '.database="natural_enforcement_dev" | .bucket="ne-dev-evidence"' "$REGDIR/tampered-a1.json" > "$REGDIR/t.tmp" && mv "$REGDIR/t.tmp" "$REGDIR/tampered-a1.json"
+# (b) 孤儿资源：有 e2e 前缀但无登记册记录 → WARN 不删
+printf 'e2e_orphan_x1\n' >> "$STATE/dbs.txt"
+printf 'e2e-orphan-x1\n' >> "$STATE/buckets.txt"
+mkdir -p "$ART/orphan-x1"; printf 'orphan\n' > "$ART/orphan-x1/results.json"
+: > "$STATE/calls.log"
+run_cmd r3 "$DEVENV" explore --run-id trigger-b1
+[[ "$RC" == 0 ]] && pass "R3 触发 explore 成功" || fail "R3" "rc=$RC err=$(tail -6 "$SANDBOX/r3.err")"
+grep -q '双条件不满足' "$SANDBOX/r3.err" \
+  && pass "R3 篡改记录（缺 e2e 前缀/派生名不符）→ WARN 不删" || fail "R3" "缺双条件 WARN：$(tail -6 "$SANDBOX/r3.err")"
+if grep -q 'DROP DATABASE IF EXISTS "natural_enforcement_dev"' "$STATE/calls.log" \
+  || grep -q 'delete-bucket.js ne-dev-evidence' "$STATE/calls.log"; then
+  fail "R3" "开发资源被篡改记录拖入删除候选"
+else
+  pass "R3 开发库/开发 bucket 未被篡改记录删除（最坏情况实证）"
+fi
+[[ "$(jq -r '.status' "$REGDIR/tampered-a1.json")" == "ok" ]] \
+  && pass "R3 篡改记录跳过回收（状态不变，宁漏勿误）" || fail "R3" "篡改记录被回收"
+grep -q '孤儿资源' "$SANDBOX/r3.err" \
+  && pass "R3 孤儿资源（无登记册记录）→ WARN 不删" || fail "R3" "缺孤儿 WARN：$(tail -6 "$SANDBOX/r3.err")"
+grep -qx 'e2e_orphan_x1' "$STATE/dbs.txt" && grep -qx 'e2e-orphan-x1' "$STATE/buckets.txt" && [[ -d "$ART/orphan-x1" ]] \
+  && pass "R3 孤儿资源未被删除（库/bucket/产物仍在）" || fail "R3" "孤儿资源被误删"
+grep -qx 'natural_enforcement_dev' "$STATE/dbs.txt" && grep -qx 'ne-dev-evidence' "$STATE/buckets.txt" \
+  && pass "R3 开发资源完好" || fail "R3" "开发资源受损"
+unset DEVENV_E2E_NOW
+
+# ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "e2e 回收窗口与钉住离线测试完成：${PASS_COUNT} 通过，${FAILURES} 失败"
 [[ "$FAILURES" == 0 ]]
