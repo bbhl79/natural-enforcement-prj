@@ -578,13 +578,15 @@ if grep -q 'run id 非法' "$SANDBOX/c7a.err"; then pass "C7 非法 run id → e
 if grep -q 'run id 非法' "$SANDBOX/c7b.err"; then pass "C7 超长 run id（>40）→ exit 2"; else fail "C7b" "$(tail -2 "$SANDBOX/c7b.err")"; fi
 
 # ---------------------------------------------------------------------------
-# C8 回收钩子（#113）：缺席时登记事件、不阻塞 ci
+# C8 回收钩子（#113）：ci 启动登记钩子状态（合入后 invoked；未合入 absent 不阻塞）
 # ---------------------------------------------------------------------------
-if grep -q '"event":"ci.recycle"' "$SANDBOX/c1.out" \
-  && [[ "$(jq -s '[.[] | select(.event=="ci.recycle")][0].status' "$SANDBOX/c1.out")" == '"absent"' ]]; then
-  pass "C8 #113 未合入：ci 启动登记回收钩子缺席事件（不阻塞）"
+C8_WANT=absent
+if grep -q '^e2e_recycle_cleanup()' "$MINI/devenv/lib/e2e-recycle.sh" 2>/dev/null; then C8_WANT=invoked; fi
+C8_GOT="$(jq -s '[.[] | select(.event=="ci.recycle")][0].status' "$SANDBOX/c1.out")"
+if [[ "$C8_GOT" == "\"$C8_WANT\"" ]]; then
+  pass "C8 ci 启动登记回收钩子状态（#113 在场=invoked / 缺席=absent，均不阻塞）"
 else
-  fail "C8" "$(grep ci.recycle "$SANDBOX/c1.out" || true)"
+  fail "C8" "want=$C8_WANT got=$C8_GOT"
 fi
 
 # ---------------------------------------------------------------------------
@@ -677,11 +679,11 @@ if [[ "$RC" == 2 ]]; then pass "C11d ID 形态非法 → exit 2"; else fail "C11
 if grep -q '缺 ID' "$SANDBOX/c11c.err"; then pass "C11c 缺 ID → exit 2"; else fail "C11c" "$(tail -2 "$SANDBOX/c11c.err")"; fi
 
 # ---------------------------------------------------------------------------
-# C12 回收钩子在场（模拟 #113 合入）：ci 启动调用 e2e_recycle_cleanup
+# C12 回收钩子被调用：注入探针覆盖（追加到**最后 source 的库**，确保覆盖 #113 真实现）
 # ---------------------------------------------------------------------------
-cat >> "$MINI/devenv/lib/e2e-confirm-fix.sh" <<'HOOK'
+cat >> "$MINI/devenv/lib/github-app-auth.sh" <<'HOOK'
 
-# 离线测试注入：模拟 #113 合入后的机会式回收入口（真实现在 lib/e2e-recycle.sh）
+# 离线测试注入：回收/到期清单探针（覆盖真实现在 lib/e2e-recycle.sh 的同名函数）
 e2e_recycle_cleanup() { printf 'recycle-called\n' >> "$MOCK_DOCKER_STATE/recycle.txt"; return 0; }
 e2e_pins_due_list() { printf 'pins-due-called\n' >> "$MOCK_DOCKER_STATE/recycle.txt"; return 0; }
 HOOK
