@@ -52,6 +52,10 @@ source "$REPO_ROOT/devenv/lib/e2e-replay.sh"
 source "$REPO_ROOT/devenv/lib/e2e-report.sh"
 # shellcheck source=lib/e2e-graduate.sh
 source "$REPO_ROOT/devenv/lib/e2e-graduate.sh"
+# shellcheck source=lib/e2e-ci.sh
+source "$REPO_ROOT/devenv/lib/e2e-ci.sh"
+# shellcheck source=lib/e2e-confirm-fix.sh
+source "$REPO_ROOT/devenv/lib/e2e-confirm-fix.sh"
 # shellcheck source=lib/github-app-auth.sh
 source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 
@@ -89,6 +93,11 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
   test:unit                 仅单元测试（零数据库基础设施；运行期持共享栈租约）
   lint / typecheck          ESLint / tsc --noEmit（运行期持共享栈租约）
   verify                    聚合质量门：lint + typecheck + test:unit（运行期持共享栈租约）
+  ci [--run-id BASE]        CI 同构复现轨道质量门：起隔离栈 → **只跑复现轨道** → 失败签名
+                            逐条判定 → 拆栈；判定权在判定引擎（读结果 JSON 比对入库
+                            graduation.failureSignature，非裸 expected-fail 语义），本地与
+                            GHA CI 同一判定器；判绿含「预期失败且签名匹配」（输出可见失败
+                            用例）；判红=任务失败 exit 4（与 explore「发现=产出」语义区分）
   migrate                   应用全部 pending 迁移到 dev 库（prisma migrate deploy）
   migrate:create --name N   生成空迁移待编辑（prisma migrate dev --create-only）
   seed                      幂等种子数据（运行期持共享栈租约）
@@ -120,6 +129,12 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             失败/fixImmediate 必须通过，两方向核对证据真实执行）；判定不符
                             exit 9 零落盘；重复毕业 8、未知 ID 10；签名写入 graduation；
                             不改 CI 文件、不自动 commit（用例+记录同一 commit 由人合入）
+  e2e confirm-fix <ID> [--run-id BASE] [--by WHO]
+                            修复确认闭环：仅 graduated 可确认；摘注解后的 verify 形态在
+                            独立配置真跑一次（expect=pass，**核对断言真实执行**非空转）→
+                            精确行匹配摘除预期失败注解 → 缺陷转 fixed 进入常绿回归；
+                            判定不符 exit 9 零落盘；状态/前置不符 8、未知 ID/用例缺失 10；
+                            不自动 commit（用例+记录同一 commit 由人合入）
   e2e logs --run-id ID [svc] [-f] [--tail N]
                             观察 per-run 容器日志（透传原始流；api|worker|web，默认 api）
   explore [--run-id ID]     探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
@@ -1094,7 +1109,7 @@ case "$CMD" in
   # doctor 自带软引擎检查（体检报告全部检查项，不在首个失败处退出）
   doctor)                 cmd_doctor "$@" ;;
   # 工程栈命令：先解析/校验/报告引擎端点（Spec：每条命令报告实际端点+引擎身份）
-  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|migrate|migrate:create|seed|wait|status|images|web|gen|e2e|explore)
+  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|ci|migrate|migrate:create|seed|wait|status|images|web|gen|e2e|explore)
     engine_init
     case "$CMD" in
       prefetch)       cmd_prefetch "$@";;
@@ -1111,6 +1126,7 @@ case "$CMD" in
       lint)           cmd_lint "$@";;
       typecheck)      cmd_typecheck "$@";;
       verify)         cmd_verify "$@";;
+      ci)             cmd_ci "$@";;
       migrate)        cmd_migrate "$@";;
       migrate:create) cmd_migrate_create "$@";;
       seed)           cmd_seed "$@";;

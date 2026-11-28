@@ -5,7 +5,7 @@
 //   - 每次调用恰一行 END 终值（最后输出），退出码与 END 的 code 一致。
 // 退出码：0 成功 | 2 用法/输入契约 | 8 门禁未过或前置不符（#109 report）|
 //   10 缺陷不存在或 schema 不符（7/9 由 #116 校验器 / #110 毕业校验判定）。
-// 后续票（#110 graduate / #116 retire·renumber·verify）在本骨架上追加子命令；
+// 后续票（#112 ci judge·confirm-fix / #116 retire·renumber·verify）在本骨架上追加子命令；
 // 未知子命令一律用法错误 2。
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -15,6 +15,8 @@ import { emit, end, human, type OpSink } from './ops.js'
 import { REGISTRY_FILE, rebuildRegistry, registryDrifted } from './registry.js'
 import { extractPropertyFinding, normalizeReportFinding } from './report/finding.js'
 import { cmdGraduate } from './graduate/command.js'
+import { cmdCi } from './judger/command.js'
+import { cmdConfirmFix } from './confirmfix/command.js'
 import { judgeGate, GateRoundInputSchema } from './report/gate.js'
 import { buildReportRecord, resolveReplayCommand } from './report/record.js'
 import { compareSignatureSet } from './signature/compare.js'
@@ -40,7 +42,13 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
   graduate transcribe <ID> [--fixed]
                               毕业转写（只读）：状态机预检 + 转写 → 数据线 + V 校验载荷
   graduate judge              真跑判定（stdin {results,expect,…}；两方向核对证据真实执行）
-  graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）`
+  graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）
+  ci judge                    复现轨道逐条签名判定（stdin {results,runId?} + 事实源树；
+                              VERDICT 数据线；#112 本地与 CI 同一判定器）
+  confirm-fix plan <ID>       修复确认计划（只读）：仅 graduated + 注解恰一行 → 精确行匹配
+                              摘除预期失败行产 verify 形态（expect=pass）+ V 载荷
+  confirm-fix commit          修复确认落账（stdin {id,recordSha,specRel,finalB64,verdict,…}；
+                              写锁内重预检 → 用例摘注解 + 记录 fixed + 缓存同一事务）`
 
 function usage(sink: OpSink): number {
   human(sink, USAGE)
@@ -461,6 +469,10 @@ export function runCli(argv: string[], sink: OpSink, readStdin: StdinReader = re
       return cmdReport(args.slice(1), root, sink, readStdin)
     case 'graduate':
       return cmdGraduate(args.slice(1), root, sink, readStdin)
+    case 'ci':
+      return cmdCi(args.slice(1), root, sink, readStdin)
+    case 'confirm-fix':
+      return cmdConfirmFix(args.slice(1), root, sink, readStdin)
     default:
       return usage(sink)
   }

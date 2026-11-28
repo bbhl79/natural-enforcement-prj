@@ -61,6 +61,42 @@ e2e_lifecycle_cli() { # <args...> → 返回 CLI 退出码（不 die；协议输
   return "$rc"
 }
 
+# --- 树 tar + 载荷同一 stdin 通道（#112 ci judge / confirm-fix commit 复用）-----
+# 既需事实源树（判定读入库签名 / 落账重预检）又需实测证据载荷的命令：载荷作为 tar
+# 成员 `.lifecycle-payload.json` 与树同批只读进容器，解包后以该成员为 stdin exec 引擎
+# （--root 指向解包目录）。与 #110 e2e_graduate_cli 同构（成员名不同），无 bind 架构的
+# 读取通道语义不变；协议输出入 $E2E_LIFECYCLE_OPS，调用方按 END/数据行解析。
+e2e_lifecycle_payload_cli() { # <payload-file> <args...> → 引擎退出码（不 die）
+  local payload="$1"; shift
+  [[ -n "${WS_IMAGE_EFFECTIVE:-}" ]] || die 3 "生命周期引擎需要 workspace 镜像（先 ensure_fresh_workspace）"
+  local tarfile stagedir p
+  tarfile="$(mktemp)" || die 4 "无法创建生命周期树 tar 临时文件"
+  stagedir="$(mktemp -d)" || { rm -f "$tarfile"; die 4 "无法创建生命周期载荷暂存目录"; }
+  if ! cp "$payload" "$stagedir/.lifecycle-payload.json"; then
+    rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期载荷暂存失败：$payload"
+  fi
+  local -a tar_paths=()
+  for p in defects replay tests "$E2E_LIFECYCLE_REGISTRY"; do
+    if [[ -e "$E2E_LIFECYCLE_DIR/$p" ]]; then tar_paths+=("$p"); fi
+  done
+  if (( ${#tar_paths[@]} > 0 )); then
+    (cd "$E2E_LIFECYCLE_DIR" && tar -cf "$tarfile" "${tar_paths[@]}") \
+      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期事实源树打包失败"; }
+  else
+    tar -cf "$tarfile" -T /dev/null \
+      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期空树打包失败"; }
+  fi
+  (cd "$stagedir" && tar -rf "$tarfile" .lifecycle-payload.json) \
+    || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期载荷入 tar 失败"; }
+  rm -rf "$stagedir"
+  E2E_LIFECYCLE_OPS="$(mktemp)"
+  local inner='mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in "$@" < /tmp/in/.lifecycle-payload.json'
+  local rc=0
+  compose run --rm -T tools bash -c "$inner" _ "$@" < "$tarfile" > "$E2E_LIFECYCLE_OPS" || rc=$?
+  rm -f "$tarfile"
+  return "$rc"
+}
+
 # 协议行提取用 awk（POSIX，macOS 可用）——不用 grep -P（BSD grep 无 -P，原型坑）
 e2e_lifecycle_ops_end() { # <opsfile> → 最后一行 END（无则空）
   awk -F'\t' '$1=="END"{l=$0} END{if(l!="")print l}' "$1"
