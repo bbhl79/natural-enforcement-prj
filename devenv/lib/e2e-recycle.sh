@@ -128,6 +128,7 @@ e2e_recycle_one() { # <rid> <regfile>
   local rid="$1" f="$2" rc=0
   (
     trap 'lock_release_all' EXIT
+    HELD_LOCKS=()   # 隔离子 shell 锁跟踪：只释放本候选取得的所有权锁，不误释外层回收锁
     # 所有权锁防同 id 新 run 竞态；recycle-held 标记使其不计入并发上限
     lock_acquire "e2e-owner-$WT_SUFFIX-$rid" 2
     touch "$LOCK_ROOT/e2e-owner-$WT_SUFFIX-$rid.lock/recycle-held"
@@ -239,6 +240,7 @@ e2e_recycle_cleanup() {
   local rc=0
   (
     trap 'lock_release_all' EXIT
+    HELD_LOCKS=()   # 隔离：本回收过程只释放自己取得的回收锁/所有权锁，不动调用方持有的锁
     lock_acquire "e2e-recycle-$WT_SUFFIX" 15
     e2e_recycle_pass
   ) || rc=$?

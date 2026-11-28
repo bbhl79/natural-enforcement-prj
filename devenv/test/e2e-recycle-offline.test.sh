@@ -516,6 +516,23 @@ grep -q 'query-p1' "$SANDBOX/r7human.err" && grep -q '原因=' "$SANDBOX/r7human
   && pass "R7 人读钉住清单（原因 + 时长，stderr）" || fail "R7human" "缺人读清单"
 
 # ---------------------------------------------------------------------------
+# R8 多候选单趟回收：全部到期 run 清理 + 锁无残留（子 shell 锁隔离）
+# ---------------------------------------------------------------------------
+seed_reg aged-m1 explore ok "$AGED_ISO" false
+seed_reg aged-m2 explore ok "$AGED_ISO" false
+: > "$STATE/calls.log"
+run_cmd r8 env E2E_MAX_PINNED_RUNS=50 "$DEVENV" explore --run-id trigger-m1
+[[ "$RC" == 0 ]] && pass "R8 多候选触发 explore exit 0" || fail "R8" "rc=$RC err=$(tail -6 "$SANDBOX/r8.err")"
+[[ "$(jq -r '.status' "$REGDIR/aged-m1.json")" == "recycled" && "$(jq -r '.status' "$REGDIR/aged-m2.json")" == "recycled" ]] \
+  && pass "R8 单趟回收全部到期候选（m1 + m2）" || fail "R8" "候选未全回收"
+! grep -qx 'e2e_aged_m1' "$STATE/dbs.txt" && ! grep -qx 'e2e_aged_m2' "$STATE/dbs.txt" \
+  && pass "R8 多候选数据环境均清理" || fail "R8" "台账残留"
+[[ -z "$(find "$DEVENV_LOCK_ROOT" -maxdepth 1 -name 'e2e-recycle-*.lock' -type d 2>/dev/null)" ]] \
+  && pass "R8 回收锁无残留（子 shell 锁隔离，不误释外层锁）" || fail "R8" "回收锁残留"
+[[ -z "$(find "$DEVENV_LOCK_ROOT" -maxdepth 1 -name 'e2e-owner-*.lock' -type d 2>/dev/null)" ]] \
+  && pass "R8 所有权锁无残留" || fail "R8" "所有权锁残留：$(find "$DEVENV_LOCK_ROOT" -maxdepth 1 -name 'e2e-owner-*.lock' -type d)"
+
+# ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "e2e 回收窗口与钉住离线测试完成：${PASS_COUNT} 通过，${FAILURES} 失败"
 [[ "$FAILURES" == 0 ]]
