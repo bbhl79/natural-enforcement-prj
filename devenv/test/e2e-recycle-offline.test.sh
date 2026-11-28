@@ -270,6 +270,10 @@ seed_reg() { # <rid> <track> <status> <updatedAtISO> [pinned]
   mkdir -p "$ART/$rid"
   printf '{"stats":{"expected":3,"unexpected":0},"suites":[]}\n' > "$ART/$rid/results.json"
   printf 'artifacts\n' > "$ART/$rid/trace.zip"
+  # mock 引擎台账：该 run 的数据环境真实存在（供回收删除 / 孤儿枚举）
+  grep -qx "$db" "$STATE/dbs.txt" || printf '%s\n' "$db" >> "$STATE/dbs.txt"
+  grep -qx "$bucket" "$STATE/buckets.txt" || printf '%s\n' "$bucket" >> "$STATE/buckets.txt"
+  printf 'bull:%s:heartbeat\n' "$queue" >> "$STATE/redis-keys.txt"
 }
 
 echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
@@ -314,6 +318,50 @@ if grep -qx 'e2e_pinned_a1' "$STATE/dbs.txt" && grep -qx 'e2e-pinned-a1' "$STATE
 else
   fail "R1" "台账缺钉住 run 资源：dbs=$(cat "$STATE/dbs.txt") buckets=$(cat "$STATE/buckets.txt")"
 fi
+
+# ---------------------------------------------------------------------------
+# R2 窗口清理：到期且未钉住 run 的资源 + 产物在 explore 启动时机会式清理；
+#    窗口内 run 与钉住 run 保留；开发库/开发 bucket 永不进候选集
+# ---------------------------------------------------------------------------
+NOW=1800000000
+export DEVENV_E2E_NOW="$NOW"
+AGED_ISO="$(date -u -d "@$((NOW - 8 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+FRESH_ISO="$(date -u -d "@$((NOW - 1 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+seed_reg aged-a1 explore ok "$AGED_ISO" false
+seed_reg fresh-a1 explore ok "$FRESH_ISO" false
+seed_reg pinned-aged-a1 explore ok "$AGED_ISO" true
+: > "$STATE/calls.log"
+run_cmd r2 "$DEVENV" explore --run-id trigger-a1
+[[ "$RC" == 0 ]] && pass "R2 触发清理的 explore 成功 exit 0" || fail "R2" "rc=$RC err=$(tail -8 "$SANDBOX/r2.err")"
+# 到期未钉住：库/bucket/队列 + 产物被清理，登记册标 recycled
+if grep 'DROP DATABASE IF EXISTS "e2e_aged_a1"' "$STATE/calls.log" | grep -vq 'CREATE DATABASE' \
+  && grep -q 'delete-bucket.js e2e-aged-a1' "$STATE/calls.log" \
+  && grep -q 'bull:e2e-aged-a1-evidence-processing:\*' "$STATE/calls.log"; then
+  pass "R2 到期未钉住 run 资源回收（库/bucket/队列键空间）"
+else
+  fail "R2" "到期 run 资源未回收：$(grep -E 'aged_a1|aged-a1' "$STATE/calls.log" | tail -5)"
+fi
+[[ ! -d "$ART/aged-a1" ]] && pass "R2 到期未钉住 run 产物目录清理" || fail "R2" "产物目录仍在：$ART/aged-a1"
+[[ "$(jq -r '.status' "$REGDIR/aged-a1.json" 2>/dev/null)" == "recycled" ]] \
+  && pass "R2 回收后登记册标 recycled（保留审计）" || fail "R2" "登记册状态：$(jq -r '.status' "$REGDIR/aged-a1.json" 2>/dev/null)"
+! grep -qx 'e2e_aged_a1' "$STATE/dbs.txt" && ! grep -qx 'e2e-aged-a1' "$STATE/buckets.txt" \
+  && pass "R2 到期 run 数据环境从共享基础设施台账移除" || fail "R2" "台账残留：dbs=$(cat "$STATE/dbs.txt")"
+# 窗口内 run 保留
+grep -qx 'e2e_fresh_a1' "$STATE/dbs.txt" && [[ -d "$ART/fresh-a1" ]] \
+  && [[ "$(jq -r '.status' "$REGDIR/fresh-a1.json")" == "ok" ]] \
+  && pass "R2 窗口内 run 保留（资源 + 产物 + 登记册不变）" || fail "R2" "窗口内 run 被误清"
+# 钉住 run 豁免（即使到期）
+grep -qx 'e2e_pinned_aged_a1' "$STATE/dbs.txt" && [[ -d "$ART/pinned-aged-a1" ]] \
+  && pass "R2 钉住 run 豁免窗口（到期仍保留）" || fail "R2" "钉住 run 被误清"
+# 开发资源永不进候选集
+grep -qx 'natural_enforcement_dev' "$STATE/dbs.txt" && grep -qx 'ne-dev-evidence' "$STATE/buckets.txt" \
+  && pass "R2 开发库/开发 bucket 永不进候选集（仍在台账）" || fail "R2" "开发资源被误删"
+if grep -q 'DROP DATABASE IF EXISTS "natural_enforcement_dev"' "$STATE/calls.log"; then
+  fail "R2" "开发库出现在 DROP 候选"
+else
+  pass "R2 开发库无 DROP 命令（最坏情况实证；-d 连接目标不算删除候选）"
+fi
+unset DEVENV_E2E_NOW
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

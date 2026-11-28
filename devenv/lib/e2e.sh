@@ -452,6 +452,9 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   # 等待或 exit 6，不会在 run 中途拆栈/迁移。
   lease_acquire "stack-$WT_SUFFIX" 120
   require_services db redis rustfs
+  # 机会式回收（#113，Spec-e2e §12）：启动时顺手清理到期且未钉住的 run 资源 + 产物。
+  # 同一函数 e2e_recycle_cleanup 供 #112 cmd_ci 钩入（ci 启动同口径；本票不建 ci 命令）。
+  e2e_recycle_cleanup
   ensure_fresh_workspace
   e2e_build_image "$ENSURE_SNAPSHOT_HASH"
 
