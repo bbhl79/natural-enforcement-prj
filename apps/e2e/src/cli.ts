@@ -40,7 +40,9 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
   graduate transcribe <ID> [--fixed]
                               毕业转写（只读）：状态机预检 + 转写 → 数据线 + V 校验载荷
   graduate judge              真跑判定（stdin {results,expect,…}；两方向核对证据真实执行）
-  graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）`
+  graduate commit             毕业落账（stdin {id,mode,signature,runId,…}；写锁内重预检 + W/D）
+  graduate confirm            两段式第二段（stdin {id,confirm,proposal,live}；写锁内重验令牌
+                              六元组 + 重转写/重判定 + 落账，确认记录写入缺陷 JSON；#111）`
 
 function usage(sink: OpSink): number {
   human(sink, USAGE)

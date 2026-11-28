@@ -58,7 +58,8 @@ describe('确认令牌构造/解析（round-trip）', () => {
   it('parse 拒绝非法 base64url / 非 JSON / 缺字段', () => {
     expect(parseConfirmationToken(TOKEN_PREFIX + '!!!not-base64!!!').ok).toBe(false)
     expect(parseConfirmationToken(TOKEN_PREFIX + Buffer.from('not json').toString('base64url')).ok).toBe(false)
-    const { migrationVersion: _omit, ...partial } = TOKEN
+    const partial: Record<string, unknown> = { ...TOKEN }
+    delete partial.migrationVersion
     expect(parseConfirmationToken(TOKEN_PREFIX + Buffer.from(JSON.stringify(partial)).toString('base64url')).ok).toBe(false)
   })
   it('parse 拒绝空串', () => {
