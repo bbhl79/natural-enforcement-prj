@@ -56,6 +56,8 @@ source "$REPO_ROOT/devenv/lib/e2e-graduate.sh"
 source "$REPO_ROOT/devenv/lib/e2e-ci.sh"
 # shellcheck source=lib/e2e-confirm-fix.sh
 source "$REPO_ROOT/devenv/lib/e2e-confirm-fix.sh"
+# shellcheck source=lib/e2e-charter.sh
+source "$REPO_ROOT/devenv/lib/e2e-charter.sh"
 # shellcheck source=lib/github-app-auth.sh
 source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 
@@ -137,14 +139,27 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             不自动 commit（用例+记录同一 commit 由人合入）
   e2e logs --run-id ID [svc] [-f] [--tail N]
                             观察 per-run 容器日志（透传原始流；api|worker|web，默认 api）
-  explore [--run-id ID]     探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
+  e2e triage <DEF-NNNN> [--by WHO]
+                            过门禁缺陷 → needs-triage issue（App 身份）+ 缺陷 JSON issue 回链；
+                            门禁未过/已回链 exit 8 零写入
+  e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]
+                            证据不全的发现 → needs-info issue（补证责任明确；零缺陷登记）
+  explore [--run-id ID] [--charter <issue#>]
+                            探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
                             API/worker 绑定本 run 资源；运行期持共享栈使用租约；
-                            产物导出 .artifacts/e2e/<run-id>/；发现失败=产出（exit 4）
+                            产物导出 .artifacts/e2e/<run-id>/；发现失败=产出（exit 4）；
+                            --charter 绑定已认领探索任务书（五要素复核；charter 入登记册/产物；
+                            session sheet 回答「被检验的规则是否被违反」）
 
 GitHub App 认证入口（身份：GitHub App，非个人账号）：
   gh <args...>              以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库）
   git-push <remote> <refspec...>
                             以 App 身份经 HTTPS 推送（只接受已配置 remote 名；目标必须授权）
+  charter validate <issue#> 探索任务书五要素校验（业务场景/操作角色/被检验的规则/高风险边界/预期结论；
+                            缺一 exit 8 并点名缺哪项；tracker 操作，不触引擎）
+  charter claim <issue#> [--by WHO]
+                            认领探索任务书：五要素校验 + 评论留痕 + charter:claimed 标签
+                            （App 不能 assign issue 的平台偏差；重复认领/缺要素 exit 8 零写入）
 
 测试：
   test:auth                 认证入口离线测试（不访问 GitHub）
@@ -1100,9 +1115,11 @@ case "$CMD" in
   # GitHub App 认证入口（不触引擎，保持既有行为与退出码 20–23）
   gh)                     gha_cmd_gh "$@" ;;
   git-push)               gha_cmd_git_push "$@" ;;
+  # charter 认领是 tracker 操作（bash 五要素解析 + devenv gh），不触引擎/容器/栈
+  charter)                cmd_charter "$@" ;;
   test:auth)              bash "$REPO_ROOT/devenv/test/offline.test.sh" ;;
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;
