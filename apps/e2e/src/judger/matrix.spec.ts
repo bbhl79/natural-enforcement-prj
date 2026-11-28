@@ -203,6 +203,28 @@ describe('judgeReproRun — 分支一：预期失败且签名匹配 → 绿', ()
   })
 })
 
+describe('judgeReproRun — 结果 JSON 文件分量归一（真跑实证：repro 配置报告 basename）', () => {
+  it('file 为 basename（相对 testDir）→ 按记录 specPath 归一后签名匹配判绿，不误报缺失用例', () => {
+    const v = judgeReproRun({
+      results: reproReport([{ file: 'def-0001.spec.ts' }]),
+      defects: [defect()],
+    })
+    expect(v.green).toBe(true)
+    expect(v.cases[0]?.branch).toBe('expected-fail-match')
+    expect(v.cases[0]?.file).toBe(FILE)
+    expect(v.cases[0]?.assertionId).toBe(ASSERTION_ID)
+    expect(v.missingCases).toEqual([])
+  })
+  it('basename 归一后语义标记仍不符 → 红（归一不掩盖断言弱化）', () => {
+    const v = judgeReproRun({
+      results: reproReport([{ file: 'def-0001.spec.ts', errors: ['expect(received).toBe(expected)\n\nExpected: 500\nReceived: 201'] }]),
+      defects: [defect()],
+    })
+    expect(v.green).toBe(false)
+    expect(v.cases[0]?.branch).toBe('signature-mismatch')
+  })
+})
+
 describe('judgeReproRun — 语义敏感性：措辞不绑定，语义标记绑定', () => {
   it('合法重构只改错误消息措辞（断言自定义消息不同）→ 仍判绿（三要素不变）', () => {
     const v = judgeReproRun({

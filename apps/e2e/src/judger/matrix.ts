@@ -160,11 +160,16 @@ function normalizePath(p: string): string {
   return p.replace(/^\.\//, '')
 }
 
-/** 用例 → 缺陷记录：以 graduation.specPath 为权威，回退文件命名约定 def-NNNN.spec.ts */
+/** 用例 → 缺陷记录：specPath 全路径权威，其次 basename（结果 JSON 的 file 分量可能
+ *  相对 testDir 只报 basename——真跑实证），最后文件命名约定 def-NNNN.spec.ts */
 function findDefect(file: string, defects: JudgerDefectInput[]): JudgerDefectInput | null {
   const f = normalizePath(file)
   for (const d of defects) {
     if (d.specPath !== null && normalizePath(d.specPath) === f) return d
+  }
+  const base = f.split('/').pop() ?? f
+  for (const d of defects) {
+    if (d.specPath !== null && (normalizePath(d.specPath).split('/').pop() ?? '') === base) return d
   }
   const m = /(?:^|\/)def-(\d{4})\.spec\.ts$/.exec(f)
   if (m?.[1] !== undefined) {
@@ -172,6 +177,17 @@ function findDefect(file: string, defects: JudgerDefectInput[]): JudgerDefectInp
     for (const d of defects) if (d.id === id) return d
   }
   return null
+}
+
+/** 签名归一到复现轨道身份：file 分量换成记录的 specPath（与 #110 rebaseSignature 同口径）
+ *  ——结果 JSON 的 file 相对 testDir，入库签名是仓库相对路径，二者须归一后才可比。 */
+function rebaseSignature(f: PlaywrightFailure, specPath: string): FailureSignature {
+  const suffix = f.assertionId.split('#').pop() ?? 'a1'
+  return {
+    errorClass: f.signature.errorClass,
+    assertionId: `${normalizePath(specPath)}#${f.titlePath.join(' > ')}#${suffix}`,
+    semanticMarkers: f.signature.semanticMarkers,
+  }
 }
 
 function caseKey(file: string, titlePath: string[]): string {
@@ -202,16 +218,23 @@ export function judgeReproRun(input: JudgerInput): ReproVerdict {
 
   const cases: CaseVerdict[] = []
   const orphanCases: string[] = []
+  const seenFiles: string[] = []
   for (const c of collected) {
     const d = findDefect(c.file, input.defects)
     if (d === null) orphanCases.push(c.file)
-    const failures = failuresByCase.get(caseKey(c.file, c.titlePath)) ?? []
+    // 归一到复现轨道身份（记录 specPath 权威）：结果 JSON 的 file 分量可能只是 basename
+    const canonicalFile = d?.specPath != null ? normalizePath(d.specPath) : normalizePath(c.file)
+    seenFiles.push(canonicalFile)
+    const failures = (failuresByCase.get(caseKey(c.file, c.titlePath)) ?? []).map((f) => ({
+      ...f,
+      signature: rebaseSignature(f, canonicalFile),
+    }))
     const expectedFail = c.expectedStatus === 'failed'
     const observed = failures[0]?.signature ?? null
     const expected = d?.failureSignature ?? null
     const title = c.titlePath.join(' > ')
     const base = {
-      file: c.file,
+      file: canonicalFile,
       title,
       defectId: d?.id ?? null,
       expectedFail,
@@ -374,7 +397,7 @@ export function judgeReproRun(input: JudgerInput): ReproVerdict {
   }
 
   // 缺失用例：graduated/fixed 记录却无结果（用例被删/未被收集）——回归保障缺失
-  const seen = new Set(collected.map((c) => normalizePath(c.file)))
+  const seen = new Set(seenFiles)
   const missingCases: MissingCase[] = []
   for (const d of input.defects) {
     if ((d.status === 'graduated' || d.status === 'fixed') && d.specPath !== null && !seen.has(normalizePath(d.specPath))) {
