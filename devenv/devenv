@@ -50,6 +50,8 @@ source "$REPO_ROOT/devenv/lib/e2e-lifecycle.sh"
 source "$REPO_ROOT/devenv/lib/e2e-replay.sh"
 # shellcheck source=lib/e2e-report.sh
 source "$REPO_ROOT/devenv/lib/e2e-report.sh"
+# shellcheck source=lib/e2e-recycle.sh
+source "$REPO_ROOT/devenv/lib/e2e-recycle.sh"
 # shellcheck source=lib/github-app-auth.sh
 source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 

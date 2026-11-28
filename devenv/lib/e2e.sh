@@ -158,6 +158,8 @@ e2e_ownership_count() { # 本 worktree 存活的所有权锁数（含当前进�
   local dir count=0
   for dir in "$LOCK_ROOT"/e2e-owner-"$WT_SUFFIX"-*.lock; do
     [[ -d "$dir" ]] || continue
+    # 回收者持有的所有权锁带 recycle-held 标记：不是活动 run，不计入并发上限（#113）
+    [[ -e "$dir/recycle-held" ]] && continue
     if lock_is_stale "$dir"; then rm -rf "$dir"; else count=$((count + 1)); fi
   done
   printf '%s' "$count"
@@ -351,12 +353,13 @@ e2e_write_manifest() { # <playwrightRc> <status>
     --arg workspaceImage "${WS_IMAGE_EFFECTIVE:-}" --arg executorImage "${E2E_IMAGE_EFFECTIVE:-}" \
     --arg playwrightImage "${PLAYWRIGHT_IMAGE:-}" --arg playwrightVersion "${PLAYWRIGHT_VERSION:-}" \
     --arg worktreeSuffix "$WT_SUFFIX" --argjson stats "$stats" --argjson containers "$containers" \
+    --argjson pin "${E2E_PIN_JSON:-null}" \
     '{schemaVersion:1,runId:$runId,track:$track,status:$status,
       playwrightExitCode:($playwrightExitCode|tonumber),startedAt:$startedAt,finishedAt:$finishedAt,
       worktreeSuffix:$worktreeSuffix,
       resources:{database:$database,bucket:$bucket,queue:$queue,project:$project,network:$network,containers:$containers},
       images:{workspace:$workspaceImage,executor:$executorImage,playwright:$playwrightImage,playwrightVersion:$playwrightVersion},
-      artifactsDir:$artifactsDir,stats:$stats}' \
+      artifactsDir:$artifactsDir,stats:$stats,pin:$pin}' \
     > "$E2E_RUN_DIR/run.json"
 }
 
@@ -371,6 +374,13 @@ e2e_admission_begin() {
   owner="$(e2e_owner_lock_name)"
   # 同 run id 所有权：启动窗口内第二个进程在此等待/exit 6，绝不进入清理路径
   lock_acquire "$owner" 2
+  # 钉住 run id 复用保护（#113）：复用会 DROP FORCE 重建库，摧毁钉住的取证现场——拒绝
+  if [[ -f "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json" ]] \
+      && [[ "$(jq -r '.pin.pinned // false' "$E2E_REGISTRY_DIR/$E2E_RUN_ID.json" 2>/dev/null)" == "true" ]]; then
+    lock_release_one "$owner"
+    lock_release_one "e2e-admit-$WT_SUFFIX"
+    die 6 "run id [$E2E_RUN_ID] 已钉住（取证现场保留中）：复用会重建数据库摧毁现场。修复：换 --run-id，或先 devenv e2e unpin $E2E_RUN_ID 解钉"
+  fi
   if e2e_run_live "$E2E_RUN_ID"; then
     lock_release_one "$owner"
     lock_release_one "e2e-admit-$WT_SUFFIX"
@@ -405,12 +415,23 @@ e2e_teardown() { # 依赖当前 E2E_* 全局；每一步独立子 shell，任何
 e2e_cleanup_on_exit() {
   [[ -n "${E2E_ACTIVE_RUN_ID:-}" ]] || return 0
   local rid="$E2E_ACTIVE_RUN_ID"
-  e2e_teardown >/dev/null 2>&1 || true
+  if [[ "${E2E_TRACK:-}" == "explore" ]]; then
+    # 探索 run 异常退出也默认钉住（取证现场可能含部分证据）：停计算容器，保留数据 + 产物
+    e2e_compute_stop >/dev/null 2>&1 || true
+  else
+    e2e_teardown >/dev/null 2>&1 || true
+  fi
   # 登记册：若仍是 running（异常退出/信号），标记 aborted，供人工复核
   if [[ -f "$E2E_REGISTRY_DIR/$rid.json" ]] \
       && [[ "$(jq -r '.status' "$E2E_REGISTRY_DIR/$rid.json" 2>/dev/null)" == "running" ]]; then
     E2E_RUN_ID="$rid"
     e2e_registry_write aborted 130 >/dev/null 2>&1 || true
+    if [[ "${E2E_TRACK:-}" == "explore" ]]; then
+      local pin
+      pin="$(e2e_pin_default_json "${NE_AGENT:-${USER:-unknown}}" 2>/dev/null)" || pin=""
+      [[ -n "$pin" ]] && e2e_registry_merge "$rid" '. + {pin:$pin, updatedAt:$now}' \
+        --argjson pin "$pin" --arg now "$(e2e_now_iso)" >/dev/null 2>&1 || true
+    fi
   fi
   E2E_ACTIVE_RUN_ID=""
 }
@@ -463,14 +484,20 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   fi
   local status="ok"
   (( test_rc != 0 || export_rc != 0 )) && status="failed"
+  # explore run 默认钉住（Spec-e2e §12）：数据环境 + 产物豁免窗口；pin 块入 run.json 与登记册
+  E2E_PIN_JSON="$(e2e_pin_default_json "${NE_AGENT:-${USER:-unknown}}")"
   e2e_write_manifest "$test_rc" "$status" || warn "run.json 写入失败：$E2E_RUN_DIR/run.json"
 
-  e2e_teardown
+  # 钉住 run：停 per-run 计算容器（连接池预算），但保留数据环境 + 产物（不 teardown 删数据）
+  e2e_compute_stop
   local final_code=0
   if (( test_rc != 0 || export_rc != 0 )); then final_code=4; fi
   e2e_registry_write "$status" "$final_code"
+  e2e_registry_merge "$rid" '. + {pin:$pin, updatedAt:$now}' \
+    --argjson pin "$E2E_PIN_JSON" --arg now "$(e2e_now_iso)" \
+    || warn "登记册 pin 状态写入失败：$rid"
   E2E_ACTIVE_RUN_ID=""
-  lock_release_one "$(e2e_owner_lock_name)"  # 回收结束后才释放 run 所有权
+  lock_release_one "$(e2e_owner_lock_name)"  # 计算容器停止后释放 run 所有权（数据按钉住保留）
 
   if (( test_rc != 0 )); then
     note "探索轨道失败（退出码 ${test_rc}）—— 按产出处理：先读证据判读是「探索发现」还是「环境/服务绑定故障」，不要未经判读就改测试栈。"
