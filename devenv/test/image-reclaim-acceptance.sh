@@ -141,11 +141,14 @@ B_GITDIR="$(git -C "$B_DIR" rev-parse --absolute-git-dir 2>/dev/null)"
 B_SUFFIX="$(printf '%s' "$B_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
 ev_log "B worktree：$B_DIR（suffix=$B_SUFFIX；已叠加 A 未提交状态）"
 
-# 镜像共享的真实机制（#59 ADR 采纳语义；2026-11-29 #75 验收实测补强）：
-# podman 对同输入重建生成新 image config（Created 时间戳）→ 新 image ID——
-# 「同快照同 ID」只在两种路径发生：① 完整 cache-hit 直接复用缓存镜像对象；
-# ② 新鲜度命中采纳既有镜像（state 文件已指向它）。跨 worktree 共享的正确
-# 演示是路径②：植入 A 的状态文件 → B 的新鲜度核对命中同一镜像，不重建。
+# 镜像共享的确定性演示（评审迭代三裁决）：不依赖 cache-hit——实测 podman
+# 重建即使输入逐字节相同也生成新 image config（Created 时间戳）→ 新 ID，
+# cache-hit 复用镜像对象不是稳定保证。走 #59 ADR 的真实采纳路径：
+# 植入 A 的状态文件 → 用消费命令（test:unit，前置 ensure_fresh_workspace）
+# 触发新鲜度核对 → 命中则 B 绑定 A 的同一镜像（workspace.fresh 事件佐证）。
+# 命中条件链：快照哈希一致（B 内容已叠加 A 脏状态）↔ 镜像 label ↔ 状态文件，
+# 且 base.image label == tools 绑定——全成立才采纳，不成立即重建（则共享
+# 语义未复现，前置失败如实报）。
 if [[ -f "$REPO_ROOT/.devenv-state/workspace-image.env" ]]; then
   mkdir -p "$B_DIR/.devenv-state"
   cp "$REPO_ROOT/.devenv-state/workspace-image.env" "$B_DIR/.devenv-state/workspace-image.env"
@@ -154,19 +157,14 @@ if [[ -f "$REPO_ROOT/.devenv-state/workspace-image.env" ]]; then
   ev_log "B 植入 A 的快照绑定状态（采纳路径前置）"
 fi
 if (( SKIP_BUILD )); then :; else
-  rc=0; (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build) || rc=$?
-  if (( rc != 0 )); then ev_log "B 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-B-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
-  # 说明（2026-11-29 验收实测澄清）：devenv build 本身不做新鲜度核对（始终走
-  # 快照构建）；B 与 A 同 image ID 的成立路径是**完整 cache-hit 复用同一镜像
-  # 对象**——层内容寻址的 cache 链不因悬空镜像删除而断（A 的 tag 镜像仍在，
-  # 其层即 cache 源），故首轮大规模回收后 B 的重建仍命中并得到同一 ID。
-  # 新鲜度命中采纳路径（ensure_fresh_workspace）由 up/test 等消费命令覆盖，
-  # 其语义「state 绑定 → 采纳 → wt tag 登记」已由 #59 验收，本 harness 的
-  # AC4 验证点是「另一 worktree 的 state 绑定钉住共享镜像」，不重复验证机制。
-  if jq -e 'select(.event == "workspace.fresh")' "$EV_DIR/02-b-build.out" >/dev/null 2>&1; then
-    ev_log "NOTE: B 新鲜度命中（workspace.fresh）"
-  else
-    ev_log "NOTE: B 经构建路径得到同一 image ID（完整 cache-hit 复用镜像对象）"
+  rc=0; (cd "$B_DIR" && ev_run 02-b-freshness ./devenv/devenv --json test:unit) || rc=$?
+  # test:unit 前置 ensure_fresh_workspace：命中=采纳同一镜像；未命中=触发重建
+  # （重建也算流程成功，但共享验证随后如实失败）。测试本身失败不阻断 harness
+  # （这里只取新鲜度绑定语义）。
+  if jq -e 'select(.event == "workspace.fresh")' "$EV_DIR/02-b-freshness.out" >/dev/null 2>&1; then
+    pass "B 新鲜度命中采纳既有镜像（workspace.fresh——#59 采纳路径实证）"
+  elif jq -e 'select(.event == "workspace.built")' "$EV_DIR/02-b-freshness.out" >/dev/null 2>&1; then
+    ev_log "NOTE: B 未命中新鲜度（重建）——共享语义未复现"
   fi
 fi
 B_WS_ID=""
@@ -174,9 +172,9 @@ if [[ -f "$B_DIR/.devenv-state/workspace-image.env" ]]; then
   B_WS_ID="$(awk -F= '/^IMAGE_ID=/{print $2}' "$B_DIR/.devenv-state/workspace-image.env")"
 fi
 if [[ "$B_WS_ID" == "$A_WS_ID" ]]; then
-  pass "AC4 前置：B 与 A 共享同一 workspace 镜像 ID（${A_WS_ID:0:19}…）"
+  pass "AC4 前置：B 与 A 共享同一 workspace 镜像 ID（${A_WS_ID:0:19}…；采纳路径）"
 else
-  fail "AC4 前置" "B 镜像 ${B_WS_ID:-无} ≠ A 镜像 $A_WS_ID（共享语义未复现——快照/输入不一致？）"
+  fail "AC4 前置" "B 镜像 ${B_WS_ID:-无} ≠ A 镜像 $A_WS_ID（新鲜度采纳未命中——检查快照一致性/label 链）"
 fi
 # B 登记已生成（其 build 自动登记）
 [[ -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" ]] \
