@@ -16,9 +16,11 @@
 #     进度与子进程原始输出走 stderr，不混入结果流。
 #   - 透传命令（exec/shell/logs）：子进程原始流；--json 仅包装终值元数据。
 #
-# 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记，本票不用）：
+# 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记，#106 起用 9/10）：
 #   0 成功 | 2 用法错误 | 3 环境未就绪（含引擎不在矩阵、端点解析失败）
 #   4 任务失败 | 5 超时（健康等待/拉取） | 6 独占锁冲突
+#   7 生命周期校验失败（索引/注解/编号/diff 级；#116）| 8 状态转移/前置不符（#109/#116）
+#   9 毕业校验运行判定不符 | 10 缺陷不存在或 schema 不符
 #   20 授权不符 | 21 私钥/签名 | 22 token 换取失败 | 23 目标未授权（认证入口）
 # ============================================================================
 set -Eeuo pipefail
@@ -43,6 +45,24 @@ source "$REPO_ROOT/devenv/lib/ci.sh"
 source "$REPO_ROOT/devenv/lib/gen.sh"
 # shellcheck source=lib/e2e.sh
 source "$REPO_ROOT/devenv/lib/e2e.sh"
+# shellcheck source=lib/e2e-lifecycle.sh
+source "$REPO_ROOT/devenv/lib/e2e-lifecycle.sh"
+# shellcheck source=lib/e2e-replay.sh
+source "$REPO_ROOT/devenv/lib/e2e-replay.sh"
+# shellcheck source=lib/e2e-report.sh
+source "$REPO_ROOT/devenv/lib/e2e-report.sh"
+# shellcheck source=lib/e2e-graduate.sh
+source "$REPO_ROOT/devenv/lib/e2e-graduate.sh"
+# shellcheck source=lib/e2e-ci.sh
+source "$REPO_ROOT/devenv/lib/e2e-ci.sh"
+# shellcheck source=lib/e2e-confirm-fix.sh
+source "$REPO_ROOT/devenv/lib/e2e-confirm-fix.sh"
+# shellcheck source=lib/e2e-charter.sh
+source "$REPO_ROOT/devenv/lib/e2e-charter.sh"
+# shellcheck source=lib/e2e-recycle.sh
+source "$REPO_ROOT/devenv/lib/e2e-recycle.sh"
+# shellcheck source=lib/e2e-verify.sh
+source "$REPO_ROOT/devenv/lib/e2e-verify.sh"
 # shellcheck source=lib/github-app-auth.sh
 source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 # shellcheck source=lib/branch-protection.sh
@@ -85,7 +105,15 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
   test [pattern...]         单元+集成测试（需先 up；连真实 PostGIS；运行期持共享栈租约）
   test:unit                 仅单元测试（零数据库基础设施；运行期持共享栈租约）
   lint / typecheck          ESLint / tsc --noEmit（运行期持共享栈租约）
-  verify                    聚合质量门：lint + typecheck + test:unit（运行期持共享栈租约）
+  verify [--diff-base REF]  聚合质量门 + 生命周期防降级校验（#116；本地与 CI 同一校验器）：
+                            lint + typecheck + test:unit（失败 4）→ 索引/注解/编号/门禁/状态
+                            （违规 7 + 类别输出）→ 可选 diff 级（--diff-base：删记录无条件红/
+                            删用例须伴随退役；本地默认不跑，CI 必须带基线；运行期持共享栈租约）
+  ci [--run-id BASE]        CI 同构复现轨道质量门：起隔离栈 → **只跑复现轨道** → 失败签名
+                            逐条判定 → 拆栈；判定权在判定引擎（读结果 JSON 比对入库
+                            graduation.failureSignature，非裸 expected-fail 语义），本地与
+                            GHA CI 同一判定器；判绿含「预期失败且签名匹配」（输出可见失败
+                            用例）；判红=任务失败 exit 4（与 explore「发现=产出」语义区分）
   migrate                   应用全部 pending 迁移到 dev 库（prisma migrate deploy）
   migrate:create --name N   生成空迁移待编辑（prisma migrate dev --create-only）
   seed                      幂等种子数据（运行期持共享栈租约）
@@ -103,16 +131,72 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
   e2e build                 构建 e2e 执行器镜像（官方 Playwright 基座 + 项目运行时；
                             与 npm 包严格同版本；探索/复现 run 会自动确保它存在）
   e2e runs                  运行登记册（run id / status / live / db/bucket/queue；只读）
+  e2e defect show <ID>      缺陷记录摘要 + 证据 URI（事实源 apps/e2e/defects/<ID>.json；未知 ID/非法记录 exit 10）
+  e2e defect list           缺陷清单（只读；--json 输出记录数组）
+  e2e defect next-id [--remote] [--remote-ref REF]
+                            DEF-NNNN 取号（本地 max+1；--remote 经 devenv gh 叠读远端已有编号，best-effort）
+  e2e registry rebuild      重建缺陷注册表（派生缓存，不入库；始终重建，漂移仅 WARN 不硬门禁）
+  e2e replay <ID> [--attempts N] [--run-id BASE]
+                            重放已登记缺陷：起隔离栈真跑记录内 replayCommand（每轮独立
+                            库/bucket/队列键空间）；0=复现、4=未复现（语义反转提示）、
+                            3=基础设施错误、10=缺陷不存在；多轮经失败签名比对判同一失败
+  e2e report --finding <file.json> [--from-results <results.json>] [--property NAME]
+             [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]
+                            登记探索发现：门禁由命令**实测**（按被测路径 pure 1 轮 /
+                            external-state ≥3 轮，每轮独立键空间 + 明确前置状态 +
+                            逐轮签名比对）；不过 exit 8 零登记；过则记录+脚本原子入库
+  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO] [--confirm 令牌]
+                            毕业（两段式，#111）：第一段（无 --confirm）预检→转写→verify
+                            形态独立配置真跑一次（未修必须失败/fixImmediate 必须通过，两方向
+                            核对证据真实执行）→ 产证据摘要 + 确认令牌（六元组），**不落账**；
+                            第二段 --confirm <令牌> 在生命周期写锁单一临界区内重验令牌（树哈希/
+                            证据/无更新运行/登记册一致，任一不符 exit 8 要求重跑）并落账，确认
+                            记录写入 graduation.confirmation。判定不符 exit 9 零落盘；重复毕业
+                            8、未知 ID 10；不改 CI 文件、不自动 commit（用例+记录同一 commit）
+  e2e confirm-fix <ID> [--run-id BASE] [--by WHO]
+                            修复确认闭环：仅 graduated 可确认；摘注解后的 verify 形态在
+                            独立配置真跑一次（expect=pass，**核对断言真实执行**非空转）→
+                            精确行匹配摘除预期失败注解 → 缺陷转 fixed 进入常绿回归；
+                            判定不符 exit 9 零落盘；状态/前置不符 8、未知 ID/用例缺失 10；
+                            不自动 commit（用例+记录同一 commit 由人合入）
+  e2e retire <ID> --reason R [--by WHO] [--issue N]
+                            退役（#116；Spec-e2e §9）：reason 必填（误报/spec 债务/功能下线
+                            共用出口）；同事务删用例（正式+草稿）+ 记录 status=retired 永久
+                            留档；不设审批门（PR review 即控制点）；退役后毕业被拒 exit 8；
+                            缺 reason 2、已退役 8、未知 ID 10；写锁临界区原子应用
+  e2e renumber              编号机械重排（#116）：撞号/断号收敛为 DEF-0001..n（唯一连续）；
+                            连带 spec/draft/replay 改名改引用 + 记录 id 同步 + 缓存重建；
+                            后合入方执行；写锁临界区原子应用；不自动 commit
   e2e logs --run-id ID [svc] [-f] [--tail N]
                             观察 per-run 容器日志（透传原始流；api|worker|web，默认 api）
-  explore [--run-id ID]     探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
+  e2e triage <DEF-NNNN> [--by WHO]
+                            过门禁缺陷 → needs-triage issue（App 身份）+ 缺陷 JSON issue 回链；
+                            门禁未过/已回链 exit 8 零写入
+  e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]
+                            证据不全的发现 → needs-info issue（补证责任明确；零缺陷登记）
+  e2e pins                  钉住清单查询（原因 + 时长 + 到期标记；只读，--json 含 cap/pinnedCount/dueCount）
+  e2e pin <rid> --reason R [--by WHO]
+                            续钉 / 重新钉住（记原因；超期复核出口之一；到期不自动删除）
+  e2e unpin <rid> [--abandon --reason R] [--by WHO]
+                            解钉：默认核对发现全部过门禁登记（登记册关联）；--abandon 显式放弃（记原因）
+  e2e recycle               显式机会式回收（与 explore/ci 启动钩子同一函数；到期未钉住 run 资源 + 产物）
+  explore [--run-id ID] [--charter <issue#>]
+                            探索轨道：共享基础设施 + 每 run 独立库/bucket/队列键空间；
                             API/worker 绑定本 run 资源；运行期持共享栈使用租约；
-                            产物导出 .artifacts/e2e/<run-id>/；发现失败=产出（exit 4）
+                            产物导出 .artifacts/e2e/<run-id>/；发现失败=产出（exit 4）；
+                            --charter 绑定已认领探索任务书（五要素复核；charter 入登记册/产物；
+                            session sheet 回答「被检验的规则是否被违反」）；
+                            run 默认钉住（数据环境+产物豁免窗口）；启动机会式回收 + 钉住门（超期/上限 exit 6）
 
 GitHub App 认证入口（身份：GitHub App，非个人账号）：
   gh <args...>              以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库）
   git-push <remote> <refspec...>
                             以 App 身份经 HTTPS 推送（只接受已配置 remote 名；目标必须授权）
+  charter validate <issue#> 探索任务书五要素校验（业务场景/操作角色/被检验的规则/高风险边界/预期结论；
+                            缺一 exit 8 并点名缺哪项；tracker 操作，不触引擎）
+  charter claim <issue#> [--by WHO]
+                            认领探索任务书：五要素校验 + 评论留痕 + charter:claimed 标签
+                            （App 不能 assign issue 的平台偏差；重复认领/缺要素 exit 8 零写入）
 
 分支保护与清理（不触引擎；详见 docs/agents/branch-protection.md、docs/agents/branch-cleanup.md）：
   branch-protection [--require-bypass-actors]
@@ -126,6 +210,14 @@ GitHub App 认证入口（身份：GitHub App，非个人账号）：
                             未推送提交/合入后本地新增提交分别拒绝并列出原因；prototype/* 豁免；
                             无强制删除路径；默认 dry-run，--apply 才删除（详见 branch-cleanup.md）
 
+CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费）：
+  diff-base                 GHA 事件 → 真实 diff 基线 commit SHA（stdout；--json 终值 base 字段）：
+                            pull_request=GITHUB_BASE_REF（fetch origin 基线分支）/ push=
+                            事件载荷 .before 真实前一提交（全零/不可解析=初始/force-push
+                            边缘 → 显式报错）/ workflow_dispatch=载荷默认分支；非 GHA 上下文/
+                            缺失输入显式失败（fail-closed，绝不静默跳过防降级）；本地 verify
+                            默认不变（不跑 diff 级）。前置：actions/checkout 须 fetch-depth: 0
+
 测试：
   test:auth                 认证入口离线测试（不访问 GitHub）
   test:auth:integration     认证入口真实集成测试（默认只读；写操作需显式旗标）
@@ -135,9 +227,9 @@ GitHub App 认证入口（身份：GitHub App，非个人账号）：
                             需与指挥者 UI 操作交错；记录提交哈希；详见 docs/agents/branch-cleanup.md）
   test:devenv               命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/
                             供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/
-                            镜像保守回收，mock docker）
+                            e2e 生命周期决策引擎/镜像保守回收，mock docker）
 
-退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败 | 5 超时 | 6 锁冲突 | 20–23 认证入口
+退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败 | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
 EOF
 }
 
@@ -435,11 +527,32 @@ cmd_up() {
 
 cmd_down() {
   lock_acquire "stack-$WT_SUFFIX" 60
-  local args=(--remove-orphans) vol=kept
+  local args=(--remove-orphans) vol=kept force=0 ignore_pins=0 a
   # --remove-orphans：清掉已不在 compose 文件中的本项目容器（如原型遗留的 redis/rustfs）；
   # 仅本 worktree 项目范围（-p per-worktree）——#59 前共享项目 natural-enforcement 的
   # 遗留资源不在此列（doctor 会 warn；回收归 #75）
-  [[ "${1:-}" == "--volumes" ]] && args+=(-v) && vol=removed
+  for a in "$@"; do
+    case "$a" in
+      --volumes) args+=(-v); vol=removed ;;
+      --force) force=1 ;;
+      --ignore-pins) ignore_pins=1 ;;
+      *) die 2 "未知参数：$a（用法：down [--volumes] [--force] [--ignore-pins]）" ;;
+    esac
+  done
+  # 钉住保护（review2 P14）：--volumes 删的是**命名卷**——postgres pgdata 里装着
+  # 本 worktree **所有** per-run 库（钉住的 explore run 取证数据环境也在其中），
+  # 删卷 = 取证现场不可恢复地消失。有钉住（或登记册不可判定）时必须显式确认。
+  if [[ "$vol" == "removed" ]] && (( force == 0 )) && (( ignore_pins == 0 )); then
+    local guard pinned unknown
+    guard="$(e2e_pins_guard_count)"
+    pinned="${guard%% *}"; unknown="${guard##* }"
+    if (( pinned > 0 || unknown > 0 )); then
+      local extra=""
+      (( unknown > 0 )) && extra="；${unknown} 个登记册不可判定"
+      warn "down --volumes 将删除命名卷（postgres pgdata 含全部 per-run 库 + 对象存储卷 + redis 卷）——${pinned} 个**钉住** run 的取证数据环境随之消失且不可恢复${extra}"
+      die 4 "存在钉住 run（或登记册不可判定）：down --volumes 会连带清掉其取证数据环境——确认后加 --force 或 --ignore-pins"
+    fi
+  fi
   run_step "栈停止" compose down "${args[@]}"
   final ok 0 volumes="$vol"
 }
@@ -542,13 +655,22 @@ cmd_test_unit() { lease_acquire "stack-$WT_SUFFIX" 120; ensure_fresh_workspace; 
 cmd_lint()      { lease_acquire "stack-$WT_SUFFIX" 120; ensure_fresh_workspace; run_gate_task lint; final ok 0; }
 cmd_typecheck() { lease_acquire "stack-$WT_SUFFIX" 120; ensure_fresh_workspace; run_gate_task typecheck; final ok 0; }
 
-# verify：聚合确定性质量门（Spec §6：lint + typecheck + test:unit；e2e 生命周期校验归
-# Spec-e2e 体系，本票不含）。本地与 CI 同一入口同一校验器。各门独立收集结果，
-# 任一失败 → 退出码 4。
+# verify：聚合确定性质量门 + 生命周期防降级校验（#116；Spec-e2e §8）。
+# 本地与 CI **同一入口同一校验器**。三段：① lint/typecheck/test:unit（任一失败 → 4）
+# ② 生命周期校验（索引/注解/编号/门禁/状态；违规 → 7 + 类别输出）③ 可选 diff 级
+# （--diff-base <ref>：删记录无条件红/删用例须伴随退役；本地默认不跑，CI 必须带基线）。
+# 运行期持共享栈租约（#61）；生命周期校验段另取 e2e-lifecycle-<wt> 写锁（注册表重建）。
 cmd_verify() {
+  local diff_base=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --diff-base) [[ $# -ge 2 ]] || die 2 "--diff-base 需要值"; diff_base="$2"; shift 2 ;;
+      *) die 2 "未知参数：$1（用法：verify [--diff-base <git-ref>]）" ;;
+    esac
+  done
   lease_acquire "stack-$WT_SUFFIX" 120  # 栈使用租约（#61）：质量门运行期与拆栈/迁移互斥
   ensure_fresh_workspace
-  # 不用关联数组（macOS 宿主 bash 3.2 不支持）——逐门记录
+  # ① 质量门（不用关联数组——macOS 宿主 bash 3.2 不支持；逐门记录）
   local r_lint="" r_typecheck="" r_unit=""
   local g rc res failed=0
   for g in lint typecheck test:unit; do
@@ -565,8 +687,37 @@ cmd_verify() {
     final failed 4 lint="$r_lint" typecheck="$r_typecheck" test_unit="$r_unit"
     die 4 "verify 未通过：lint=$r_lint typecheck=$r_typecheck test:unit=$r_unit"
   fi
-  note "verify 全绿（lint + typecheck + test:unit）"
-  final ok 0 lint=ok typecheck=ok test_unit=ok
+  # ② 生命周期防降级校验（本地与 CI 同一校验器；违规 → exit 7 + 类别）
+  ev gate.started gate="lifecycle"
+  local lc_rc=0
+  e2e_verify_lifecycle || lc_rc=$?
+  if (( lc_rc != 0 )); then
+    ev gate.completed gate="lifecycle" result="fail($lc_rc)" categories="$E2E_VERIFY_CATEGORIES"
+    # 违规明细透出 stderr（人类可读）+ 终值类别（机器可消费）
+    if [[ -n "$E2E_VERIFY_VIOLATIONS" ]]; then
+      printf '%s\n' "$E2E_VERIFY_VIOLATIONS" | awk -F'\t' '{printf "  [%s] %s\n", $2, $3}' >&2
+    fi
+    final failed "$lc_rc" lint=ok typecheck=ok test_unit=ok lifecycle="fail($lc_rc)" categories="$E2E_VERIFY_CATEGORIES" reason="$E2E_VERIFY_REFUSAL"
+    die "$lc_rc" "$E2E_VERIFY_REFUSAL"
+  fi
+  ev gate.completed gate="lifecycle" result="ok"
+  # ③ 可选 diff 级（本地默认不跑；CI 必须带基线参数，#72 接线）
+  if [[ -n "$diff_base" ]]; then
+    ev gate.started gate="diff" base="$diff_base"
+    local diff_rc=0
+    e2e_verify_diff_against "$diff_base" || diff_rc=$?
+    if (( diff_rc != 0 )); then
+      ev gate.completed gate="diff" result="fail($diff_rc)" base="$diff_base"
+      final failed "$diff_rc" lint=ok typecheck=ok test_unit=ok lifecycle=ok diff="fail($diff_rc)" categories="$E2E_VERIFY_CATEGORIES" reason="$E2E_VERIFY_REFUSAL"
+      die "$diff_rc" "$E2E_VERIFY_REFUSAL"
+    fi
+    ev gate.completed gate="diff" result="ok" base="$diff_base"
+    note "verify 全绿（lint + typecheck + test:unit + 生命周期 + diff 级基线 $diff_base）"
+    final ok 0 lint=ok typecheck=ok test_unit=ok lifecycle=ok diff=ok diffBase="$diff_base"
+  else
+    note "verify 全绿（lint + typecheck + test:unit + 生命周期；diff 级未跑——本地默认，CI 须带 --diff-base）"
+    final ok 0 lint=ok typecheck=ok test_unit=ok lifecycle=ok diff=skipped
+  fi
 }
 
 cmd_migrate() {
@@ -582,7 +733,7 @@ cmd_migrate_create() {
   local name=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --name) name="${2:?--name 需要值}"; shift 2;;
+      --name) [[ $# -ge 2 ]] || die 2 "--name 需要值"; name="$2"; shift 2;;
       *) die 2 "未知参数：$1（用法：migrate:create --name <snake_case 名>）";;
     esac
   done
@@ -843,7 +994,7 @@ cmd_web() {
   local port="" down=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --port) port="${2:?--port 需要值}"; shift 2;;
+      --port) [[ $# -ge 2 ]] || die 2 "--port 需要值"; port="$2"; shift 2;;
       --down) down=1; shift;;
       *) die 2 "未知参数：$1（用法：web [--port N] [--down]）";;
     esac
@@ -880,11 +1031,13 @@ cmd_web() {
 }
 
 cmd_wait() {
-  local svc="${1:?用法：wait <db|redis|rustfs|api|worker|web> [--timeout N]}"; shift || true
+  # 参数缺失走 exit 2 + [devenv] ERROR 前缀（review2 P15：${1:?} 会掉出枚举，报 exit 1）
+  [[ $# -ge 1 ]] || die 2 "用法：wait <db|redis|rustfs|api|worker|web> [--timeout N]"
+  local svc="$1"; shift || true
   local timeout=60
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --timeout) timeout="${2:?}"; shift 2;;
+      --timeout) [[ $# -ge 2 ]] || die 2 "--timeout 需要值"; timeout="$2"; shift 2;;
       *) die 2 "未知参数：$1";;
     esac
   done
@@ -1415,20 +1568,24 @@ case "$CMD" in
   # GitHub App 认证入口（不触引擎，保持既有行为与退出码 20–23）
   gh)                     gha_cmd_gh "$@" ;;
   git-push)               gha_cmd_git_push "$@" ;;
+  # charter 认领是 tracker 操作（bash 五要素解析 + devenv gh），不触引擎/容器/栈
+  charter)                cmd_charter "$@" ;;
   branch-protection)      cmd_branch_protection "$@" ;;
+  # CI diff 基线解析（#72）：纯 git 只读 + GHA 事件上下文，不触引擎
+  diff-base)              cmd_diff_base "$@" ;;
   branch-cleanup)         cmd_branch_cleanup "$@" ;;
   test:auth)              bash "$REPO_ROOT/devenv/test/offline.test.sh" ;;
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
   test:branch-cleanup)    bash "$REPO_ROOT/devenv/test/branch-cleanup-acceptance.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;
   # doctor 自带软引擎检查（体检报告全部检查项，不在首个失败处退出）
   doctor)                 worktree_register; cmd_doctor "$@" ;;
   # 工程栈命令：先解析/校验/报告引擎端点（Spec：每条命令报告实际端点+引擎身份）
-  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|migrate|migrate:create|seed|wait|status|images|reclaim-images|web|gen|e2e|explore)
+  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|ci|migrate|migrate:create|seed|wait|status|images|reclaim-images|web|gen|e2e|explore)
     worktree_register  # #75 机器级 worktree 登记（best-effort；回收核对的事实源之一）
     engine_init
     case "$CMD" in
@@ -1446,6 +1603,7 @@ case "$CMD" in
       lint)           cmd_lint "$@";;
       typecheck)      cmd_typecheck "$@";;
       verify)         cmd_verify "$@";;
+      ci)             cmd_ci "$@";;
       migrate)        cmd_migrate "$@";;
       migrate:create) cmd_migrate_create "$@";;
       seed)           cmd_seed "$@";;

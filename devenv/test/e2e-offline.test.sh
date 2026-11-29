@@ -65,8 +65,8 @@ mkdir -p "$STATE/images" "$STATE/tags"
 joined="$*"
 {
   printf 'docker %s' "$*"
-  printf ' | E2E_RUN_ID=%s E2E_DATABASE_URL=%s E2E_S3_BUCKET=%s E2E_QUEUE_NAME=%s E2E_TRACK=%s\n' \
-    "${E2E_RUN_ID:-}" "${E2E_DATABASE_URL:-}" "${E2E_S3_BUCKET:-}" "${E2E_QUEUE_NAME:-}" "${E2E_TRACK:-}"
+  printf ' | E2E_RUN_ID=%s E2E_DATABASE_URL=%s E2E_S3_BUCKET=%s E2E_QUEUE_NAME=%s E2E_TRACK=%s E2E_CHARTER_GAPS=%s\n' \
+    "${E2E_RUN_ID:-}" "${E2E_DATABASE_URL:-}" "${E2E_S3_BUCKET:-}" "${E2E_QUEUE_NAME:-}" "${E2E_TRACK:-}" "${E2E_CHARTER_GAPS:-}"
 } >> "$STATE/calls.log"
 
 sanitize() { printf '%s' "$1" | tr '/:' '__'; }
@@ -370,10 +370,18 @@ REG="$DEVENV_STATE_DIR/e2e-runs/success-a1.json"
   && pass "E3 运行登记册登记 status=ok" || fail "E3" "登记册不符：$(cat "$REG" 2>/dev/null)"
 grep -q "down --remove-orphans -v" "$STATE/calls.log" \
   && grep -q "network disconnect -f $PROJECT-e2e-success-a1-net cid-db" "$STATE/calls.log" \
-  && grep -q 'delete-bucket.js e2e-success-a1' "$STATE/calls.log" \
-  && grep -q 'bull:e2e-success-a1-evidence-processing:\*' "$STATE/calls.log" \
-  && pass "E3 资源回收覆盖容器/网络/库/桶/队列键空间" \
-  || fail "E3" "回收命令不全：$(tail -20 "$STATE/calls.log")"
+  && pass "E3 run 结束停 per-run 计算容器 + 拆 per-run 网络" \
+  || fail "E3" "计算容器停止命令不全：$(tail -20 "$STATE/calls.log")"
+# #113：explore run 默认钉住——数据环境（库/bucket/队列键空间）豁免回收，仅停计算容器
+if grep 'DROP DATABASE IF EXISTS "e2e_success_a1"' "$STATE/calls.log" | grep -vq 'CREATE DATABASE' \
+  || grep -q 'delete-bucket.js e2e-success-a1' "$STATE/calls.log" \
+  || grep -q 'bull:e2e-success-a1-evidence-processing:\*' "$STATE/calls.log"; then
+  fail "E3" "钉住 explore run 的数据环境被回收（应豁免，#113）"
+else
+  pass "E3 explore 默认钉住：数据环境豁免回收（库/bucket/队列未删，#113）"
+fi
+[[ "$(jq -r '.pin.pinned' "$DEVENV_STATE_DIR/e2e-runs/success-a1.json" 2>/dev/null)" == "true" ]] \
+  && pass "E3 登记册记录 explore 默认钉住（#113）" || fail "E3" "登记册缺 pin 状态"
 
 # ---------------------------------------------------------------------------
 # E4 探索发现语义：Playwright 非零 → exit 4，产物保留，提示不是事故
@@ -489,6 +497,28 @@ if [[ "$E6_RC" == 0 ]] && jq -e '.runs | length >= 2' "$SANDBOX/e6.out" >/dev/nu
   pass "E6 e2e runs 输出登记册 JSON（含成功/失败 run）"
 else
   fail "E6" "rc=$E6_RC out=$(cat "$SANDBOX/e6.out") err=$(tail -3 "$SANDBOX/e6.err")"
+fi
+
+# ---------------------------------------------------------------------------
+# E7 charter 缺口探针开关（#107）：E2E_CHARTER_GAPS 透传执行器；默认空（非默认探针）
+# ---------------------------------------------------------------------------
+: > "$STATE/calls.log"
+E2E_CHARTER_GAPS=1 run_cmd e7 "$DEVENV" explore --run-id gaps-a1
+E7_LINE="$(grep 'playwright test --config=playwright.explore.config.ts' "$STATE/calls.log" | head -1 || true)"
+E7_VAL="$(printf '%s\n' "$E7_LINE" | sed -n 's/.*E2E_CHARTER_GAPS=\([^ ]*\).*/\1/p')"
+if [[ "$RC" == 0 && "$E7_VAL" == "1" ]]; then
+  pass "E7 E2E_CHARTER_GAPS=1 透传探索执行器（charter 缺口探针开关）"
+else
+  fail "E7" "rc=$RC val=$E7_VAL line=$E7_LINE"
+fi
+: > "$STATE/calls.log"
+run_cmd e7b "$DEVENV" explore --run-id gaps-default-a1
+E7B_LINE="$(grep 'playwright test --config=playwright.explore.config.ts' "$STATE/calls.log" | head -1 || true)"
+E7B_VAL="$(printf '%s\n' "$E7B_LINE" | sed -n 's/.*E2E_CHARTER_GAPS=\([^ ]*\).*/\1/p')"
+if [[ "$RC" == 0 && -z "$E7B_VAL" ]]; then
+  pass "E7 默认 explore 的 E2E_CHARTER_GAPS 为空（缺口探针不默认启用）"
+else
+  fail "E7b" "rc=$RC val=$E7B_VAL line=$E7B_LINE"
 fi
 
 # ---------------------------------------------------------------------------

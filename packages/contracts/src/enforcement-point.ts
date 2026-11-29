@@ -16,13 +16,17 @@ const lngSchema = z.number().min(-180).max(180)
 // PostgreSQL text 不接受 NUL 字节（SQLSTATE 22021）：契约在入口即拒绝，
 // 使「OpenAPI 声明的合法请求」与运行时行为一致（Schemathesis ST101 实测发现，
 // 否则契约校验放行的名称会在 INSERT 阶段炸成未声明的 500）。
-// 用 regex（而非 refine）以便该约束进入派生的 JSON Schema / OpenAPI pattern。
+// 首尾空白同样入口即拒（#117 修复 DEF-0001 / 同根因收口 DEF-0002）：纯空白名无业务语义，
+// 首尾空白填充名视觉同名但字节不同、绕过 name 唯一约束的字节级查重——与证据展示名
+// validateOriginalName 的纯空白拒绝同一口径（系统内人读名称字段输入卫生一致）。
+// 用 regex（而非 refine/trim-transform）以便约束进入派生的 JSON Schema / OpenAPI pattern
+// （trim 类 transform 不可派生，契约声明与运行时行为会漂移）。
 const nameSchema = z
   .string()
   .min(1)
   .max(200)
   // eslint-disable-next-line no-control-regex -- 显式排除 NUL（U+0000）：PostgreSQL text 不接受该字节，规则此处为有意为之
-  .regex(/^[^\u0000]*$/, { message: '名称不能包含 NUL 字节' })
+  .regex(/^(?!\s)[^\u0000]*(?<!\s)$/, { message: '名称不能包含 NUL 字节，且首尾不得为空白字符' })
 
 export const CreateEnforcementPointSchema = z
   .object({

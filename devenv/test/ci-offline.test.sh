@@ -318,6 +318,124 @@ run_doctor ciw12 MOCK_DOCKER_VERSION_JSON="$SANDBOX/version-moby.json"
 expect_rc "CIW12 moby 非 CI 仍拒绝（不回归）" 3 ciw12
 
 # ---------------------------------------------------------------------------
+# 4. CI diff 基线解析（#72；Spec-e2e §8/§13：PR 真实 base ref / push 真实前一提交；
+#    缺失/不可解析显式报错，绝不静默跳过防降级）。经真实入口 devenv diff-base，
+#    夹具 = 本地 git 仓库 + 本地 bare origin（零网络）。
+# ---------------------------------------------------------------------------
+DB="$SANDBOX/db"
+db_setup() {
+  mkdir -p "$DB"
+  cp -r "$REPO_ROOT/devenv" "$DB/devenv"
+  git -C "$DB" init -q
+  git -C "$DB" config user.email test@example.invalid
+  git -C "$DB" config user.name test
+  printf 'a\n' > "$DB/a.txt"
+  git -C "$DB" add -A
+  git -C "$DB" commit -qm init
+  git init -q --bare "$SANDBOX/origin.git"
+  git -C "$DB" remote add origin "$SANDBOX/origin.git"
+  git -C "$DB" push -q origin HEAD:refs/heads/dev
+}
+# run_db <name> <env k=v...>：经夹具仓库内的真实入口跑 diff-base（继承 mock PATH）
+run_db() {
+  local name="$1"; shift
+  run "$name" env PATH="$PATH" DEVENV_LOCK_ROOT="$SANDBOX/locks" \
+    DEVENV_STATE_DIR="$SANDBOX/.devenv-state" "$@" "$DB/devenv/devenv" diff-base
+}
+db_setup
+DB_HEAD="$(git -C "$DB" rev-parse HEAD)"
+
+# DB1 非 GHA 上下文 → 显式拒绝（本地 verify 默认不跑 diff 级；fail-closed）
+run_db db1 GITHUB_ACTIONS=false
+expect_rc "DB1 非 GHA 上下文 diff-base 拒绝 exit 2" 2 db1
+grep -q 'diff-base 仅在 GHA CI 上下文' "$OUT/db1.err" \
+  && pass "DB1 报错指明仅 GHA CI 上下文可用" || fail "DB1" "stderr 缺上下文说明：$(cat "$OUT/db1.err")"
+
+# DB2 push 事件 + 载荷 .before=可达 SHA（真实前一提交；载荷是自包含来源——
+#     GHA 不预置 before 环境变量，workflow 无需 env 接线）→ stdout 即该 SHA
+printf '{"before":"%s"}\n' "$DB_HEAD" > "$SANDBOX/event-push.json"
+run_db db2 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$SANDBOX/event-push.json"
+expect_rc "DB2 push 真实前一提交解析成功" 0 db2
+[[ "$(cat "$OUT/db2.out")" == "$DB_HEAD" ]] \
+  && pass "DB2 stdout = 载荷 before 真实前一提交 SHA" || fail "DB2" "stdout 不符：$(cat "$OUT/db2.out")（期望 $DB_HEAD）"
+
+# DB3 push 载荷 before 全零（初始推送/新分支边缘）→ 显式报错，不静默跳过
+printf '{"before":"0000000000000000000000000000000000000000"}\n' > "$SANDBOX/event-push-zero.json"
+run_db db3 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$SANDBOX/event-push-zero.json"
+expect_rc "DB3 push 全零 before 显式拒绝 exit 2" 2 db3
+grep -q '全零' "$OUT/db3.err" \
+  && pass "DB3 报错指明初始推送边缘" || fail "DB3" "stderr 缺边缘说明：$(cat "$OUT/db3.err")"
+
+# DB4 push 缺事件载荷 → 显式报错（fail-closed，不猜基线）
+run_db db4 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push
+expect_rc "DB4 push 缺载荷显式拒绝 exit 2" 2 db4
+grep -q '缺事件载荷' "$OUT/db4.err" \
+  && pass "DB4 报错指明载荷缺失" || fail "DB4" "stderr 缺载荷说明：$(cat "$OUT/db4.err")"
+
+# DB5 push before 不可解析（force-push 后旧 tip 不在检出历史）→ 显式报错
+printf '{"before":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}\n' > "$SANDBOX/event-push-dead.json"
+run_db db5 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$SANDBOX/event-push-dead.json"
+expect_rc "DB5 push 不可解析 before 显式拒绝 exit 2" 2 db5
+grep -q 'force-push' "$OUT/db5.err" \
+  && pass "DB5 报错指明 force-push 边缘与 fetch-depth 要求" || fail "DB5" "stderr 缺 force-push 说明：$(cat "$OUT/db5.err")"
+
+# DB6 未知事件类型 → 显式失败（fail-closed，不猜基线）
+run_db db6 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=schedule
+expect_rc "DB6 未知事件显式拒绝 exit 2" 2 db6
+
+# DB7 pull_request → GITHUB_BASE_REF 真实 base ref：origin/dev 已前进（独立克隆
+#     推第二提交），解析必须 fetch 后取 origin/dev tip，而非夹具 HEAD
+git clone -q "$SANDBOX/origin.git" "$SANDBOX/baseclone"
+git -C "$SANDBOX/baseclone" checkout -q -B dev origin/dev
+git -C "$SANDBOX/baseclone" config user.email test@example.invalid
+git -C "$SANDBOX/baseclone" config user.name test
+printf 'b\n' > "$SANDBOX/baseclone/b.txt"
+git -C "$SANDBOX/baseclone" add -A
+git -C "$SANDBOX/baseclone" commit -qm base-advance
+git -C "$SANDBOX/baseclone" push -q origin HEAD:refs/heads/dev
+DB_BASE_TIP="$(git -C "$SANDBOX/baseclone" rev-parse HEAD)"
+run_db db7 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=dev
+expect_rc "DB7 pull_request 真实 base ref 解析成功" 0 db7
+[[ "$(cat "$OUT/db7.out")" == "$DB_BASE_TIP" ]] \
+  && pass "DB7 stdout = fetch 后 origin/dev tip（非夹具 HEAD）" || fail "DB7" "stdout 不符：$(cat "$OUT/db7.out")（期望 $DB_BASE_TIP）"
+
+# DB8 pull_request 缺 GITHUB_BASE_REF → 显式报错
+run_db db8 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request
+expect_rc "DB8 pull_request 缺 base ref 显式拒绝 exit 2" 2 db8
+
+# DB9 pull_request base 分支在 origin 不存在 → fetch 失败显式报错（exit 4 任务失败）
+run_db db9 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=no-such-branch
+expect_rc "DB9 base 分支不存在 fetch 失败 exit 4" 4 db9
+grep -q 'fetch 基线分支失败' "$OUT/db9.err" \
+  && pass "DB9 报错指明 fetch 失败" || fail "DB9" "stderr 缺 fetch 失败说明：$(cat "$OUT/db9.err")"
+
+# DB10 workflow_dispatch → 事件载荷 repository.default_branch（同 PR 路径 fetch+解析）
+printf '{"repository":{"default_branch":"dev"}}\n' > "$SANDBOX/event.json"
+run_db db10 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$SANDBOX/event.json"
+expect_rc "DB10 workflow_dispatch 默认分支基线解析成功" 0 db10
+[[ "$(cat "$OUT/db10.out")" == "$DB_BASE_TIP" ]] \
+  && pass "DB10 stdout = origin/dev tip（载荷默认分支）" || fail "DB10" "stdout 不符：$(cat "$OUT/db10.out")（期望 $DB_BASE_TIP）"
+
+# DB11 workflow_dispatch 缺事件载荷 → 显式报错（不猜基线）
+run_db db11 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch
+expect_rc "DB11 workflow_dispatch 缺载荷显式拒绝 exit 2" 2 db11
+
+# DB12 push 载荷存在但缺 .before 键 → 显式报错（fail-closed，不猜基线）
+printf '{"ref":"refs/heads/dev"}\n' > "$SANDBOX/event-push-nobefore.json"
+run_db db12 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$SANDBOX/event-push-nobefore.json"
+expect_rc "DB12 push 载荷缺 before 键显式拒绝 exit 2" 2 db12
+grep -q '缺 .before' "$OUT/db12.err" \
+  && pass "DB12 报错指明载荷缺 before 键" || fail "DB12" "stderr 缺 before 键说明：$(cat "$OUT/db12.err")"
+
+# DB13 --json 终值形态：终值事件 command=diff-base 且 base 字段 = 解析 SHA
+run db13 env PATH="$PATH" DEVENV_LOCK_ROOT="$SANDBOX/locks" \
+  DEVENV_STATE_DIR="$SANDBOX/.devenv-state" GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push \
+  GITHUB_EVENT_PATH="$SANDBOX/event-push.json" "$DB/devenv/devenv" --json diff-base
+expect_rc "DB13 --json diff-base 成功" 0 db13
+jq -e --arg sha "$DB_HEAD" 'select(.command=="diff-base") | select(.base==$sha) | select(.exitCode==0) | .event=="push"' "$OUT/db13.out" >/dev/null \
+  && pass "DB13 --json 终值 base 字段正确且 command=diff-base" || fail "DB13" "终值事件不符：$(cat "$OUT/db13.out")"
+
+# ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "CI 同构质量门离线测试完成：$PASS_COUNT 通过，$FAILURES 失败"
 [[ "$FAILURES" == 0 ]]
