@@ -247,7 +247,9 @@ reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
       fi
       ws_valid=0
       for eid in $ws_ids; do
-        [[ -z "$eid" ]] && continue          # 空值＝该镜像未构建（不是非法 ID）
+        [[ -z "$eid" ]] && continue          # 空值＝该镜像未构建（非非法 ID；但若文件
+                                            # 无任何可用绑定 → 下方 ws_valid 检查
+                                            # 仍 fail closed——无法核实即不回收）
         if [[ ! "$eid" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           printf '状态文件含非法镜像 ID——fail closed，不回收：%s\n' "$f" >&2
           return 1
@@ -291,8 +293,20 @@ reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
         return 1
       fi
       [[ "$rstatus" == "running" || "$rstatus" == "aborted" ]] || continue
-      rid="$(jq -r '.runId // "?"' "$f" 2>/dev/null)"
-      for eid in $(jq -r '.images.workspace // empty, .images.executor // empty' "$f" 2>/dev/null); do
+      rid="$(jq -r '.runId // "?"' "$f" 2>/dev/null)" || rid="?"
+      # 镜像列表提取必须显式捕获 rc：`for eid in $(jq ...)` 会吞掉 jq 的非零状态
+      # ——合法 JSON 但 images schema 错误（如 images 是字符串）时静默丢 run pin
+      # （评审复现 rc=0、pins=0）。schema 异常 → fail closed；images 为对象但
+      # 键为空 → 该 run 无镜像绑定（可证实的空绑定，不视为异常）。
+      rq=0
+      run_ids="$(jq -r 'if (.images // null) == null then empty
+                      elif (.images | type) == "object" then (.images.workspace // empty), (.images.executor // empty)
+                      else error("images 字段不是对象") end' "$f" 2>/dev/null)" || rq=$?
+      if (( rq != 0 )); then
+        printf 'e2e run 记录的 images 字段无法解析——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
+      for eid in $run_ids; do
         [[ -z "$eid" ]] && continue
         if [[ ! "$eid" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           printf 'e2e run 记录含非法镜像 ID——fail closed，不回收：%s\n' "$f" >&2

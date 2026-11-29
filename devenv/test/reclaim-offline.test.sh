@@ -1010,6 +1010,23 @@ RC24="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
   && pass "T24 状态文件含非法镜像 ID → exit 3 fail closed（不丢 pin）" \
   || fail "T24" "rc=$RC24（期望 3）"
 
+
+# ---------------------------------------------------------------------------
+# T25 e2e run 记录 images schema 异常（合法 JSON，images 非对象）→ fail closed
+#      （此前 `for eid in $(jq ...)` 吞掉 jq 非零状态 → 静默丢 run pin）
+# ---------------------------------------------------------------------------
+ROOT_T25="$SANDBOX/root-t25"; mkdir -p "$ROOT_T25/.devenv-state/e2e-runs"
+printf '{"runId":"r-t25","status":"running","images":"not-an-object"}\n' \
+  > "$ROOT_T25/.devenv-state/e2e-runs/r-t25.json"
+mkdir -p "$ROOT_T25/.gitdir"
+mkreg 0badf025 "$ROOT_T25/.gitdir" "$ROOT_T25"
+RC25="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+[[ "$RC25" == 3 ]] \
+  && pass "T25 e2e run images schema 异常 → exit 3 fail closed（不丢 run pin）" \
+  || fail "T25" "rc=$RC25（期望 3）"
+
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "reclaim 离线测试完成：$PASS_COUNT 通过，$FAILURES 失败"
