@@ -586,6 +586,7 @@ run_doctor() { # run_doctor <fix>
   ( cd "$dir" && env PATH="$DOCKERBIN:$PATH" MOCK_STATE="$MOCK_STATE" \
       DEVENV_DOCKER_HOST="unix:///mock.sock" DOCKER_HOST="unix:///mock.sock" \
       DEVENV_LOCK_ROOT="$SANDBOX/locks-doctor" DEVENV_STATE_DIR="$dir/.devenv-state" \
+      DEVENV_REGISTRY_ROOT="$SANDBOX/registry-doctor" \
       "$(DEVENV_OF "$dir")" --json doctor ) > "$dir/out" 2> "$dir/err"
   RC=$?
   set -e
@@ -648,6 +649,7 @@ set +e
 ( cd "$F" && env PATH="$DOCKERBIN:$PATH" MOCK_STATE="$MOCK_STATE" \
     DEVENV_DOCKER_HOST="unix:///mock.sock" DOCKER_HOST="unix:///mock.sock" \
     DEVENV_LOCK_ROOT="$SANDBOX/locks-build" DEVENV_STATE_DIR="$F/.devenv-state" \
+      DEVENV_REGISTRY_ROOT="$SANDBOX/registry-build" \
     "$(DEVENV_OF "$F")" --json build ) > "$F/out" 2> "$F/err"
 RC=$?
 set -e

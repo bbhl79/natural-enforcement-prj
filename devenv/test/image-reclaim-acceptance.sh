@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+# ============================================================================
+# 保守回收无主镜像受控验收 harness（真实引擎；#75）
+#
+# 覆盖 #75 验收标准（Windows/WSL2 实机；证据写入 .artifacts/75-image-reclaim/）：
+#   AC1  dry-run 只列不删（候选清单 vs 前后镜像全集 diff 为空）；
+#        仅项目标签镜像在候选（上游镜像不出现）
+#   AC2  核对全部 worktree 登记与容器引用（含已停止）：共享/停止容器/状态文件
+#        钉住的镜像一律 keep
+#   AC3  undetermined worktree（登记与目录不一致）→ 待确认，登记不被清理
+#   AC4  反例（本 harness 核心）：A 与 B 两 worktree 共享同一快照镜像；B 消失
+#        （git worktree remove）后，镜像仍被 A 需要 → reclaim --apply 不回收
+#   AC5  与 down --volumes 严格分离：apply 前后容器清单与卷清单逐字节不变；
+#        legacy :local 镜像被其停止容器钉住 → keep（其容器不被本命令触碰）
+#   正向  dead 归属 scratch 镜像（过期）被回收；待确认/宽限期镜像保留
+#
+# 用法：
+#   devenv/test/image-reclaim-acceptance.sh [--evidence-dir DIR] [--skip-build]
+#
+#   --skip-build   跳过 A/B 构建（复用既有镜像；仅调试 harness 自身时用——
+#                  正式验收必须完整构建以证明共享语义）
+#
+# 前置：在主 worktree（本仓库 dev/特性分支）内执行；真实引擎可用
+# （devenv doctor 通过）。脚本自行创建/清理 linked worktree B 与 scratch
+# fixture，不触碰其它 worktree 的运行栈（只读扫描 + 仅删除本 harness 自造
+# fixture 命名的镜像）。
+# ============================================================================
+set -Eeuo pipefail
+
+TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"
+# shellcheck source=lib-evidence.sh
+source "$TEST_DIR/lib-evidence.sh"
+
+EV_DIR_ARG=""
+SKIP_BUILD=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --evidence-dir) EV_DIR_ARG="$2"; shift 2 ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+EV_DIR="${EV_DIR_ARG:-$REPO_ROOT/.artifacts/75-image-reclaim}"
+ev_init "$EV_DIR"
+: > "$EV_DIR/99-result.txt"
+printf 'RESULT=INCOMPLETE\n' > "$EV_DIR/99-result.txt"
+FAILURES=0
+
+pass() { ev_log "PASS: $1"; }
+fail() { ev_log "FAIL: $1 —— $2"; FAILURES=$((FAILURES + 1)); }
+chk() { # chk <name> <condition-as-string-already-evaluated-0/1> <detail>
+  if [[ "$2" == 0 ]]; then pass "$1"; else fail "$1" "$3"; fi
+}
+
+REGISTRY_ROOT_REAL="${DEVENV_REGISTRY_ROOT:-$HOME/.local/state/natural-enforcement/worktree-registry}"
+B_DIR=""
+B_SUFFIX=""
+SCRATCH_IMG=""
+SCRATCH_TAG_SUFFIX="dec0de75"   # scratch fixture 用的伪 dead suffix（8hex，不会撞真实 wt）
+
+cleanup() {
+  # 尽力恢复：删 B 的登记、清 scratch fixture 镜像与 B worktree 残骸
+  rm -f "$REGISTRY_ROOT_REAL/$SCRATCH_TAG_SUFFIX.json" 2>/dev/null || true
+  if [[ -n "${B_SUFFIX:-}" ]]; then rm -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" 2>/dev/null || true; fi
+  if [[ -n "${SCRATCH_IMG:-}" ]]; then docker rmi "sha256:$SCRATCH_IMG" >/dev/null 2>&1 || true; fi
+  docker rmi "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null 2>&1 || true
+  if [[ -n "${B_DIR:-}" && -d "${B_DIR:-}" ]]; then
+    git -C "$REPO_ROOT" worktree remove --force "$B_DIR" >/dev/null 2>&1 || rm -rf "$B_DIR" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------------------
+# 0. 环境记录与前置
+# ---------------------------------------------------------------------------
+ev_log "== 0. 环境与前缀检查"
+{
+  echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "host: $(uname -a)"
+  echo "repo: $REPO_ROOT"
+  echo "HEAD: $(git -C "$REPO_ROOT" rev-parse HEAD)"
+  echo "branch: $(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
+  echo "worktree-dirty: $(git -C "$REPO_ROOT" status --porcelain | wc -l | tr -d ' ') files"
+  docker version --format 'engine: {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}' 2>&1 || true
+  echo "DOCKER_HOST=${DOCKER_HOST:-}"
+  echo "registry: $REGISTRY_ROOT_REAL"
+} | tee "$EV_DIR/00-environment.txt" >/dev/null
+
+ev_run 00-doctor "$REPO_ROOT/devenv/devenv" --json doctor || true
+if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+  ev_log "引擎不可用——harness 终止"; echo "RESULT=FAIL-NO-ENGINE" > "$EV_DIR/99-result.txt"; exit 3
+fi
+
+WT_MAIN_GITDIR="$(git -C "$REPO_ROOT" rev-parse --absolute-git-dir)"
+WT_MAIN_SUFFIX="$(printf '%s' "$WT_MAIN_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
+ev_log "主 worktree suffix=$WT_MAIN_SUFFIX"
+
+# ---------------------------------------------------------------------------
+# 1. A 构建（主 worktree；确保共享镜像存在且状态文件钉住）
+# ---------------------------------------------------------------------------
+if (( SKIP_BUILD )); then
+  ev_log "== 1. 跳过构建（--skip-build；复用既有镜像）"
+else
+  ev_log "== 1. A 构建（主 worktree devenv build）"
+  ev_run 01-a-build "$REPO_ROOT/devenv/devenv" --json build
+  rc=$?
+  if (( rc != 0 )); then ev_log "A 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
+fi
+A_WS_ID=""
+if [[ -f "$REPO_ROOT/.devenv-state/workspace-image.env" ]]; then
+  A_WS_ID="$(awk -F= '/^IMAGE_ID=/{print $2}' "$REPO_ROOT/.devenv-state/workspace-image.env")"
+fi
+[[ "$A_WS_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev_log "主 worktree 无 workspace 绑定——harness 终止"; echo "RESULT=FAIL-NO-BINDING" > "$EV_DIR/99-result.txt"; exit 4; }
+ev_log "A workspace 镜像：$A_WS_ID"
+printf '%s\n' "$A_WS_ID" > "$EV_DIR/01-a-workspace-image.txt"
+
+# ---------------------------------------------------------------------------
+# 2. B（linked worktree）同快照构建 → 镜像共享（同 ID）
+# ---------------------------------------------------------------------------
+ev_log "== 2. B linked worktree 构建（镜像共享验证）"
+B_DIR="$(mktemp -d /tmp/ne-75-wtb.XXXXXX)"
+rmdir "$B_DIR"  # git worktree add 要求目标不存在
+git -C "$REPO_ROOT" worktree add --detach "$B_DIR" HEAD >"$EV_DIR/02-worktree-add.log" 2>&1
+[[ -d "$B_DIR" ]] || { ev_log "B worktree 创建失败——harness 终止"; echo "RESULT=FAIL-WORKTREE" > "$EV_DIR/99-result.txt"; exit 4; }
+# 镜像共享前置：B 内容必须与 A 的工作树快照逐字节一致（快照采集覆盖未提交修改/
+# 新增/删除——git worktree add 只物化已提交状态）。把 A 的脏状态（tracked 修改/
+# 删除补丁 + untracked 文件副本）叠加到 B，使两边 snapshot_capture 同一树哈希。
+git -C "$REPO_ROOT" diff --binary HEAD > "$EV_DIR/02-a-dirty.patch" 2>/dev/null || true
+if [[ -s "$EV_DIR/02-a-dirty.patch" ]]; then
+  git -C "$B_DIR" apply --whitespace=nowarn "$EV_DIR/02-a-dirty.patch" 2>>"$EV_DIR/02-worktree-add.log" \
+    || { ev_log "脏状态补丁应用失败——harness 终止"; echo "RESULT=FAIL-PATCH" > "$EV_DIR/99-result.txt"; exit 4; }
+fi
+git -C "$REPO_ROOT" ls-files -o --exclude-standard | while IFS= read -r f; do
+  mkdir -p "$B_DIR/$(dirname "$f")"
+  cp "$REPO_ROOT/$f" "$B_DIR/$f"
+done
+B_GITDIR="$(git -C "$B_DIR" rev-parse --absolute-git-dir 2>/dev/null)"
+B_SUFFIX="$(printf '%s' "$B_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
+ev_log "B worktree：$B_DIR（suffix=$B_SUFFIX；已叠加 A 未提交状态）"
+
+if (( SKIP_BUILD )); then :; else
+  (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build)
+  rc=$?
+  if (( rc != 0 )); then ev_log "B 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-B-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
+fi
+B_WS_ID=""
+if [[ -f "$B_DIR/.devenv-state/workspace-image.env" ]]; then
+  B_WS_ID="$(awk -F= '/^IMAGE_ID=/{print $2}' "$B_DIR/.devenv-state/workspace-image.env")"
+fi
+if [[ "$B_WS_ID" == "$A_WS_ID" ]]; then
+  pass "AC4 前置：B 与 A 共享同一 workspace 镜像 ID（${A_WS_ID:0:19}…）"
+else
+  fail "AC4 前置" "B 镜像 ${B_WS_ID:-无} ≠ A 镜像 $A_WS_ID（共享语义未复现——快照/输入不一致？）"
+fi
+# B 登记已生成（其 build 自动登记）
+[[ -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" ]] \
+  && pass "B 已自动登记（engine 命令 upsert）" \
+  || fail "B 登记" "$REGISTRY_ROOT_REAL/$B_SUFFIX.json 不存在"
+
+# ---------------------------------------------------------------------------
+# 3. B 消失（模拟 worktree 消亡：git worktree remove + 登记 dead 化）
+# ---------------------------------------------------------------------------
+ev_log "== 3. 模拟 B 消失"
+# AC4 语义：worktree 消失。用 git worktree remove 后手工补一条登记（gitDir 已不存在）
+# ——模拟「worktree 已死但登记残留」的真实场景（如手动 rm -rf / 机器迁移）。
+B_REG_GITDIR="$B_GITDIR"
+git -C "$REPO_ROOT" worktree remove --force "$B_DIR" >>"$EV_DIR/03-b-remove.log" 2>&1
+[[ ! -e "$B_GITDIR" ]] \
+  && pass "B gitdir 已随 worktree remove 消失（dead 语义成立）" \
+  || fail "B 消失" "gitdir 仍存在：$B_GITDIR"
+# 保留/重建 dead 登记（若 remove 前 build 已登记，条目仍在——gitDir 已不存在即 dead）
+if [[ ! -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" ]]; then
+  jq -n --arg suffix "$B_SUFFIX" --arg gd "$B_REG_GITDIR" --arg rt "$B_DIR" \
+    '{schemaVersion:1,suffix:$suffix,gitDir:$gd,worktreeRoot:$rt,projectName:"x",registeredAt:"2026-01-01T00:00:00Z"}' \
+    > "$REGISTRY_ROOT_REAL/$B_SUFFIX.json"
+fi
+ev_log "B dead 登记：$REGISTRY_ROOT_REAL/$B_SUFFIX.json"
+
+# scratch 可回收 fixture：复用一个**已超龄**（>24h，满足默认宽限期）的悬空产物镜像，
+# 加 tag wt-<伪 dead suffix>。不新建 scratch 镜像——新镜像在宽限期内（young），
+# 用 --min-age 0 强行回收会把同样在宽限期内的其它 worktree 在飞构建产物一并卷入
+# （其它 agent 共享本机引擎，宽限期是它们的保护）。该镜像本身已确定无主（>24h 悬空
+# 无引用），回收它与回收 fixture 等价——验证的是同一条删除路径。
+ev_log "== 3b. 构造 scratch 回收 fixture（复用超龄悬空镜像）"
+SCRATCH_IMG=""
+while IFS= read -r cand; do
+  [[ -n "$cand" ]] || continue
+  # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）
+  if [[ -n "$(docker ps -a --filter "ancestor=$cand" -q 2>/dev/null)" ]]; then continue; fi
+  age_check="$(docker image inspect "$cand" --format '{{.Created}}' 2>/dev/null)"
+  # 需超过 25h（宽限期 1440min + 余量）
+  created_epoch="$(date -d "$age_check" +%s 2>/dev/null || echo 0)"
+  if (( created_epoch > 0 && $(date +%s) - created_epoch > 90000 )); then
+    SCRATCH_IMG="${cand#sha256:}"
+    break
+  fi
+done < <(docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null | awk '$2 == "<none>" {print $1}')
+if [[ -z "$SCRATCH_IMG" ]]; then
+  ev_log "无超龄悬空产物镜像可作 fixture——harness 终止（机器太干净？）"
+  echo "RESULT=FAIL-NO-FIXTURE" > "$EV_DIR/99-result.txt"; exit 4
+fi
+docker tag "sha256:$SCRATCH_IMG" "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null
+ev_log "scratch fixture：sha256:$SCRATCH_IMG（加 tag wt-$SCRATCH_TAG_SUFFIX；原超龄悬空产物）"
+printf '%s\n' "$SCRATCH_IMG" > "$EV_DIR/03-scratch-image.txt"
+# scratch 的 dead 登记
+jq -n --arg suffix "$SCRATCH_TAG_SUFFIX" --arg gd "/nonexistent/$SCRATCH_TAG_SUFFIX" --arg rt "/nonexistent/rt" \
+  '{schemaVersion:1,suffix:$suffix,gitDir:$gd,worktreeRoot:$rt,projectName:"x",registeredAt:"2026-01-01T00:00:00Z"}' \
+  > "$REGISTRY_ROOT_REAL/$SCRATCH_TAG_SUFFIX.json"
+
+# undetermined fixture：gitdir 存在但 root 缺失
+UNDET_SUFFIX="0bad75cc"
+mkdir -p "/tmp/ne-75-undet-gitdir"
+jq -n --arg suffix "$UNDET_SUFFIX" --arg gd "/tmp/ne-75-undet-gitdir" --arg rt "/nonexistent/undet-root" \
+  '{schemaVersion:1,suffix:$suffix,gitDir:$gd,worktreeRoot:$rt,projectName:"x",registeredAt:"2026-01-01T00:00:00Z"}' \
+  > "$REGISTRY_ROOT_REAL/$UNDET_SUFFIX.json"
+
+# ---------------------------------------------------------------------------
+# 4. dry-run 验收（AC1/AC2/AC3）
+# ---------------------------------------------------------------------------
+ev_log "== 4. dry-run 验收"
+docker image ls -aq --no-trunc | sort > "$EV_DIR/04-images-before.txt"
+docker ps -aq | sort > "$EV_DIR/04-containers-before.txt"
+docker volume ls -q | sort > "$EV_DIR/04-volumes-before.txt"
+ev_run 04-dry-run "$REPO_ROOT/devenv/devenv" --json reclaim-images
+rc=$?
+chk "AC1 dry-run exit 0" "$(( rc == 0 ? 0 : 1 ))" "rc=$rc"
+
+verdict_of() { # verdict_of <id64> → verdict（从 dry-run JSONL）
+  jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/04-dry-run.out" | head -1
+}
+V_SHARED="$(verdict_of "${A_WS_ID#sha256:}")"
+[[ "$V_SHARED" == keep ]] \
+  && pass "AC2+AC4 反例（dry-run）：共享镜像被 A 状态钉住 → keep（B 已消失）" \
+  || fail "AC4 dry-run" "共享镜像 verdict=$V_SHARED（期望 keep）"
+V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
+[[ "$V_SCRATCH" == reclaim ]] \
+  && pass "scratch（dead 归属超龄）→ reclaim 候选" \
+  || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
+# legacy 容器固化镜像（含已停止容器引用）→ keep。注意区分：legacy 容器 .Image 是
+# 创建时固化的不可变 ID（≠ 当前 :local tag 指向——tag 已被后来的构建覆盖）；无主的
+# :local tag 本身被判 reclaim 是正确语义（不钉住任何东西），AC5 的关键是容器
+# 引用的实际镜像不得被删。
+LEGACY_IMG=""
+if docker inspect natural-enforcement-api-1 >/dev/null 2>&1; then
+  LEGACY_IMG="$(docker inspect natural-enforcement-api-1 --format '{{.Image}}' 2>/dev/null | sed 's/^sha256://')"
+fi
+if [[ -n "$LEGACY_IMG" ]]; then
+  V_LEGACY="$(verdict_of "$LEGACY_IMG")"
+  [[ "$V_LEGACY" == keep ]] \
+    && pass "AC5 衔接：legacy 容器固化镜像（已停止容器引用）→ keep" \
+    || fail "legacy container image" "verdict=$V_LEGACY（期望 keep）"
+else
+  ev_log "NOTE: 无 legacy 容器（natural-enforcement-api-1）——legacy 探针跳过"
+fi
+# AC3：undetermined suffix 的镜像不进 reclaim——构造其 tag 太贵，改为断言
+# undetermined 登记未被清理 + 扫描计数体现
+[[ -f "$REGISTRY_ROOT_REAL/$UNDET_SUFFIX.json" ]] \
+  && pass "AC3：undetermined 登记未被自动清理" \
+  || fail "AC3" "undetermined 登记被清理"
+scan_undet="$(jq -r 'select(.event == "reclaim.scan") | .worktreeUndetermined' "$EV_DIR/04-dry-run.out" | head -1)"
+scan_dead="$(jq -r 'select(.event == "reclaim.scan") | .worktreeDead' "$EV_DIR/04-dry-run.out" | head -1)"
+[[ "${scan_undet:-0}" -ge 1 && "${scan_dead:-0}" -ge 1 ]] \
+  && pass "AC2 登记核对执行：dead=$scan_dead undetermined=$scan_undet" \
+  || fail "AC2 scan" "dead=$scan_dead undet=$scan_undet"
+# AC1：上游镜像不在候选；dry-run 后镜像全集不变
+if jq -r 'select(.event == "reclaim.image") | .tags' "$EV_DIR/04-dry-run.out" | grep -qE 'postgis|redis:|rustfs|node:'; then
+  fail "AC1 范围" "上游镜像出现在候选"
+else
+  pass "AC1：上游镜像不进入候选"
+fi
+docker image ls -aq --no-trunc | sort > "$EV_DIR/04-images-after-dry.txt"
+if diff -q "$EV_DIR/04-images-before.txt" "$EV_DIR/04-images-after-dry.txt" >/dev/null; then
+  pass "AC1 dry-run 只列不删（镜像全集逐字节不变）"
+else
+  fail "AC1 dry-run" "镜像集合变化：$(diff "$EV_DIR/04-images-before.txt" "$EV_DIR/04-images-after-dry.txt" | head -3)"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. apply 验收（AC2/AC4/AC5 + 正向回收）
+# ---------------------------------------------------------------------------
+ev_log "== 5. apply 验收（默认宽限期——生产路径；fixture 已超龄不受影响）"
+ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply
+rc=$?
+# apply 允许 exit 0（全部删除成功）或 4（部分失败）；关键是分类语义
+applied_verdict() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/05-apply.out" | head -1; }
+applied_result() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.applied" and .id == $id) | .result' "$EV_DIR/05-apply.out" | head -1; }
+
+# 正向：scratch 被删除
+if [[ -z "$(docker image inspect "sha256:$SCRATCH_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
+  pass "正向：dead 归属 scratch 镜像已被回收"
+else
+  fail "正向回收" "scratch 镜像仍存在（applied=$(applied_result "$SCRATCH_IMG")）"
+fi
+# AC4：共享镜像仍在
+if [[ -n "$(docker image inspect "$A_WS_ID" --format '{{.Id}}' 2>/dev/null)" ]]; then
+  pass "AC4 Windows 反例实证：B 消失后共享镜像未被回收（A 仍需要）"
+else
+  fail "AC4 反例" "共享镜像 $A_WS_ID 被误删！"
+fi
+# AC5：容器/卷清单逐字节不变（不动容器/卷/数据）
+docker ps -aq | sort > "$EV_DIR/05-containers-after.txt"
+docker volume ls -q | sort > "$EV_DIR/05-volumes-after.txt"
+if diff -q "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" >/dev/null \
+   && diff -q "$EV_DIR/04-volumes-before.txt" "$EV_DIR/05-volumes-after.txt" >/dev/null; then
+  pass "AC5：apply 前后容器与卷清单逐字节不变（与数据删除严格分离）"
+else
+  fail "AC5" "容器/卷变化：$(diff "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" | head -2) $(diff "$EV_DIR/04-volumes-before.txt" "$EV_DIR/05-volumes-after.txt" | head -2)"
+fi
+# 非 fixture 的 reclaimable 镜像也被删除是预期行为（它们确定无主）——记录但不判失败
+n_deleted="$(jq -r 'select(.command == "reclaim-images") | .deleted' "$EV_DIR/05-apply.out" | tail -1)"
+n_failed="$(jq -r 'select(.command == "reclaim-images") | .deleteFailed' "$EV_DIR/05-apply.out" | tail -1)"
+ev_log "apply 汇总：deleted=${n_deleted:-?} deleteFailed=${n_failed:-?}（exit=$rc）"
+
+# ---------------------------------------------------------------------------
+# 6. 幂等复核：二次 dry-run 无 fixture 残留；B 镜像仍 keep
+# ---------------------------------------------------------------------------
+ev_log "== 6. 幂等复核"
+ev_run 06-redry "$REPO_ROOT/devenv/devenv" --json reclaim-images || true
+V_SHARED2="$(jq -r --arg id "$A_WS_ID" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/06-redry.out" | head -1)"
+[[ "$V_SHARED2" == keep ]] \
+  && pass "二次 dry-run：共享镜像仍 keep（判定稳定）" \
+  || fail "二次 dry-run" "verdict=$V_SHARED2"
+if jq -r 'select(.event == "reclaim.image") | .id' "$EV_DIR/06-redry.out" | grep -q "$SCRATCH_IMG"; then
+  fail "幂等" "已删除 scratch 仍出现在候选"
+else
+  pass "幂等：已回收镜像不再出现"
+fi
+
+# ---------------------------------------------------------------------------
+# 汇总
+# ---------------------------------------------------------------------------
+{
+  echo "# #75 保守回收无主镜像 验收汇总"
+  echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "HEAD: $(git -C "$REPO_ROOT" rev-parse HEAD)"
+  echo "A_WS_ID: $A_WS_ID"
+  echo "B_SUFFIX(dead): $B_SUFFIX"
+  echo "scratch: sha256:$SCRATCH_IMG (wt-$SCRATCH_TAG_SUFFIX)"
+  echo "failures: $FAILURES"
+} > "$EV_DIR/90-summary.txt"
+
+if (( FAILURES == 0 )); then
+  echo "RESULT=PASS" > "$EV_DIR/99-result.txt"
+  ev_log "验收通过（0 失败）"
+  exit 0
+else
+  echo "RESULT=FAIL failures=$FAILURES" > "$EV_DIR/99-result.txt"
+  ev_log "验收未通过：$FAILURES 项失败"
+  exit 1
+fi

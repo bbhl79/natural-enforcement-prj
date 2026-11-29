@@ -238,6 +238,7 @@ export PATH="$SANDBOX/bin:$PATH"
 export MOCK_DOCKER_STATE="$STATE"
 export DEVENV_DOCKER_HOST="unix:///mock.sock"
 export DEVENV_LOCK_ROOT="$SANDBOX/locks"
+export DEVENV_REGISTRY_ROOT="$SANDBOX/registry"  # #75：离线测试不污染真实 worktree 登记册
 export DEVENV_STATE_DIR="$MINI/.devenv-state"
 export DEVENV_E2E_ARTIFACTS_DIR="$SANDBOX/artifacts"
 export DEVENV_WORKTREE_ID="wt-e2e"

@@ -38,6 +38,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 等待服务健康终态（默认 60s） | `devenv wait <db\|redis\|rustfs\|api\|worker\|web> [--timeout N]` | 0 或 2/3/5 |
 | 人读/机读总览（容器+锁+租约+镜像+web 实际端口；web 未运行如实报 none） | `devenv status` | 0 或 3 |
 | 查看镜像锁与生效 DB 镜像 / 校验运行态 digest 漂移 | `devenv images [--verify]` | 0 或 1/2/3 |
+| 保守回收无主的项目构建产物镜像（#75）：仅项目标签镜像在范围；核对全部 worktree 登记 + 容器引用（含已停止）；无法确定标待确认不删；默认 dry-run 只列不删，`--apply` 才执行（无 -f、不动容器/卷/网络，非默认 prune）；`--min-age N` 宽限期分钟数（默认 1440，0=关闭）；机器级 reclaim 锁互斥 | `devenv reclaim-images [--apply] [--min-age N]` | 0 或 2/3/4/6 |
 | 供应链门禁：catalog 精确 pin / allowBuilds 版本化 / 冷却期 / 锁文件漂移 / 镜像锁类型静态核对；`--container` 追加核对待审批构建脚本与包内 agent skills（默认拒绝） | `devenv supply-chain [--container]` | 0 或 2/3/4/6 |
 | 构建 e2e 执行器镜像（官方 Playwright 基座 + 项目运行时；Playwright npm 包与镜像 tag 严格同版本，版本不符即停止；幂等，命中复用） | `devenv e2e build` | 0 或 3/4/6 |
 | e2e 运行登记册（run id / status / live / 数据库 / bucket / 队列；只读） | `devenv e2e runs` | 0 或 3/4 |
@@ -277,6 +278,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 | migrate / migrate:create | stack-<wt> + migrate-<wt>（排他，按此顺序取得） | 本 worktree 内互斥；与活跃共享租约互斥（等待/exit 6）；与其它 worktree 互不阻塞 |
 | test / test:unit / verify / lint / typecheck / seed / explore（运行期） | stack-<wt> 共享租约（per-worktree） | 多个租约可并行；与上述排他命令双向互斥（读者遇排他锁等待/exit 6）。explore 从起 per-run 资源到回收全程持租约，`down`/`migrate` 等不会中途拆掉 run 的共享基础设施 |
 | prefetch | prefetch（机器级） | 跨 worktree 互斥（基础镜像拉取）；冲突等待或 exit 6（重跑续跑） |
+| reclaim-images | reclaim（机器级） | 两个回收进程互斥（删除清单基于扫描快照）；与 build/gen 等不加锁——宽限期 + 删除前复核 + 引擎 in-use 原子拒绝兜底；冲突等待或 exit 6 |
 | e2e build / explore 的执行器镜像构建 | e2e-image-<wt>（排他，per-worktree；仅构建/核对窗口） | 与其它 e2e 执行器镜像构建互斥（状态文件/可变 tag 读改写串行化）；不取栈锁/租约，无锁序环；冲突等待/exit 6 |
 | explore 启动/运行所有权 | e2e-owner-<wt>-<runid>（排他，per-run-id，创建资源前取得 → 回收结束释放）；e2e-admit-<wt>（短临界区） | 同 run id 的第二个进程在启动窗口等待/exit 6，绝不进入清理路径破坏对方尚未启动的资源；admission 锁串行化「取得所有权 → 计数 → 登记」，并发计数含启动中预留名额；锁名与容器 worktree 标签含 worktree 后缀，跨 worktree 同名显式 run id 互不误判 |
 | build / gen 触发的 lockgen | lockgen（机器级） | 跨 worktree 互斥（共享标签/容器清理）；冲突等待或 exit 6（重跑即续） |
@@ -473,6 +475,52 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
   rustfs `RUSTFS_ACCESS_KEY/SECRET_KEY` 与 api/worker/tools 的 `S3_ACCESS_KEY/SECRET_KEY`
   同源注入。凭据文件损坏（格式不符）→ exit 3 并内嵌修复命令；凭据随 worktree 状态
   保留，换凭据需 `down --volumes` 重建 rustfs 数据卷。
+
+## 保守回收无主镜像（#75，Spec-工程基座 §10；机制细节 ADR 2026-11-29-01-30）
+
+`devenv reclaim-images [--apply] [--min-age N]`：回收**确定无主**的项目构建产物
+镜像。宁多留勿误删——任何引用存在都保留，无法确定一律「待确认」。
+使用口径与设计理由见 `docs/agents/image-reclaim.md`。
+
+- **范围（仅项目标签镜像）**：`natural-enforcement/*` 任意 tag（`wt-*` /
+  内容寻址别名 `imm-*` / #59 前 `:local`）+ 无 tag 但带 `devenv.*` 产物 label
+  的悬空镜像（tag 被覆盖后的历史构建）。排除：上游镜像（拉取物不是构建产物）、
+  `ne-lockgen:tmp`（自建自清）、构建中间层（无产物 label）。**不提供默认
+  prune**——范围外镜像（含普通悬空中间层）一律不碰。
+- **默认 dry-run 只列不删**（全程零 `rmi`）；`--apply` 才执行。删除流程：
+  删除前复核容器引用（`ancestor` 过滤）与 tag 集未变 → 逐 tag 摘除 →
+  `docker rmi <ID>`（**不用 -f**；引擎对容器引用的 in-use 拒绝是最终原子兜底）。
+  逐项失败即保留并报告，应用轮有失败 exit 4。
+- **worktree 登记核对**：engine 命令执行前把本 worktree 登记到机器级登记册
+  `~/.local/state/natural-enforcement/worktree-registry/`（XDG state；
+  `DEVENV_REGISTRY_ROOT` 测试覆盖；`DEVENV_WORKTREE_ID` 注入时跳过——离线
+  合成身份不污染真实登记册）。`branch-cleanup --apply` 删除 worktree 后尽力
+  注销。回收时逐条核对：gitDir 消失 = dead（git 层面确定死亡）；gitDir 在而
+  worktreeRoot 缺失 = **待确认**（登记与目录不一致且无法确定——不自动清登记、
+  不删除）；tag suffix 无登记 = 待确认。登记册不是唯一事实源：本克隆
+  `git worktree list` 中的存活 worktree 即使未登记也按 live 钉住。
+- **钉住判据（任一成立即保留）**：① 任一容器（**含已停止**）的 `.Image`
+  引用该镜像 ID；② 任一 live worktree 的状态文件绑定（`workspace-image.env`
+  / `e2e-image.env`）——**共享镜像反例（验收项）**：一个 worktree 消失后，
+  其 tag 的共享镜像仍被另一 worktree 状态文件需要 → 不回收；③ live worktree
+  的 `e2e-runs` 中 status=running/aborted 的 run 绑定（终态 run 不钉住——
+  资源已回收，重建成本可接受）；④ live / 待确认 suffix 的 `wt-*` tag；
+  ⑤ `natural-enforcement/` 之外的 tag（人工存档）→ 待确认；⑥ 宽限期
+  `--min-age`（默认 **1440 分钟**）内不回收——近期悬空镜像是其它 worktree
+  构建的层缓存，`--min-age 0` 显式关闭。
+- **与 `down --volumes` 严格分离**：本命令只操作镜像——不动容器、卷、网络、
+  e2e 登记册、`.devenv-state`。legacy 共享项目（#59 前 `natural-enforcement`）
+  的容器由人工确认后 `docker rm`（doctor warn 指引）；容器移除后其 `:local`
+  镜像自然满足无主、进入可回收。
+- **诚实口径**：最坏代价是误清一个「确定 dead 但其实被非常规途径引用」的
+  镜像——代价是一次重建（受等待预算约束），不是正确性损坏：消费路径一律经
+  ensure_fresh_workspace，缺失即重建；容器引用由引擎 in-use 原子保护。扫描
+  千级候选约 1–2 分钟（引擎侧 inspect/标签过滤成本，podman 实测）；机器级
+  `reclaim` 锁互斥两个并发回收进程。多用户共享引擎 / 远端 DOCKER_HOST 的
+  跨机消费方不可见（未在支持矩阵，已声明残余）。
+- **离线反例**：`devenv/test/reclaim-offline.test.sh`（`devenv test:devenv`
+  组成部分）覆盖全部验收维度（范围/dry-run/钉住五判据/待确认/AC4 共享反例/
+  宽限期/删除顺序/rmi 失败保留/锁冲突/登记注销/git-list 补充）。
 
 ## 架构不变量（Spec-工程基座 硬不变量，本命令面执行）
 

@@ -1,0 +1,341 @@
+# shellcheck shell=bash
+# ============================================================================
+# devenv 保守回收无主镜像库（被 devenv/devenv source，不直接执行；#75）
+#
+# Spec-工程基座 §10 + ADR 2026-11-29-01-30：
+#   - 仅项目标签镜像进入范围：natural-enforcement/* 任意 tag + 无 tag 但带
+#     devenv.* 产物 label 的悬空镜像；上游镜像/lockgen 靶/构建中间层排除。
+#   - 默认 dry-run 只列不删，--apply 才执行；不提供默认 prune。
+#   - 回收前核对所有 worktree 登记 + 容器引用（含已停止）；共享镜像任何引用
+#     存在都保留。
+#   - worktree 目录与登记不一致且无法确定 → 待确认，不自动清登记、不删除。
+#   - 与 down --volumes 严格分离：本命令只操作镜像，不动容器/卷/网络。
+#
+# 机器级 worktree 登记册：$XDG_STATE_HOME/natural-enforcement/worktree-registry/
+# （默认 ~/.local/state/…；DEVENV_REGISTRY_ROOT 测试覆盖）。engine 命令执行前
+# upsert 本 worktree 条目（DEVENV_WORKTREE_ID 注入时跳过——离线测试身份是
+# 合成的，不得污染真实登记册）；branch-cleanup --apply 删除 worktree 后尽力注销。
+#
+# 性能：扫描到的镜像可达千级（悬空产物累积），分类/报告用单个 awk 进程完成
+# （bash 每镜像多 fork 在 WSL2 下分钟级）；ISO 时间用纯 awk days-from-civil
+# 换算（macOS BSD awk 无 mktime，awk 正则不依赖 {n} 区间量词——BSD awk 不支持）。
+# ============================================================================
+
+RECLAIM_PROJECT_PREFIX="natural-enforcement/"
+
+# --- worktree 登记 ------------------------------------------------------------
+
+reclaim_registry_root() {
+  if [[ -n "${DEVENV_REGISTRY_ROOT:-}" ]]; then
+    printf '%s' "$DEVENV_REGISTRY_ROOT"
+  else
+    printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/natural-enforcement/worktree-registry"
+  fi
+}
+
+# 登记本 worktree（best-effort，失败仅 warn 不阻断工程命令）。
+# DEVENV_WORKTREE_ID 注入（离线测试合成身份）时跳过——不污染真实登记册。
+worktree_register() {
+  [[ -z "${DEVENV_WORKTREE_ID:-}" ]] || return 0
+  local root tmp
+  root="$(reclaim_registry_root)"
+  mkdir -p "$root" 2>/dev/null || { warn "worktree 登记目录不可写：$root（回收核对将按未登记=待确认处理，不影响本命令）"; return 0; }
+  tmp="$root/.wt-$WT_SUFFIX.$$.tmp"
+  jq -n \
+    --arg suffix "$WT_SUFFIX" --arg gitDir "$WT_IDENTITY" --arg root "$REPO_ROOT" \
+    --arg project "$PROJECT_NAME" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{schemaVersion:1,suffix:$suffix,gitDir:$gitDir,worktreeRoot:$root,projectName:$project,registeredAt:$at}' \
+    > "$tmp" 2>/dev/null && mv "$tmp" "$root/$WT_SUFFIX.json" 2>/dev/null || {
+      rm -f "$tmp" 2>/dev/null
+      warn "worktree 登记写入失败：$root/$WT_SUFFIX.json（不影响本命令）"
+    }
+  return 0
+}
+
+# 注销（branch-cleanup 成功删除 worktree 后；best-effort）。
+# 仅当登记条目仍指向被删除的 gitDir 时才移除（suffix 复用不误删新登记）。
+worktree_deregister() { # <suffix> <gitDir>
+  local root entry gl
+  root="$(reclaim_registry_root)"
+  entry="$root/$1.json"
+  [[ -f "$entry" ]] || return 0
+  gl="$(jq -r '.gitDir // empty' "$entry" 2>/dev/null)"
+  [[ "$gl" == "$2" ]] && rm -f "$entry" 2>/dev/null
+  return 0
+}
+
+# --- 扫描：候选镜像 / 容器引用 -------------------------------------------------
+
+# 候选镜像 ID 收集（stdout，每行一个全长度 sha256:… ID，去重）：
+#  1) natural-enforcement/* 任意 tag（reference glob 过滤器，实测 podman 支持）
+#  2) 带 devenv.* 产物 label 的镜像（label 过滤器——含 tag 被覆盖后的悬空历史构建）
+# 排除：上游镜像（非 ne 前缀）、ne-lockgen:tmp（无前缀且自建自清）、构建中间层
+# （无产物 label）。
+reclaim_scan_image_ids() {
+  {
+    docker image ls -a --no-trunc --filter "reference=${RECLAIM_PROJECT_PREFIX}*" --format '{{.ID}}' 2>/dev/null
+    docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}}' 2>/dev/null
+    docker image ls -a --no-trunc --filter 'label=devenv.tools.input-hash' --format '{{.ID}}' 2>/dev/null
+    docker image ls -a --no-trunc --filter 'label=devenv.playwright.image' --format '{{.ID}}' 2>/dev/null
+  } | awk 'NF && /^sha256:[0-9a-f]+$/' | sort -u
+}
+
+# 全部容器（含已停止）引用的 image ID 集合（stdout 去重）。
+# 实测 podman：容器 .Image 是创建时固化的不可变 image ID（非可变 tag）。
+# 逐容器 inspect——批量 inspect 对扫描窗口内消失的容器整体失败（竞态实测）；
+# 单个失败跳过（该容器正被删除，其引用随之消失，不阻断扫描——宁多留由后续
+# 删除前 ancestor 复核与引擎 in-use 原子拒绝兜底）。
+# 引擎韧性：podman API 服务在多 worktree 高负载下有线程泄漏死锁前科（本机实测，
+# 表现为一族调用超时/失败而非全部）——docker ps 带 timeout 防挂起，失败重试 3 次
+# （间隔递增），仍失败才 return 1（fail closed，不回收）。
+reclaim_docker_timeout() { # reclaim_docker_timeout <秒> <cmd...>：timeout 包装（macOS gtimeout）
+  local t="$1"; shift
+  local tb
+  tb="$(command -v timeout || command -v gtimeout || true)"
+  if [[ -n "$tb" ]]; then "$tb" "$t" "$@"; else "$@"; fi
+}
+
+reclaim_scan_container_images() {
+  local cids="" c attempt ok=0
+  for attempt in 1 2 3; do
+    if cids="$(reclaim_docker_timeout 30 docker ps -aq 2>/dev/null)"; then ok=1; break; fi
+    sleep "$attempt"
+  done
+  # 三次均失败 → fail closed；空输出但命令成功是合法空集（确实无容器）
+  (( ok )) || return 1
+  [[ -n "$cids" ]] || return 0
+  while IFS= read -r c; do
+    [[ -n "$c" ]] || continue
+    reclaim_docker_timeout 30 docker inspect "$c" --format '{{.Image}}' 2>/dev/null
+  done <<< "$cids" | awk 'NF' | sed 's|^sha256:||' | awk 'NF {print "sha256:"$1}' | sort -u
+}
+
+# --- 扫描：worktree 登记核对 + 存活判定 ----------------------------------------
+# 输出 worktrees.tsv：suffix<TAB>status(live|dead|undetermined)<TAB>root<TAB>gitDir<TAB>origin
+# origin = registry | git-list（本克隆未登记的存活 worktree，视为 live——登记册
+# 不是唯一事实源）
+
+reclaim_scan_worktrees() { # $1=输出文件
+  local out="$1" root entry suffix gd rt status
+  root="$(reclaim_registry_root)"
+  : > "$out"
+  shopt -s nullglob
+  local -a entries=("$root"/*.json)
+  shopt -u nullglob
+  for entry in ${entries[@]+"${entries[@]}"}; do
+    suffix="$(jq -r '.suffix // empty' "$entry" 2>/dev/null)"
+    gd="$(jq -r '.gitDir // empty' "$entry" 2>/dev/null)"
+    rt="$(jq -r '.worktreeRoot // empty' "$entry" 2>/dev/null)"
+    [[ "$suffix" =~ ^[0-9a-f]{8}$ && -n "$gd" ]] || continue
+    # 存活判定（ADR）：gitDir 消失 = git 层面确定死亡；gitDir 在而 root 缺失 =
+    # 登记与目录不一致且无法确定 → 待确认
+    if [[ ! -e "$gd" ]]; then
+      status="dead"
+    elif [[ -n "$rt" && ! -d "$rt" ]]; then
+      status="undetermined"
+    else
+      status="live"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$suffix" "$status" "$rt" "$gd" "registry" >> "$out"
+  done
+  # 补充：本克隆 git worktree list 中未登记的存活 worktree（按 live 钉住）。
+  # 非 git 上下文（离线沙箱）git worktree list 失败即空——不报错。
+  local line wt wgd wsuffix
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*)
+        wt="${line#worktree }"
+        [[ -d "$wt" ]] || continue
+        wgd="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || continue
+        [[ -n "$wgd" && -e "$wgd" ]] || continue
+        wsuffix="$(printf '%s' "$wgd" | sha256sum | awk '{print $1}' | cut -c1-8)"
+        # 已在登记册条目中（任意状态）则跳过——登记册的原值优先
+        if ! awk -v s="$wsuffix" '$1 == s {found=1} END {exit !found}' "$out"; then
+          printf '%s\t%s\t%s\t%s\t%s\n' "$wsuffix" "live" "$wt" "$wgd" "git-list" >> "$out"
+        fi
+        ;;
+    esac
+  done < <(git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null || true)
+  return 0
+}
+
+# live worktree 状态文件引用的 image ID（stdout：imageId<TAB>来源描述）。
+# 覆盖：workspace-image.env（IMAGE_ID/TOOLS_IMAGE_ID）、e2e-image.env
+# （E2E_IMAGE_ID）、e2e-runs/*.json 中 status=running/aborted 的 run 绑定。
+# 只读解析（awk/jq），绝不 source 状态文件——损坏/手改的状态文件不构成执行面。
+reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
+  local line suffix status rt gd origin st f eid rid rstatus
+  while IFS=$'\t' read -r suffix status rt gd origin; do
+    [[ "$status" == "live" && -n "$rt" ]] || continue
+    st="$rt/.devenv-state"
+    [[ -d "$st" ]] || continue
+    f="$st/workspace-image.env"
+    if [[ -f "$f" ]]; then
+      for eid in $(awk -F= '/^(IMAGE_ID|TOOLS_IMAGE_ID)=/{print $2}' "$f" 2>/dev/null); do
+        [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
+          && printf '%s\t%s\n' "$eid" "state:${suffix}:workspace-image.env"
+      done
+    fi
+    f="$st/e2e-image.env"
+    if [[ -f "$f" ]]; then
+      eid="$(awk -F= '/^E2E_IMAGE_ID=/{print $2}' "$f" 2>/dev/null | tail -1)"
+      [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
+        && printf '%s\t%s\n' "$eid" "state:${suffix}:e2e-image.env"
+    fi
+    shopt -s nullglob
+    local -a runs=("$st/e2e-runs"/*.json)
+    shopt -u nullglob
+    for f in ${runs[@]+"${runs[@]}"}; do
+      rstatus="$(jq -r '.status // empty' "$f" 2>/dev/null)"
+      [[ "$rstatus" == "running" || "$rstatus" == "aborted" ]] || continue
+      rid="$(jq -r '.runId // "?"' "$f" 2>/dev/null)"
+      for eid in $(jq -r '.images.workspace // empty, .images.executor // empty' "$f" 2>/dev/null); do
+        [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
+          && printf '%s\t%s\n' "$eid" "run:${rid}(${rstatus}):${suffix}"
+      done
+    done
+  done < "$1"
+  return 0
+}
+
+# --- 分类 + 报告（单 awk 进程）---------------------------------------------------
+# reclaim_classify <images.tsv> <pins.txt> <worktrees.tsv> <containers.txt> \
+#                  <minage-sec> <minage-min> <now-epoch> <outdir>
+# images.tsv：id<TAB>createdISO<TAB>size<TAB>tags（空格分隔，已去 docker.io/ 前缀）
+# 注意 awk 按 ARGV 顺序逐文件读取——lookup 表（pins/worktrees/containers）必须先于
+# 镜像输入读完，否则分类时表尚为空（实测坑）；故实参顺序 lookup 在前、镜像在最后。
+# 产出（outdir 下）：
+#   verdicts.tsv  id<TAB>verdict(reclaim|keep|confirm|young)<TAB>主原因
+#   events.jsonl  每镜像一条 reclaim.image 事件（--json 直接 cat）
+#   human.txt     人读报告行（非 --json 直接 cat 到 stderr）
+#   counts.env    n_reclaim/n_keep/n_confirm/n_young/total_reclaim_size
+reclaim_classify() {
+  local images="$1" pins="$2" wtfile="$3" containers="$4" minage_sec="$5" minage_min="$6" now="$7" outdir="$8"
+  awk -v minage_sec="$minage_sec" -v minage_min="$minage_min" -v now="$now" -v outdir="$outdir" '
+    function is_suffix(s) { return length(s) == 8 && s ~ /^[0-9a-f]+$/ }
+    function days_from_civil(y, m, d,   era, yoe, doy, doe) {
+      y -= (m <= 2)
+      era = int((y >= 0 ? y : y - 399) / 400)
+      yoe = y - era * 400
+      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      return era * 146097 + doe - 719468
+    }
+    function iso_epoch(iso,   y, mo, d, h, mi, s) {
+      if (length(iso) < 19) return ""
+      y = substr(iso, 1, 4) + 0; mo = substr(iso, 6, 2) + 0; d = substr(iso, 9, 2) + 0
+      h = substr(iso, 12, 2) + 0; mi = substr(iso, 15, 2) + 0; s = substr(iso, 18, 2) + 0
+      if (y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 61) return ""
+      return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s
+    }
+    function tagclass(tag,   rest, suffix, st) {
+      if (tag ~ /^natural-enforcement\/(tools|workspace|e2e):/) {
+        rest = tag; sub(/^natural-enforcement\/(tools|workspace|e2e):/, "", rest)
+        if (rest ~ /^wt-/ && is_suffix(substr(rest, 4))) {
+          suffix = substr(rest, 4)
+          st = (suffix in wtstatus) ? wtstatus[suffix] : "none"
+          if (st == "live") return "live-wt"
+          if (st == "dead") return "dead-wt"
+          return "confirm-wt"   # undetermined 或未登记 = 无法确定
+        }
+        if (rest ~ /^imm-[0-9a-f]/) return "imm"
+        if (rest == "local") return "local"
+        return "other-project"  # 人工存档等未知形态 → 待确认
+      }
+      return "foreign"          # 非三兄弟 tag（含非项目前缀，人工存档）→ 待确认
+    }
+    function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
+    function emit(id, verdict, reason, tags, size,   cntkey) {
+      printf "%s\t%s\t%s\n", id, verdict, reason >> (outdir "/verdicts.tsv")
+      printf "{\"event\":\"reclaim.image\",\"id\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\",\"tags\":\"%s\",\"sizeBytes\":\"%s\"}\n", \
+        id, verdict, jesc(reason), jesc(tags), size >> (outdir "/events.jsonl")
+      printf "  [%s] %s %s（%s）\n", verdict, substr(id, 8, 12), reason, (tags == "" ? "untagged" : tags) >> (outdir "/human.txt")
+      if (verdict == "reclaim") { n_reclaim++; total_reclaim_size += size }
+      else if (verdict == "keep") n_keep++
+      else if (verdict == "confirm") n_confirm++
+      else if (verdict == "young") n_young++
+    }
+    BEGIN { FS = "\t" }
+    FILENAME == ARGV[1] && NF { pins[$1] = $2; next }
+    FILENAME == ARGV[2] && NF { wtstatus[$1] = $2; next }
+    FILENAME == ARGV[3] && NF { containers[$1] = 1; next }
+    FILENAME == ARGV[4] && NF {
+      id = $1; created = $2; size = $3 + 0; tagstr = $4
+      pin = ""
+      if (id in containers) pin = "container"
+      else if (id in pins) pin = pins[id]
+      live = ""; confirm = ""; foreign = ""
+      n = split(tagstr, T, " ")
+      for (i = 1; i <= n; i++) {
+        c = tagclass(T[i])
+        if (c == "live-wt" && live == "") live = T[i]
+        else if ((c == "confirm-wt" || c == "other-project") && confirm == "") confirm = c ":" T[i]
+        else if (c == "foreign" && foreign == "") foreign = T[i]
+      }
+      ce = iso_epoch(created)
+      age = (ce == "" ? "" : now - ce)
+      if (pin != "") emit(id, "keep", "引用钉住:" pin, tagstr, size)
+      else if (live != "") emit(id, "keep", "live tag:" live, tagstr, size)
+      else if (foreign != "") emit(id, "confirm", "非项目 tag（人工存档？）:" foreign, tagstr, size)
+      else if (confirm != "") emit(id, "confirm", "worktree 状态无法确定:" confirm, tagstr, size)
+      else if (age == "") emit(id, "confirm", "镜像创建时间不可解析（宁多留）", tagstr, size)
+      else if (age + 0 < minage_sec + 0) emit(id, "young", "宽限期内（年龄 " int(age / 60) "min < " minage_min "min；层缓存价值）", tagstr, size)
+      else emit(id, "reclaim", "确定无主（无引用/dead 归属/超宽限期）", tagstr, size)
+      next
+    }
+    END {
+      printf "n_reclaim=%d\nn_keep=%d\nn_confirm=%d\nn_young=%d\ntotal_reclaim_size=%d\n", \
+        n_reclaim + 0, n_keep + 0, n_confirm + 0, n_young + 0, total_reclaim_size + 0 \
+        > (outdir "/counts.env")
+    }
+  ' "$pins" "$wtfile" "$containers" "$images"
+}
+
+# --- 应用（--apply）-------------------------------------------------------------
+# 逐镜像：删除前复核 ① 容器引用（ancestor 过滤，实测 podman 支持）② tag 集未变
+# （分类后被并发登记新 live tag 即放弃——宁多留）。然后逐 tag 摘除
+# natural-enforcement/*（多 tag 时 rmi <tag> 仅摘 tag，不动本体），最后
+# docker rmi <ID>（无 -f；in-use 被引擎原子拒绝即保留）。
+# 输出 stdout 一行：imageId<TAB>deleted|kept<TAB>原因
+reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.io/）>
+  local id="$1" scan_tags="$2"
+  # 复核 1：容器引用（含已停止）
+  local holders
+  holders="$(reclaim_docker_timeout 30 docker ps -a --filter "ancestor=$id" -q 2>/dev/null | awk 'NF' | head -3)"
+  if [[ -n "$holders" ]]; then
+    printf '%s\t%s\t%s\n' "$id" "kept" "复核发现容器引用——保留"
+    return 0
+  fi
+  # 复核 2：tag 集未变（并发 build/tag 登记即放弃本次删除）
+  local now_tags scan_sorted now_sorted
+  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{range .RepoTags}}{{.}} {{end}}' 2>/dev/null)" || now_tags="inspect-failed"
+  if [[ "$now_tags" == "inspect-failed" ]]; then
+    printf '%s\t%s\t%s\n' "$id" "kept" "复核 inspect 失败（镜像已消失或引擎异常）——保留"
+    return 0
+  fi
+  scan_sorted="$(printf '%s\n' $scan_tags | sed '/^$/d' | sort | tr '\n' ' ')"
+  now_sorted="$(printf '%s\n' $now_tags | sed 's|^docker\.io/||; /^$/d' | sort | tr '\n' ' ')"
+  if [[ "$scan_sorted" != "$now_sorted" ]]; then
+    printf '%s\t%s\t%s\n' "$id" "kept" "tag 集在分类后变化（并发登记/删除）——放弃本次删除"
+    return 0
+  fi
+  # 摘除本项目 tag（不用 -f；失败即放弃该镜像，不推进到本体删除）
+  local t fail_untag=""
+  for t in $scan_tags; do
+    case "$t" in
+      natural-enforcement/*)
+        reclaim_docker_timeout 60 docker rmi "$t" >/dev/null 2>&1 || fail_untag="$t" ;;
+    esac
+  done
+  if [[ -n "$fail_untag" ]]; then
+    printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（$fail_untag）——本体保留"
+    return 0
+  fi
+  # 删除本体：in-use（并发容器创建）由引擎原子拒绝——失败即保留，绝不 -f
+  if reclaim_docker_timeout 120 docker rmi "$id" >/dev/null 2>&1; then
+    printf '%s\t%s\t%s\n' "$id" "deleted" "已回收"
+  else
+    printf '%s\t%s\t%s\n' "$id" "kept" "rmi 失败（容器引用竞态/引擎拒绝）——保留"
+  fi
+  return 0
+}
