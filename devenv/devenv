@@ -1164,7 +1164,17 @@ cmd_reclaim_images() {
     fi
     idx=$end
   done
-  [[ -s "$work/images.tsv" ]] || { note "候选镜像已全部消失（并发清理）"; final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run; return 0; }
+  # 全部候选确证消失（并发清理）——action 同样如实反映模式（此前硬编码 dry-run，
+  # 显式 --apply 在该路径仍被误报为只读运行）
+  if [[ ! -s "$work/images.tsv" ]]; then
+    note "候选镜像已全部消失（并发清理）"
+    if (( apply == 1 )); then
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=apply
+    else
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run
+    fi
+    return 0
+  fi
 
   # 范围过滤（评审 Spec 2）：无 tag 的 label 型候选必须项目身份相符——
   # 项目身份不符者不在本命令范围（既不列出也不删除）；无项目身份 label 的

@@ -945,6 +945,71 @@ else
 fi
 rmimg_all
 
+
+# ---------------------------------------------------------------------------
+# T23 组合级：共享镜像 + 「A=dead tag」+「B=undetermined（root 尚存，状态文件
+#     指向共享镜像）」→ 必须 keep（评审复现：matching_pin=0、verdict=reclaim）
+#     ——undetermined root 的状态绑定同样钉住镜像，「无法确定」≠「没有引用」
+# ---------------------------------------------------------------------------
+IMG_T23="$(h64 t23-shared-img)"
+mkimg "$IMG_T23" "$OLD_ISO" 9000 "natural-enforcement/tools:wt-dead1234"
+# A：dead（gitDir 与 root 均消失）
+mkreg dead1234 "$SANDBOX/gone-gitdir-a" "$SANDBOX/gone-root-a"
+# B：undetermined（gitDir 消失但 root 尚存），其状态文件绑定同一共享镜像
+ROOT_T23="$SANDBOX/root-t23"; mkdir -p "$ROOT_T23/.devenv-state"
+printf 'IMAGE_ID=sha256:%s\n' "$IMG_T23" > "$ROOT_T23/.devenv-state/workspace-image.env"
+mkreg 0badf023 "$SANDBOX/gone-gitdir-b" "$ROOT_T23"
+WT_T23="$SANDBOX/wt-t23.tsv"
+OUT23="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_worktrees "$2" >/dev/null 2>&1
+  reclaim_scan_state_pins "$2" 2>/dev/null
+' _ "$MINI" "$WT_T23" 2>/dev/null)"
+if grep -qF "sha256:$IMG_T23" <<< "$OUT23"; then
+  pass "T23 undetermined root 的状态绑定钉住共享镜像（pin 未丢失）"
+else
+  fail "T23" "pins=$(printf '%s' "$OUT23" | tr '\n' ' ')（期望含 sha256:$IMG_T23）"
+fi
+# 组合级端到端：分类器必须判 keep（pins 文件用扫描真实产出——分类器的 pin
+# 来源是 pins 文件而非 worktrees 文件）
+WT_T23_FULL="$SANDBOX/wt-t23-full.tsv"
+cp "$WT_T23" "$WT_T23_FULL"
+IMG_T23_TSV="$SANDBOX/img-t23.tsv"
+printf 'sha256:%s\t%s\t9000\tnatural-enforcement/tools:wt-dead1234\n' "$IMG_T23" "$OLD_ISO" > "$IMG_T23_TSV"
+: > "$SANDBOX/cont-t23.txt"
+DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_state_pins "$2" > "$3" 2>/dev/null
+' _ "$MINI" "$WT_T23_FULL" "$SANDBOX/pins-t23.txt" || true
+mkdir -p "$SANDBOX/out-t23"
+OUT23B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_classify "$2" "$3" "$4" "$5" 1440 24 "$(date +%s)" "$6" >/dev/null 2>&1
+  cat "$6/verdicts.tsv"
+' _ "$MINI" "$IMG_T23_TSV" "$SANDBOX/pins-t23.txt" "$WT_T23_FULL" "$SANDBOX/cont-t23.txt" "$SANDBOX/out-t23" 2>/dev/null)"
+V23="$(printf '%s' "$OUT23B" | awk -F'\t' -v id="sha256:$IMG_T23" '$1 == id {print $2}' | head -1)"
+[[ "$V23" == keep ]] \
+  && pass "T23 组合级：共享镜像（dead tag + undetermined root 绑定）→ keep" \
+  || fail "T23b" "verdict=$V23（期望 keep）"
+
+# ---------------------------------------------------------------------------
+# T24 live/待确认 worktree 状态文件含非法镜像 ID → fail closed（exit 3）
+#     （此前正则静默丢弃非法值 → pin 丢失 → 共享镜像被判 reclaim）
+# ---------------------------------------------------------------------------
+ROOT_T24="$SANDBOX/root-t24"; mkdir -p "$ROOT_T24/.devenv-state"
+printf 'IMAGE_ID=not-a-sha256\n' > "$ROOT_T24/.devenv-state/workspace-image.env"
+mkdir -p "$ROOT_T24/.gitdir"
+mkreg 0badf024 "$ROOT_T24/.gitdir" "$ROOT_T24"
+RC24="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+[[ "$RC24" == 3 ]] \
+  && pass "T24 状态文件含非法镜像 ID → exit 3 fail closed（不丢 pin）" \
+  || fail "T24" "rc=$RC24（期望 3）"
+
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "reclaim 离线测试完成：$PASS_COUNT 通过，$FAILURES 失败"

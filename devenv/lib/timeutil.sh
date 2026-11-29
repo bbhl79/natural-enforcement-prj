@@ -8,18 +8,9 @@
 reclaim_iso_epoch() {
   local iso="${1:-}"
   [[ -n "$iso" ]] || return 0
-  awk -v iso="$iso" '
-    function dfc(y, m, d,   era, yoe, doy, doe) {
-      y -= (m <= 2); era = int((y >= 0 ? y : y - 399) / 400); yoe = y - era * 400
-      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
-      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
-      return era * 146097 + doe - 719468
-    }
-    BEGIN {
-      if (length(iso) < 19) { print ""; exit }
-      y = substr(iso, 1, 4) + 0; mo = substr(iso, 6, 2) + 0; d = substr(iso, 9, 2) + 0
-      h = substr(iso, 12, 2) + 0; mi = substr(iso, 15, 2) + 0; s = substr(iso, 18, 2) + 0
-      if (y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 61) { print ""; exit }
-      print dfc(y, mo, d) * 86400 + h * 3600 + mi * 60 + s
-    }' 2>/dev/null
+  local civil="${RECLAIM_CIVIL_AWK:-}"
+  if [[ -z "$civil" || ! -f "$civil" ]]; then
+    civil="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/civil-date.awk"
+  fi
+  awk -f "$civil" -v iso="$iso" /dev/null 2>/dev/null
 }

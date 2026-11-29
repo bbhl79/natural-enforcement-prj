@@ -458,10 +458,16 @@ else
       fail "正向回收" "镜像已消失但未记为回收（applied=$SCRATCH_APPLIED——期望 deleted/gone）"
     fi
   elif [[ "$SCRATCH_APPLIED" == "kept" ]]; then
-    # 引擎拒绝删除（容器引用竞态 / 父镜像被子镜像引用等）——保守路径的正当结局，
-    # 不是产品缺陷：记 NOT-COVERED（真实删除未实证）而非失败
-    cover_missed "正向删除实机实证（引擎拒绝删除该候选——父镜像被子镜像引用）"
-    ev_log "NOT-COVERED: 引擎拒绝删除该候选（applied=kept）——保守保留，非缺陷"
+    # kept 必须区分「良性 in-use 拒绝」与「其它故障」——统一记 NOT-COVERED 会把
+    # 真缺陷（tag 集变化 / 复核引擎异常 / 非引用类 rmi 失败）当成保守保留。
+    # 产品侧已把原因分级（引擎拒绝（镜像被引用） vs 非引用类失败（超时/引擎错误等））。
+    SCRATCH_REASON="$(jq -r --arg id "sha256:$SCRATCH_IMG" 'select(.event == "reclaim.applied" and .id == $id) | .reason' "$EV_DIR/05-apply.out" 2>/dev/null | head -1)"
+    if [[ "$SCRATCH_REASON" == *"引擎拒绝（镜像被引用）"* ]]; then
+      cover_missed "正向删除实机实证（引擎良性 in-use 拒绝删除该候选）"
+      ev_log "NOT-COVERED: 引擎良性 in-use 拒绝（reason=$SCRATCH_REASON）——保守保留，非缺陷"
+    else
+      fail "正向回收" "kept 但原因非良性 in-use（reason=$SCRATCH_REASON）——按真缺陷处理"
+    fi
   else
     fail "正向回收" "scratch 镜像仍存在（applied=$SCRATCH_APPLIED）"
   fi

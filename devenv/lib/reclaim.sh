@@ -215,9 +215,17 @@ reclaim_scan_worktrees() { # $1=输出文件
 # （E2E_IMAGE_ID）、e2e-runs/*.json 中 status=running/aborted 的 run 绑定。
 # 只读解析（awk/jq），绝不 source 状态文件——损坏/手改的状态文件不构成执行面。
 reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
-  local line suffix status rt gd origin st f eid rid rstatus ws_ids
+  local line suffix status rt gd origin st f eid rid rstatus ws_ids ws_valid
   while IFS=$'\t' read -r suffix status rt gd origin; do
-    [[ "$status" == "live" && -n "$rt" ]] || continue
+    # live 与 undetermined（gitDir 消失但 root 尚存）都要读状态绑定：
+    # undetermined 意味着「无法确定」——其 root 内的状态文件仍可能钉住镜像。
+    # 只扫 live 会让「A dead tag + B(undetermined) 的状态绑定」组合丢失 pin →
+    # 共享镜像被判无主（正是 AC4 要防的路径；评审复现 matching_pin=0）。
+    case "$status" in
+      live|undetermined) ;;
+      *) continue ;;
+    esac
+    [[ -n "$rt" ]] || continue
     st="$rt/.devenv-state"
     [[ -d "$st" ]] || continue
     f="$st/workspace-image.env"
@@ -237,10 +245,20 @@ reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
         printf 'live worktree 状态文件无可识别镜像 ID——fail closed，不回收：%s\n' "$f" >&2
         return 1
       fi
+      ws_valid=0
       for eid in $ws_ids; do
-        [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
-          && printf '%s\t%s\n' "$eid" "state:${suffix}:workspace-image.env"
+        [[ -z "$eid" ]] && continue          # 空值＝该镜像未构建（不是非法 ID）
+        if [[ ! "$eid" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          printf '状态文件含非法镜像 ID——fail closed，不回收：%s\n' "$f" >&2
+          return 1
+        fi
+        ws_valid=1
+        printf '%s\t%s\n' "$eid" "state:${suffix}:workspace-image.env"
       done
+      if (( ws_valid == 0 )) && [[ -s "$f" ]]; then
+        printf 'live/待确认 worktree 状态文件无可用镜像绑定——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
     fi
     f="$st/e2e-image.env"
     if [[ -f "$f" ]]; then
@@ -252,23 +270,35 @@ reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
         printf 'live worktree 状态文件解析失败——fail closed，不回收：%s\n' "$f" >&2
         return 1
       }
-      if [[ -z "$eid" ]] && [[ -s "$f" ]]; then
-        printf 'live worktree 状态文件无可识别镜像 ID——fail closed，不回收：%s\n' "$f" >&2
+      if [[ -n "$eid" && ! "$eid" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        printf '状态文件含非法镜像 ID——fail closed，不回收：%s\n' "$f" >&2
         return 1
       fi
-      [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
-        && printf '%s\t%s\n' "$eid" "state:${suffix}:e2e-image.env"
+      if [[ -z "$eid" ]] && [[ -s "$f" ]]; then
+        printf 'live/待确认 worktree 状态文件无可用镜像绑定——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
+      [[ -n "$eid" ]] && printf '%s\t%s\n' "$eid" "state:${suffix}:e2e-image.env"
     fi
     shopt -s nullglob
     local -a runs=("$st/e2e-runs"/*.json)
     shopt -u nullglob
     for f in ${runs[@]+"${runs[@]}"}; do
-      rstatus="$(jq -r '.status // empty' "$f" 2>/dev/null)"
+      rq=0
+      rstatus="$(jq -r '.status // empty' "$f" 2>/dev/null)" || rq=$?
+      if (( rq != 0 )); then
+        printf 'e2e run 记录解析失败——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
       [[ "$rstatus" == "running" || "$rstatus" == "aborted" ]] || continue
       rid="$(jq -r '.runId // "?"' "$f" 2>/dev/null)"
       for eid in $(jq -r '.images.workspace // empty, .images.executor // empty' "$f" 2>/dev/null); do
-        [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
-          && printf '%s\t%s\n' "$eid" "run:${rid}(${rstatus}):${suffix}"
+        [[ -z "$eid" ]] && continue
+        if [[ ! "$eid" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          printf 'e2e run 记录含非法镜像 ID——fail closed，不回收：%s\n' "$f" >&2
+          return 1
+        fi
+        printf '%s\t%s\n' "$eid" "run:${rid}(${rstatus}):${suffix}"
       done
     done
   done < "$1"
@@ -286,25 +316,10 @@ reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
 #   events.jsonl  每镜像一条 reclaim.image 事件（--json 直接 cat）
 #   human.txt     人读报告行（非 --json 直接 cat 到 stderr）
 #   counts.env    n_reclaim/n_keep/n_confirm/n_young/total_reclaim_size
-reclaim_classify() {
-  local images="$1" pins="$2" wtfile="$3" containers="$4" minage_sec="$5" minage_min="$6" now="$7" outdir="$8"
-  awk -v minage_sec="$minage_sec" -v minage_min="$minage_min" -v now="$now" -v outdir="$outdir" '
+# 分类器主程序（awk）：与共享时间实现 lib/civil-date.awk 拼接后执行——函数
+# days_from_civil / iso_epoch 来自共享文件，避免两份实现漂移（评审 Standards 4）
+RECLAIM_CLASSIFY_AWK=$(cat <<'AWKPROGRAM_EOF'
     function is_suffix(s) { return length(s) == 8 && s ~ /^[0-9a-f]+$/ }
-    function days_from_civil(y, m, d,   era, yoe, doy, doe) {
-      y -= (m <= 2)
-      era = int((y >= 0 ? y : y - 399) / 400)
-      yoe = y - era * 400
-      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
-      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
-      return era * 146097 + doe - 719468
-    }
-    function iso_epoch(iso,   y, mo, d, h, mi, s) {
-      if (length(iso) < 19) return ""
-      y = substr(iso, 1, 4) + 0; mo = substr(iso, 6, 2) + 0; d = substr(iso, 9, 2) + 0
-      h = substr(iso, 12, 2) + 0; mi = substr(iso, 15, 2) + 0; s = substr(iso, 18, 2) + 0
-      if (y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 61) return ""
-      return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s
-    }
     function tagclass(tag,   rest, suffix, st) {
       if (tag ~ /^natural-enforcement\/(tools|workspace|e2e):/) {
         rest = tag; sub(/^natural-enforcement\/(tools|workspace|e2e):/, "", rest)
@@ -371,7 +386,23 @@ reclaim_classify() {
         n_reclaim + 0, n_keep + 0, n_confirm + 0, n_young + 0, total_reclaim_size + 0 \
         > (outdir "/counts.env")
     }
-  ' "$pins" "$wtfile" "$containers" "$images"
+AWKPROGRAM_EOF
+)
+
+reclaim_classify() {
+  local images="$1" pins="$2" wtfile="$3" containers="$4" minage_sec="$5" minage_min="$6" now="$7" outdir="$8"
+  local civil_file="${RECLAIM_CIVIL_AWK:-}"
+  if [[ -z "$civil_file" || ! -f "$civil_file" ]]; then
+    civil_file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/civil-date.awk"
+  fi
+  local prog_file
+  prog_file="$(mktemp /tmp/ne-reclaim-classify.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-classify.%s' "$$")"
+  { cat "$civil_file"; printf '%s\n' "$RECLAIM_CLASSIFY_AWK"; } > "$prog_file"
+  awk -v minage_sec="$minage_sec" -v minage_min="$minage_min" -v now="$now" -v outdir="$outdir" \
+    -f "$prog_file" "$pins" "$wtfile" "$containers" "$images"
+  local crc=$?
+  rm -f "$prog_file"
+  return "$crc"
 }
 
 # --- 应用（--apply）-------------------------------------------------------------
@@ -422,16 +453,30 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
     printf '%s\t%s\t%s\n' "$id" "kept" "tag 集在分类后变化（并发登记/删除）——放弃本次删除"
     return 0
   fi
-  # 摘除本项目 tag（不用 -f；失败即放弃该镜像，不推进到本体删除）
-  local t fail_untag=""
+  # 摘除本项目 tag（不用 -f；失败即放弃该镜像，不推进到本体删除）。
+  # 失败原因分类（验收需要区分「引擎正当拒绝」与「其它故障」——统一记 kept
+  # 会让真缺陷被当成保守保留）：
+  #   in-use（镜像被容器/子镜像引用）→ 良性，正当拒绝
+  #   其它（超时/连接错误/参数错等）  → 可疑，单独标注
+  local t fail_untag="" untag_err="" untag_kind=""
   for t in $scan_tags; do
     case "$t" in
       natural-enforcement/*)
-        reclaim_docker_timeout 60 docker rmi "$t" >/dev/null 2>&1 || fail_untag="$t" ;;
+        untag_err="$(mktemp /tmp/ne-reclaim-untag-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-untag-err.%s' "$$")"
+        if ! reclaim_docker_timeout 60 docker rmi "$t" >/dev/null 2>"$untag_err"; then
+          fail_untag="$t"
+          if grep -qiE 'is in use|used by|in use by' "$untag_err" 2>/dev/null; then
+            untag_kind="引擎拒绝（镜像被引用）"
+          else
+            untag_kind="非引用类失败（超时/引擎错误等）"
+          fi
+        fi
+        rm -f "$untag_err"
+        ;;
     esac
   done
   if [[ -n "$fail_untag" ]]; then
-    printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（$fail_untag）——本体保留"
+    printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（$fail_untag；${untag_kind}）——本体保留"
     return 0
   fi
   # 摘除后复核本体是否仍在（podman 行为：摘除最后一个 tag 时会连带删除本体——
@@ -453,10 +498,19 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
   rm -f "$gone_err"
   # 删除本体：in-use（并发容器创建）或存在被引用的子镜像由引擎原子拒绝
   # ——失败即保留，绝不 -f
-  if reclaim_docker_timeout 120 docker rmi "$id" >/dev/null 2>&1; then
+  local rmi_err rmi_kind
+  rmi_err="$(mktemp /tmp/ne-reclaim-rmi-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-rmi-err.%s' "$$")"
+  if reclaim_docker_timeout 120 docker rmi "$id" >/dev/null 2>"$rmi_err"; then
+    rm -f "$rmi_err"
     printf '%s\t%s\t%s\n' "$id" "deleted" "已回收"
   else
-    printf '%s\t%s\t%s\n' "$id" "kept" "rmi 失败（容器引用竞态/引擎拒绝）——保留"
+    if grep -qiE 'is in use|used by|in use by' "$rmi_err" 2>/dev/null; then
+      rmi_kind="引擎拒绝（镜像被引用）"
+    else
+      rmi_kind="非引用类失败（超时/引擎错误等）"
+    fi
+    rm -f "$rmi_err"
+    printf '%s\t%s\t%s\n' "$id" "kept" "rmi 失败（${rmi_kind}）——保留"
   fi
   return 0
 }
