@@ -234,6 +234,7 @@ e2e_build_image() { # <tree>
   ev step.started target="e2e executor image"
   run_step_out "e2e 执行器镜像构建" \
     docker build -q -t "$E2E_IMAGE" \
+      --label "devenv.project=$DEVENV_PROJECT_ID" \
       --label "devenv.snapshot.hash=$s" \
       --label "devenv.playwright.image=$PLAYWRIGHT_IMAGE" \
       --label "devenv.playwright.version=$PLAYWRIGHT_VERSION" \

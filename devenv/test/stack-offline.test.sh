@@ -192,6 +192,7 @@ expect_rc "T12 DB 镜像覆盖格式非法 exit 2" 2 t12
 # mkdir 原子锁（直接 source 库做单元级验证）
 # ---------------------------------------------------------------------------
 export DEVENV_LOCK_ROOT="$SANDBOX/locks"  # 必须先于 source（LOCK_ROOT 在 source 时定型）
+export DEVENV_REGISTRY_ROOT="$SANDBOX/registry"  # #75：离线测试不污染真实 worktree 登记册
 # shellcheck source=../lib/output.sh
 source "$REPO_ROOT/devenv/lib/output.sh"
 # shellcheck source=../lib/lock.sh

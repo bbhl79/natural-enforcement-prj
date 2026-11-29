@@ -91,14 +91,14 @@ run_doctor() {
   local name="$1"; shift
   run "$name" env PATH="$PATH" MOCK_DOCKER_VERSION_JSON="$SANDBOX/version-podman.json" \
     DOCKER_HOST="unix:///mock.sock" DEVENV_LOCK_ROOT="$SANDBOX/locks" \
-    DEVENV_STATE_DIR="$SANDBOX/.devenv-state" "$@" "$DEVENV" --json doctor
+    DEVENV_STATE_DIR="$SANDBOX/.devenv-state" DEVENV_REGISTRY_ROOT="$SANDBOX/registry" "$@" "$DEVENV" --json doctor
 }
 
 run_doctor_plain() { # 人类可读模式——stderr 有检查行（含覆盖注入，同 run_doctor）
   local name="$1"; shift
   run "$name" env PATH="$PATH" MOCK_DOCKER_VERSION_JSON="$SANDBOX/version-podman.json" \
     DOCKER_HOST="unix:///mock.sock" DEVENV_LOCK_ROOT="$SANDBOX/locks" \
-    DEVENV_STATE_DIR="$SANDBOX/.devenv-state" "$@" "$DEVENV" doctor
+    DEVENV_STATE_DIR="$SANDBOX/.devenv-state" DEVENV_REGISTRY_ROOT="$SANDBOX/registry" "$@" "$DEVENV" doctor
 }
 
 expect_rc() { [[ "$RC" == "$2" ]] && pass "$1" || fail "$1" "期望退出码 $2，实际 ${RC}（stderr: $(tail -2 "$OUT/$3.err" 2>/dev/null)）"; }
