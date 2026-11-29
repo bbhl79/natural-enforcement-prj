@@ -1792,6 +1792,24 @@ rm -f "$MINI/.devenv-state/e2e-graduate/DEF-0001.json"
 run_cmd g13b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G13_TOKEN"
 [[ "$RC" == 8 ]] && pass "G13 第一段提案缺失 → exit 8 要求重跑" || fail "G13b" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g13b.err")"
 
+# G14（review2 P5）：登记册 JSON 损坏 → 「无更新运行」无法判定 → 拒绝确认（exit 8）
+#     （旧口径 `|| printf '[]'` 把「读不到」静默当成「没有更新运行」，令牌照放行）
+graduate_reset
+run_cmd g14a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g14
+G14_TOKEN="$(grad_token g14a)"
+G14_REGFILES="$(ls "$MINI/.devenv-state/e2e-runs"/*.json 2>/dev/null | tr '\n' ' ')"
+if [[ -n "${G14_REGFILES// /}" ]]; then
+  for f in $G14_REGFILES; do printf '{broken\n' > "$f"; done
+  run_cmd g14b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G14_TOKEN"
+  [[ "$RC" == 8 ]] && pass "G14 登记册损坏 → 无法判定更新运行 → 拒绝确认 exit 8" || fail "G14" "rc=$RC（期望 8）err=$(tail -5 "$SANDBOX/g14b.err")"
+  grep -q '无法判定更新运行状态' "$SANDBOX/g14b.err" \
+    && pass "G14 拒绝原因点明「无法判定更新运行状态」" || fail "G14reason" "stderr：$(tail -4 "$SANDBOX/g14b.err")"
+  [[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] \
+    && pass "G14 拒绝后零落账（记录仍 reported）" || fail "G14land" "记录状态：$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")"
+else
+  fail "G14" "未找到登记册文件可损坏：$MINI/.devenv-state/e2e-runs"
+fi
+
 graduate_reset
 unset MOCK_VERIFY_RC
 

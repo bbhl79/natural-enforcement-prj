@@ -464,9 +464,16 @@ e2e_graduate_confirm_apply() { # <id> <token> <by> → 0 已落账 / 非 0 拒�
     evidence_results="$(cat "$evidence_file")"
   fi
   local reg_file="$E2E_REGISTRY_DIR/$run_id.json" registry="null"
-  [[ -f "$reg_file" ]] && registry="$(cat "$reg_file")"
+  if [[ -f "$reg_file" ]]; then
+    registry="$(cat "$reg_file")"
+    # 登记册损坏 → 「更新运行」无法判定（review2 P5）：不得把「读不到」当「没有」
+    if ! printf '%s' "$registry" | jq -e . >/dev/null 2>&1; then
+      E2E_GRAD_REFUSAL="无法判定更新运行状态（登记册 JSON 损坏：$reg_file）——令牌重验不可放行，修复登记册后重跑"
+      return 8
+    fi
+  fi
   local token_started="" newer="[]"
-  [[ "$registry" != "null" ]] && token_started="$(printf '%s' "$registry" | jq -r '.startedAt // ""')"
+  [[ "$registry" != "null" ]] && token_started="$(printf '%s' "$registry" | jq -r '.startedAt // ""' 2>/dev/null || true)"
   local -a regfiles=()
   shopt -s nullglob; regfiles=("$E2E_REGISTRY_DIR"/*.json); shopt -u nullglob
   if (( ${#regfiles[@]} > 0 )); then
