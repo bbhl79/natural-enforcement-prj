@@ -270,7 +270,15 @@ while IFS= read -r cand; do
     SCRATCH_IMG="${cand#sha256:}"
     break
   fi
-done < <(docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null | awk '$2 == "<none>" {print $1}')
+done < <(
+  # 候选集与产品一致（三个产物 label 过滤）——此前只用 devenv.snapshot.hash，
+  # 漏掉 tools 输入哈希标记的父镜像（它们恰是无 tag 的超龄悬空产物）
+  {
+    docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null
+    docker image ls -a --no-trunc --filter 'label=devenv.tools.input-hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null
+    docker image ls -a --no-trunc --filter 'label=devenv.playwright.image' --format '{{.ID}} {{.Repository}}' 2>/dev/null
+  } | awk '$2 == "<none>" {print $1}' | sort -u
+)
 if [[ -z "$SCRATCH_IMG" ]]; then
   # 无超龄悬空产物（回收已清光/机器太干净）→ 评审裁决：不在共享引擎上自动
   # --min-age 0（那会把其它在飞构建的年轻产物一并卷入回收——宽限期正是它们
