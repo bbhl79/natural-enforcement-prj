@@ -23,6 +23,7 @@ set -Eeuo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"
+REAL_ROOT="$REPO_ROOT"   # 真仓库根（库源码路径）；diff 级子 shell 里 REPO_ROOT 指向 mini 仓库
 ART="$REPO_ROOT/.artifacts/review-round2/cross-gate"
 SANDBOX="$(mktemp -d /tmp/devenv-cross-gate.XXXXXX)"
 
@@ -37,17 +38,15 @@ trap 'rm -rf "$SANDBOX"' EXIT
 # --- 合成事实源树（断号 + 已毕业缺陷 + 用例 + replay 脚本）---------------------
 TREE="$SANDBOX/tree/apps/e2e"
 mkdir -p "$TREE/defects" "$TREE/replay" "$TREE/tests/repro"
-rec() { # <id> <status>
-  printf '{"schemaVersion":1,\n "id":"%s",\n "title":"点位名称接受 NUL",\n "summary":"契约内输入引发 500",\n "status":"%s",\n "engine":"agent-session",\n "layer":"api",\n "discoveredAt":"2026-11-28T00:00:00Z",\n "discoveredBy":"offline",\n "charter":"创建点位输入空间全量安全",\n "suspectedArea":"packages/contracts",\n "severity":"low",\n "reproducibility":{"kind":"pure","replayCommand":"node apps/e2e/replay/%s.mjs","gate":{"attempts":1,"keySpaces":["k"],"allFailed":true}},\n "evidence":[],\n "sanitized":true%s}\n' \
-    "$1" "$2" "$1" \
-    "$( [[ "$2" == graduated ]] && printf ',\n "graduation":{"at":"x","by":"human","specPath":"tests/repro/def-%s.spec.ts","mode":"expected-fail","verifiedRun":{"expect":"fail","outcome":"fail","at":"x","runId":"g"},"failureSignature":{"errorClass":"assertion","assertionId":"tests/repro/def-%s.spec.ts#DEF-%s#a1","semanticMarkers":[{"key":"actual","value":"201"}]},"confirmation":{"at":"x","by":"human","evidenceSnapshot":"x","token":{"verifyRunId":"g","evidenceHash":"a","sourceTreeHash":"b","appImageDigest":"c","executorImageDigest":"d","migrationVersion":"e"}}}' \
-        "${1#DEF-}" "${1#DEF-}" "${1#DEF-}" || printf '' )"
-}
-rec DEF-0001 reported > "$TREE/defects/DEF-0001.json"
-rec DEF-0003 graduated > "$TREE/defects/DEF-0003.json"
-printf 'process.exit(0)\n' > "$TREE/replay/DEF-0001.mjs"
-printf 'process.exit(0)\n' > "$TREE/replay/DEF-0003.mjs"
-printf '// defect: DEF-0003\n// track: repro\n// replay: node apps/e2e/replay/DEF-0003.mjs\nimport { expect, test } from "@playwright/test"\n\ntest("DEF-0003 缺陷", async ({ request }) => {\n  const resp = await request.post("/enforcement-points", { data: { "name": " " } })\n  expect(resp.status()).toBe(400)\n})\n' > "$TREE/tests/repro/def-0003.spec.ts"
+# 夹具用**仓库真实记录形态**（apps/e2e/defects/DEF-0003.json / DEF-0004.json）：
+# 记录体量决定 git 的改名判定阈值（小夹具会被判成「删+增」而非改名——那样测的
+# 就不是改名分支）；真实记录改写后相似度 ~97% → git 报 R → 走的正是 R* 分支。
+cp "$REPO_ROOT/apps/e2e/defects/DEF-0003.json" "$TREE/defects/DEF-0003.json"
+cp "$REPO_ROOT/apps/e2e/defects/DEF-0004.json" "$TREE/defects/DEF-0004.json"
+cp "$REPO_ROOT/apps/e2e/replay/DEF-0003.mjs" "$TREE/replay/DEF-0003.mjs"
+cp "$REPO_ROOT/apps/e2e/replay/DEF-0004.mjs" "$TREE/replay/DEF-0004.mjs"
+cp "$REPO_ROOT/apps/e2e/tests/repro/def-0003.spec.ts" "$TREE/tests/repro/def-0003.spec.ts"
+cp "$REPO_ROOT/apps/e2e/tests/repro/def-0004.spec.ts" "$TREE/tests/repro/def-0004.spec.ts"
 
 # --- 真引擎 + 真宿主桥（子 shell 内 source 真实库）--------------------------
 run_engine() { # <label> <args...> → 协议输出入 $OUTFILE，退出码入 $RC
@@ -94,25 +93,28 @@ run_engine() { # <label> <args...> → 协议输出入 $OUTFILE，退出码入 $
   RC="$(cat "$SANDBOX/$label.rc" 2>/dev/null || echo 99)"
 }
 
-printf '=== 真引擎 renumber（断号 DEF-0001/DEF-0003 → 收敛 0001/0002）===\n'
+# 原树快照（重排**前**）——mini git repo 的 base 提交必须是它
+cp -r "$TREE" "$SANDBOX/orig-e2e"
+
+printf '=== 真引擎 renumber（DEF-0003/DEF-0004 → 收敛 DEF-0001/DEF-0002）===\n'
 run_engine renumber renumber
 if [[ "$RC" == 0 ]]; then pass "A1 真引擎 renumber exit 0"; else fail "A1" "rc=$RC err=$(tail -5 "$SANDBOX/renumber.err")"; fi
-grep -q '^W	defects/DEF-0002.json' "$OUTFILE" \
-  && pass "A2 真引擎产出新编号记录（DEF-0002.json）" || fail "A2" "协议输出：$(head -5 "$OUTFILE")"
+grep -q '^W	defects/DEF-0001.json' "$OUTFILE" \
+  && pass "A2 真引擎产出新编号记录（DEF-0001.json）" || fail "A2" "协议输出：$(head -5 "$OUTFILE")"
 grep -q '^D	defects/DEF-0003.json' "$OUTFILE" \
   && pass "A3 真引擎产出旧编号删除（DEF-0003.json）" || fail "A3" "协议输出：$(head -5 "$OUTFILE")"
-grep -q '^W	tests/repro/def-0002.spec.ts' "$OUTFILE" \
-  && pass "A4 真引擎改写用例文件名（def-0002.spec.ts）" || fail "A4" "协议输出：$(head -8 "$OUTFILE")"
+grep -q '^W	tests/repro/def-0001.spec.ts' "$OUTFILE" \
+  && pass "A4 真引擎改写用例文件名（def-0001.spec.ts）" || fail "A4" "协议输出：$(head -8 "$OUTFILE")"
 
 # 真宿主桥原子应用（与生产同一条路径）
 run_engine apply "$OUTFILE"
 if [[ "$RC" == 0 ]]; then pass "A5 宿主原子应用真引擎 op → exit 0"; else fail "A5" "rc=$RC err=$(tail -5 "$SANDBOX/apply.err")"; fi
-[[ -f "$TREE/defects/DEF-0002.json" && ! -f "$TREE/defects/DEF-0003.json" && -f "$TREE/tests/repro/def-0002.spec.ts" ]] \
-  && pass "A6 重排后树：DEF-0002.json + def-0002.spec.ts 落位（旧名已删）" \
+[[ -f "$TREE/defects/DEF-0001.json" && ! -f "$TREE/defects/DEF-0003.json" && -f "$TREE/tests/repro/def-0001.spec.ts" ]] \
+  && pass "A6 重排后树：DEF-0001.json + def-0001.spec.ts 落位（旧名已删）" \
   || fail "A6" "树=$(find "$TREE" -type f | sort)"
-grep -q 'tests/repro/def-0002.spec.ts' "$TREE/defects/DEF-0002.json" \
+grep -q 'tests/repro/def-0001.spec.ts' "$TREE/defects/DEF-0001.json" \
   && pass "A7 记录 specPath 同步改写（不再指旧名）" \
-  || fail "A7" "记录内容：$(cat "$TREE/defects/DEF-0002.json")"
+  || fail "A7" "记录内容：$(cat "$TREE/defects/DEF-0001.json")"
 
 # 真引擎 verify（同一棵树）→ 必须全绿
 run_engine verify verify
@@ -124,9 +126,9 @@ grep -q '^VIOLATION' "$OUTFILE" \
 # --- diff 级跨闸（真 git + 真闸门）--------------------------------------------
 MINI="$SANDBOX/mini"
 mkdir -p "$MINI/apps/e2e"
-cp -r "$SANDBOX/tree/apps/e2e/defects" "$MINI/apps/e2e/defects"
-cp -r "$SANDBOX/tree/apps/e2e/replay" "$MINI/apps/e2e/replay"
-cp -r "$SANDBOX/tree/apps/e2e/tests" "$MINI/apps/e2e/tests"
+cp -r "$SANDBOX/orig-e2e/defects" "$MINI/apps/e2e/defects"
+cp -r "$SANDBOX/orig-e2e/replay" "$MINI/apps/e2e/replay"
+cp -r "$SANDBOX/orig-e2e/tests" "$MINI/apps/e2e/tests"
 git -C "$MINI" init -q
 git -C "$MINI" config user.email "cross-gate@test"
 git -C "$MINI" config user.name "cross-gate"
@@ -148,8 +150,8 @@ DIFF_RC=0
   set -Eeuo pipefail
   REPO_ROOT="$MINI"
   export REPO_ROOT
-  source "$REPO_ROOT/devenv/lib/output.sh"
-  source "$REPO_ROOT/devenv/lib/e2e-verify.sh"
+  source "$REAL_ROOT/devenv/lib/output.sh"
+  source "$REAL_ROOT/devenv/lib/e2e-verify.sh"
   e2e_verify_diff_against "$BASE_SHA" || rc=$?
   printf '%s' "${rc:-0}" > "$SANDBOX/diff.rc"
 ) > "$SANDBOX/diff.out" 2> "$SANDBOX/diff.err"
@@ -165,7 +167,7 @@ grep -q '^R' "$ART/git-name-status.txt" \
 
 # D 对照：改名但不同步改 id → 必须红
 git -C "$MINI" checkout -q HEAD -- . || true
-printf '{"schemaVersion":1,"id":"DEF-0003","status":"graduated"}\n' > "$MINI/apps/e2e/defects/DEF-0002.json"
+printf '{"schemaVersion":1,"id":"DEF-0003","status":"graduated"}\n' > "$MINI/apps/e2e/defects/DEF-0001.json"
 git -C "$MINI" add -A
 git -C "$MINI" commit -qm "tamper: rename without id rewrite"
 DIFF2_RC=0
@@ -173,8 +175,8 @@ DIFF2_RC=0
   set -Eeuo pipefail
   REPO_ROOT="$MINI"
   export REPO_ROOT
-  source "$REPO_ROOT/devenv/lib/output.sh"
-  source "$REPO_ROOT/devenv/lib/e2e-verify.sh"
+  source "$REAL_ROOT/devenv/lib/output.sh"
+  source "$REAL_ROOT/devenv/lib/e2e-verify.sh"
   e2e_verify_diff_against "$BASE_SHA" || rc=$?
   printf '%s' "${rc:-0}" > "$SANDBOX/diff2.rc"
 ) > "$SANDBOX/diff2.out" 2> "$SANDBOX/diff2.err"
