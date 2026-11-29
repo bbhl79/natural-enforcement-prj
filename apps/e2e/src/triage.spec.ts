@@ -86,13 +86,23 @@ describe('planTriage（过门禁缺陷 → needs-triage issue 文案）', () => 
     expect(r.error).toContain('130')
   })
 
-  it('非 reported 状态（graduated/fixed/retired）→ 拒绝 8（triage 衔接发生在登记后）', () => {
-    for (const status of ['graduated', 'fixed', 'retired'] as const) {
+  it('graduated（毕业未回链）→ 允许补登：正文如实标 status=graduated + 补登说明（review-round3；DEF-0003/0004 缺口）', () => {
+    const r = planTriage(record({ status: 'graduated' } as Partial<DefectRecord>))
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.body).toContain('status=graduated')
+    expect(r.body).toContain('补登')
+    expect(r.body).not.toContain('status=reported')
+  })
+
+  it('fixed/retired → 拒绝 8（豁免：修复/退役后无待裁决业务决策，不走 triage 入口；DEF-0001 先例）', () => {
+    for (const status of ['fixed', 'retired'] as const) {
       const rec = record()
       const r = planTriage({ ...rec, status } as DefectRecord)
       expect(r.ok).toBe(false)
       if (r.ok) continue
       expect(r.code).toBe(8)
+      expect(r.error).toContain('豁免')
     }
   })
 })
@@ -118,6 +128,15 @@ describe('linkTriageIssue（缺陷 JSON issue 字段回链）', () => {
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.code).toBe(8)
+  })
+
+  it('graduated 补登回链 → 写入 issue 字段（毕业未回链缺口的合规补登路径）', () => {
+    const rec = record({ status: 'graduated' } as Partial<DefectRecord>)
+    const r = linkTriageIssue(rec, 130)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.record.issue).toBe(130)
+    expect(r.record.status).toBe('graduated')
   })
 
   it('已回链 → 拒绝 8；issue 编号非法 → 拒绝 2', () => {

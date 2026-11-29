@@ -578,7 +578,7 @@ case "$sub" in
     if [[ ! -f "$f" ]]; then printf 'END\terror\t10\t缺陷不存在：%s\n' "$id"; exit 10; fi
     if ! jq -e . "$f" >/dev/null 2>&1; then printf 'END\terror\t10\tschema 不符：defects/%s.json\n' "$id"; exit 10; fi
     pre="$(jq -r '
-      if .status != "reported" then "状态不符：当前 " + .status
+      if (.status != "reported" and .status != "graduated") then "状态不符：当前 " + .status
       elif (.reproducibility.gate.allFailed != true) or (.reproducibility.gate.attempts < (if .reproducibility.kind == "pure" then 1 else 3 end)) then "门禁未过"
       elif .issue != null then "已回链 issue #" + (.issue|tostring)
       else "ok" end' "$f")"

@@ -30,8 +30,8 @@ function gatePassed(rec: DefectRecord): boolean {
 }
 
 function triagePrecondition(rec: DefectRecord): string | null {
-  if (rec.status !== 'reported') {
-    return `状态不符：triage 衔接发生在 reported（过门禁登记后），当前 ${rec.status}（毕业/修复/退役后的缺陷不再走探索 triage 入口）`
+  if (rec.status !== 'reported' && rec.status !== 'graduated') {
+    return `状态不符：triage 衔接发生在 reported（过门禁登记后）或 graduated（毕业未回链的存量补登），当前 ${rec.status}（fixed/retired 豁免——修复/退役后无待裁决业务决策，不走 triage 入口；DEF-0001 先例）`
   }
   if (!gatePassed(rec)) {
     return `门禁未过（allFailed=${rec.reproducibility.gate.allFailed}，attempts=${rec.reproducibility.gate.attempts}，下限 ${minGateAttempts(rec.reproducibility.kind)}）——证据不全的发现走 needs-info，不得冒充过门禁缺陷进 needs-triage`
@@ -55,7 +55,12 @@ export function planTriage(rec: DefectRecord): TriagePlan {
   const lines: string[] = []
   lines.push('## 过门禁缺陷 → needs-triage（Spec-e2e §16）')
   lines.push('')
-  lines.push(`- 缺陷记录：\`apps/e2e/defects/${rec.id}.json\`（事实源，status=reported；记录 issue 字段回链本 issue）`)
+  lines.push(`- 缺陷记录：\`apps/e2e/defects/${rec.id}.json\`（事实源，status=${rec.status}；记录 issue 字段回链本 issue）`)
+  if (rec.status === 'graduated') {
+    lines.push(
+      '- 补登说明：本缺陷于 graduated 状态补登 triage（毕业先于回链的存量缺口；review-round3 放宽 #114 前置）——缺陷仍未修复，业务决策锚点即本 issue。豁免口径：fixed/retired 不走 triage（DEF-0001 已修复，无待裁决决策，不回链）。',
+    )
+  }
   lines.push(`- 探索任务书：${rec.charter}`)
   lines.push(`- 复现：\`${rec.reproducibility.replayCommand}\`（exit 0 = 复现；零第三方依赖脚本随记录入库）`)
   lines.push(
