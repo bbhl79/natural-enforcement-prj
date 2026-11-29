@@ -647,6 +647,53 @@ printf '%s' "$OUT13B" | grep -q "$(printf '	')kept$(printf '	')" \
   && pass "T13 快照含容器引用 → kept（容器钉住在复核层生效）" \
   || fail "T13b" "out=$OUT13B"
 
+
+# ---------------------------------------------------------------------------
+# T14 仅内容寻址别名（imm-<ID>，无 wt- 归属标记）→ 待确认（不删）
+#     ——imm- 只表达内容等价不表达归属；按「宁多留勿误删」不判 reclaim
+# ---------------------------------------------------------------------------
+IMG_T14="$(h64 t14-imm-only)"
+mkimg "$IMG_T14" "$OLD_ISO" 1000 "natural-enforcement/tools:imm-$(h64 t14-imm-only)"
+OUT14="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_image_ids >/dev/null 2>&1 || true
+' _ "$MINI" 2>/dev/null)"
+# 直接跑分类：构造最小 images.tsv / worktrees.tsv / containers 场景
+WT_ROOT="$SANDBOX/t14"; mkdir -p "$WT_ROOT"
+printf '%s\t%s\t%s\t%s\n' "sha256:$IMG_T14" "$OLD_ISO" "1000" "natural-enforcement/tools:imm-$(h64 t14-imm-only)" > "$WT_ROOT/images.tsv"
+: > "$WT_ROOT/worktrees.tsv"
+: > "$WT_ROOT/containers.tsv"
+: > "$WT_ROOT/pins.txt"
+OUT14D="$SANDBOX/t14-out"; mkdir -p "$OUT14D"
+V14="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_classify "$2/images.tsv" "$2/pins.txt" "$2/worktrees.tsv" "$2/containers.tsv" 1440 24 "$(date +%s)" "$3" >/dev/null 2>&1
+' _ "$MINI" "$WT_ROOT" "$OUT14D" 2>/dev/null; cat "$OUT14D/verdicts.tsv" 2>/dev/null | grep -F "$IMG_T14" | head -1)"
+if printf '%s' "$V14" | grep -q "confirm"; then
+  pass "T14 仅 imm- 别名（无归属标记）→ confirm（待确认，不删）"
+else
+  fail "T14" "verdict 行=$V14（期望 confirm）"
+fi
+# 对照：imm- + wt-<dead> → 仍按 wt- 判定（可回收）
+WT_ROOT2="$SANDBOX/t14b"; mkdir -p "$WT_ROOT2"
+printf '%s\t%s\t%s\t%s\n' "sha256:$IMG_T14" "$OLD_ISO" "1000" "natural-enforcement/tools:imm-$(h64 t14-imm-only) natural-enforcement/tools:wt-deadbeef" > "$WT_ROOT2/images.tsv"
+printf '%s\t%s\n' "deadbeef" "dead" > "$WT_ROOT2/worktrees.tsv"
+: > "$WT_ROOT2/containers.tsv"
+: > "$WT_ROOT2/pins.txt"
+OUT14BD="$SANDBOX/t14b-out"; mkdir -p "$OUT14BD"
+V14B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_classify "$2/images.tsv" "$2/pins.txt" "$2/worktrees.tsv" "$2/containers.tsv" 1440 24 "$(date +%s)" "$3" >/dev/null 2>&1
+' _ "$MINI" "$WT_ROOT2" "$OUT14BD" 2>/dev/null; cat "$OUT14BD/verdicts.tsv" 2>/dev/null | grep -F "$IMG_T14" | head -1)"
+if printf '%s' "$V14B" | grep -q "reclaim"; then
+  pass "T14 对照：imm- + wt-<dead> → 按 wt- 判 reclaim（归属标记优先）"
+else
+  fail "T14b" "verdict 行=$V14B（期望 reclaim）"
+fi
+
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"
 echo "reclaim 离线测试完成：$PASS_COUNT 通过，$FAILURES 失败"

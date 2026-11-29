@@ -26,11 +26,12 @@
 
 | 判据 | 机制 |
 |---|---|
-| 容器引用（**含已停止**） | 全部容器 `.Image`（创建时固化的不可变 ID）比对；删除前再以 `ancestor` 过滤复核，引擎 in-use 拒绝为最终原子兜底（**绝不用 -f**） |
+| 容器引用（**含已停止**） | 全部容器 `.Image`（创建时固化的不可变 ID）比对；删除前重扫一次快照比对（扫描失败 fail-closed 整轮不删），引擎 in-use 拒绝为最终原子兜底（**绝不用 -f**） |
 | live worktree 状态文件绑定 | `.devenv-state/workspace-image.env` / `e2e-image.env`——**共享镜像反例**：A 消失后其 tag 的共享镜像仍被 B 需要 → 不回收 |
 | 活动 run 绑定 | `e2e-runs/*.json` 中 status=running/aborted 的 run（终态 run 不钉住） |
 | live / 待确认 suffix 的 `wt-*` tag | 归属可辨且不属确定无主 |
 | 非项目形态 tag | 人工存档（`ne-archive:*`、非 `wt/imm/local` 形态）→ 待确认 |
+| 仅 `imm-<ID>` 内容寻址别名、无 `wt-*` 归属标记 | 别名只表达内容等价、不表达归属 → 待确认（无从判定所有者） |
 | 宽限期 | 默认 **1440 分钟**——近期悬空镜像是其它 worktree 构建的层缓存，删了等于逼人全量重建 |
 
 ## worktree 登记（机器级）

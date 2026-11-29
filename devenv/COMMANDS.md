@@ -488,7 +488,9 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
   `ne-lockgen:tmp`（自建自清）、构建中间层（无产物 label）。**不提供默认
   prune**——范围外镜像（含普通悬空中间层）一律不碰。
 - **默认 dry-run 只列不删**（全程零 `rmi`）；`--apply` 才执行。删除流程：
-  删除前复核容器引用（`ancestor` 过滤）与 tag 集未变 → 逐 tag 摘除 →
+  删除前复核容器引用（**全容器 `.Image` 扫描比对**——实测 podman 的
+  `ancestor` 过滤器对全长度 image ID 不匹配容器，短 hex 才命中，故不依赖
+  过滤器；删除前重扫一次快照，扫描失败 fail-closed 整轮不删）与 tag 集未变 → 逐 tag 摘除 →
   `docker rmi <ID>`（**不用 -f**；引擎对容器引用的 in-use 拒绝是最终原子兜底）。
   逐项失败即保留并报告，应用轮有失败 exit 4。
 - **worktree 登记核对**：engine 命令执行前把本 worktree 登记到机器级登记册
@@ -506,7 +508,8 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
   其 tag 的共享镜像仍被另一 worktree 状态文件需要 → 不回收；③ live worktree
   的 `e2e-runs` 中 status=running/aborted 的 run 绑定（终态 run 不钉住——
   资源已回收，重建成本可接受）；④ live / 待确认 suffix 的 `wt-*` tag；
-  ⑤ `natural-enforcement/` 之外的 tag（人工存档）→ 待确认；⑥ 宽限期
+  ⑤ `natural-enforcement/` 之外的 tag（人工存档）→ 待确认；⑤' **仅存内容寻址别名 `imm-<ID>` 而无任何 `wt-*` 归属标记 → 待确认**（别名只表达
+  内容等价、不表达归属，无从判定所有者）；⑥ 宽限期
   `--min-age`（默认 **1440 分钟**）内不回收——近期悬空镜像是其它 worktree
   构建的层缓存，`--min-age 0` 显式关闭。
 - **与 `down --volumes` 严格分离**：本命令只操作镜像——不动容器、卷、网络、

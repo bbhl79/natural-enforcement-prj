@@ -279,14 +279,20 @@ reclaim_classify() {
       pin = ""
       if (id in containers) pin = "container"
       else if (id in pins) pin = pins[id]
-      live = ""; confirm = ""; foreign = ""
+      live = ""; confirm = ""; foreign = ""; imm = ""; wt_any = 0
       n = split(tagstr, T, " ")
       for (i = 1; i <= n; i++) {
         c = tagclass(T[i])
         if (c == "live-wt" && live == "") live = T[i]
         else if ((c == "confirm-wt" || c == "other-project") && confirm == "") confirm = c ":" T[i]
         else if (c == "foreign" && foreign == "") foreign = T[i]
+        else if (c == "imm" && imm == "") imm = T[i]
+        # wt- 系列（live/dead/confirm）都带归属标记——有它才谈得上「谁拥有」
+        if (c == "live-wt" || c == "dead-wt" || c == "confirm-wt") wt_any = 1
       }
+      # 仅存内容寻址别名（imm-<ID>）而无任何 wt- 归属标记 → 无法确定归属
+      # → 待确认（宁多留勿误删；内容寻址别名只表达内容等价，不表达归属）
+      if (imm != "" && wt_any == 0) confirm = "imm-only:" imm
       ce = iso_epoch(created)
       age = (ce == "" ? "" : now - ce)
       if (pin != "") emit(id, "keep", "引用钉住:" pin, tagstr, size)
