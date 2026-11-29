@@ -288,7 +288,8 @@ mkdir -p "/tmp/ne-75-undet-gitdir"
 # undetermined-tag 镜像：空 tar import（无父镜像、无子镜像——不干扰其它断言）
 UNDET_IMG=""
 if command -v tar >/dev/null 2>&1; then
-  UOUT="$(tar -cf - -T /dev/null 2>/dev/null | docker import - "natural-enforcement/tools:wt-$UNDET_SUFFIX" 2>/dev/null || true)"
+  # docker import 输出形如 "sha256:<id>: sha256:<id>"（两字段）——取首字段
+  UOUT="$(tar -cf - -T /dev/null 2>/dev/null | docker import - "natural-enforcement/tools:wt-$UNDET_SUFFIX" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
   UOUT="${UOUT#sha256:}"
   [[ "$UOUT" =~ ^[0-9a-f]{64}$ ]] && UNDET_IMG="$UOUT"
   ev_log "undetermined-tag fixture：${UNDET_IMG:-构造失败}（tag wt-$UNDET_SUFFIX）"
