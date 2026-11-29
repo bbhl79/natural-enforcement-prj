@@ -183,7 +183,11 @@ stage_prepare() {
   jq -n --arg tb "$TEST_BRANCH" --arg pb "$PROBE_BRANCH" --arg wt "$wt" \
        --argjson pr "$pr" --arg ps "$psha" --arg base "$base" \
        '{test_branch: $tb, probe_branch: $pb, probe_worktree: $wt, probe_pr: $pr,
-         probe_sha: $ps, dev_baseline_sha: $base, prepared_at: (now | todateiso8601)}' > "$STATE"
+         probe_sha: $ps, dev_baseline_sha: $base, prepared_at: (now | todateiso8601)}' \
+     | jq -s '.[0] * .[1]' <(state_load) - > "$STATE.tmp" 2>/dev/null \
+     && mv "$STATE.tmp" "$STATE" \
+     || { echo "state.json 写入失败" >&2; rm -f "$STATE.tmp"; exit 1; }
+  # 注：与既有 state merge（不覆盖 negatives 等先写键，如 archive_probe）
   ev_log "state.json 已写入（探针 PR #$pr）"
   human_next "① 按 docs/agents/branch-cleanup.md 在 GitHub UI 开启「Automatically delete head branches」并创建 protect-archive-tags 规则集（target=tag，include=archive/*，rules=Restrict updates+Restrict deletions，无绕过）；② 运行 ./devenv/devenv test:branch-cleanup verify-config 核对；③ 批准并以 squash 合入探针 PR #$pr（靶为测试分支）；④ 运行 ./devenv/devenv test:branch-cleanup cleanup-positive"
   [[ "$FAILURES" == 0 ]]
@@ -391,7 +395,7 @@ stage_summary() {
   st=$(state_load)
   local accept_lines="" l
   while IFS= read -r l; do
-    case "$l" in *"PASS: "*"AC1"*|*"FAIL: "*"AC1"*|*"PASS: 项 11"*|*"FAIL: 项 11"*|*"PASS: verify-config"*|*"FAIL: verify-config"*|*"PASS: negatives"*|*"FAIL: negatives"*) accept_lines+="$l"$'\n';; esac
+    case "$l" in *"PASS: "*|*"FAIL: "*) accept_lines+="$l"$'\n';; esac
   done < "$log"
   {
     echo "分支清理与原型归档保护受控验收（#74；spec #23 验收清单项 11）"
