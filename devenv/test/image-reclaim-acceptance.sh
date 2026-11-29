@@ -141,9 +141,27 @@ B_GITDIR="$(git -C "$B_DIR" rev-parse --absolute-git-dir 2>/dev/null)"
 B_SUFFIX="$(printf '%s' "$B_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
 ev_log "B worktree：$B_DIR（suffix=$B_SUFFIX；已叠加 A 未提交状态）"
 
+# 镜像共享的真实机制（#59 ADR 采纳语义；2026-11-29 #75 验收实测补强）：
+# podman 对同输入重建生成新 image config（Created 时间戳）→ 新 image ID——
+# 「同快照同 ID」只在两种路径发生：① 完整 cache-hit 直接复用缓存镜像对象；
+# ② 新鲜度命中采纳既有镜像（state 文件已指向它）。跨 worktree 共享的正确
+# 演示是路径②：植入 A 的状态文件 → B 的新鲜度核对命中同一镜像，不重建。
+if [[ -f "$REPO_ROOT/.devenv-state/workspace-image.env" ]]; then
+  mkdir -p "$B_DIR/.devenv-state"
+  cp "$REPO_ROOT/.devenv-state/workspace-image.env" "$B_DIR/.devenv-state/workspace-image.env"
+  [[ -f "$REPO_ROOT/.devenv-state/e2e-image.env" ]] \
+    && cp "$REPO_ROOT/.devenv-state/e2e-image.env" "$B_DIR/.devenv-state/e2e-image.env" || true
+  ev_log "B 植入 A 的快照绑定状态（采纳路径前置）"
+fi
 if (( SKIP_BUILD )); then :; else
   rc=0; (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build) || rc=$?
   if (( rc != 0 )); then ev_log "B 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-B-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
+  # 采纳路径证据：新鲜度命中（workspace.fresh）而非重建（workspace.built）
+  if jq -e 'select(.event == "workspace.fresh")' "$EV_DIR/02-b-build.out" >/dev/null 2>&1; then
+    pass "B 新鲜度命中采纳既有镜像（workspace.fresh，未重建）"
+  else
+    ev_log "NOTE: B 走了构建路径（cache 被首轮回收清理等）——共享验证依赖 image ID 一致性断言"
+  fi
 fi
 B_WS_ID=""
 if [[ -f "$B_DIR/.devenv-state/workspace-image.env" ]]; then
