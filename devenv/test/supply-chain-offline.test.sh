@@ -22,6 +22,7 @@ pass() { printf 'PASS: %s\n' "$1"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s —— %s\n' "$1" "$2"; FAILURES=$((FAILURES + 1)); }
 
 SANDBOX=$(mktemp -d /tmp/devenv-supply-chain-offline.XXXXXX)
+export DEVENV_REGISTRY_ROOT="$SANDBOX/registry-global"  # #75：离线测试不污染真实 worktree 登记册（env 内联覆盖优先）
 trap 'rm -rf "$SANDBOX"' EXIT
 echo "沙箱：$SANDBOX"
 
