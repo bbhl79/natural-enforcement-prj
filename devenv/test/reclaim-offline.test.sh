@@ -569,7 +569,8 @@ mkimg "$IMG_GONE" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
 mkimg "$IMG_SURVIVOR" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
 # 单元粒度验证 reclaim_apply_one 的判定（GONE 预删模拟级联删除：复核时 inspect
 # 报 No such image → gone 按成功计；正常镜像 → deleted）
-OUT11="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+: > "$SANDBOX/apply-containers-empty.txt"  # 空复核快照（无容器引用）
+OUT11="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-empty.txt" bash -c '
   set -Eeuo pipefail  # 与生产调用路径同口径（评审：非严格模式复现不了守卫缺失）
   REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
   rm -f "'"$MOCK_DOCKER_STATE"'/images/sha256:'"$IMG_GONE"'"
@@ -578,7 +579,7 @@ OUT11="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
 printf '%s' "$OUT11" | grep -q "$(printf '\t')gone$(printf '\t')" \
   && pass "T11 复核时镜像已消失 → gone（级联删除不误报失败）" \
   || fail "T11" "out=$OUT11"
-OUT11B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+OUT11B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-empty.txt" bash -c '
   set -Eeuo pipefail
   REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
   reclaim_apply_one "sha256:'"$IMG_SURVIVOR"'" "natural-enforcement/tools:wt-deadbeef"
@@ -620,6 +621,31 @@ else
   fail "T12b" "out=$OUT12B"
 fi
 rmcontainers
+
+
+# ---------------------------------------------------------------------------
+# T13 apply 复核快照语义：快照缺失 → kept（无法核实不删）；快照含引用 → kept
+# ---------------------------------------------------------------------------
+IMG_T13="$(h64 t13-img)"
+mkimg "$IMG_T13" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
+OUT13="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  unset RECLAIM_APPLY_CONTAINERS 2>/dev/null || true
+  reclaim_apply_one "sha256:'"$IMG_T13"'" "natural-enforcement/tools:wt-deadbeef"
+' _ "$MINI" 2>/dev/null)"
+printf '%s' "$OUT13" | grep -q "$(printf '	')kept$(printf '	')" \
+  && pass "T13 复核快照缺失 → kept（fail closed，不删）" \
+  || fail "T13" "out=$OUT13"
+printf 'sha256:%s\n' "$IMG_T13" > "$SANDBOX/apply-containers-pinned.txt"
+OUT13B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-pinned.txt" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_apply_one "sha256:'"$IMG_T13"'" "natural-enforcement/tools:wt-deadbeef"
+' _ "$MINI" 2>/dev/null)"
+printf '%s' "$OUT13B" | grep -q "$(printf '	')kept$(printf '	')" \
+  && pass "T13 快照含容器引用 → kept（容器钉住在复核层生效）" \
+  || fail "T13b" "out=$OUT13B"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

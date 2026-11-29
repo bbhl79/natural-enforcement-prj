@@ -317,14 +317,17 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
   # 简单命令——任何未守卫的命令赋值在子命令非零时直接终止整个进程，根本走不到
   # 后续分类。所有引擎调用一律 `|| rc=$?` 显式捕获，失败语义落在保守侧。
   local id="$1" scan_tags="$2"
-  # 复核 1：容器引用（含已停止）；复核本身失败 → 无法核实 → 保守保留（不删）
-  local holders="" rc1=0
-  holders="$(reclaim_docker_timeout 30 docker ps -a --filter "ancestor=$id" -q 2>/dev/null | awk 'NF' | head -3)" || rc1=$?
-  if (( rc1 != 0 )); then
-    printf '%s\t%s\t%s\n' "$id" "kept" "容器引用复核失败（引擎异常/超时）——无法核实，保守保留"
+  # 复核 1：容器引用（含已停止）——比对 RECLAIM_APPLY_CONTAINERS 快照文件
+  # （apply 开始时一次性重扫；逐镜像重扫在容器×候选规模下不可行）。
+  # 实测坑（#75 验收发现）：podman 的 ancestor 过滤器对全长度 sha256 ID 不匹配
+  # 容器（短 hex 才命中）——不能依赖过滤器。快照之后、rmi 之前的并发容器创建
+  # 竞态由引擎 in-use 原子拒绝兜底（实测 podman 拒删被引用镜像，绝不用 -f）。
+  # 快照缺失即「无法核实」——保守保留（fail closed；生产路径 cmd 必先重扫）
+  if [[ -z "${RECLAIM_APPLY_CONTAINERS:-}" || ! -f "${RECLAIM_APPLY_CONTAINERS}" ]]; then
+    printf '%s\t%s\t%s\n' "$id" "kept" "容器引用复核快照缺失——无法核实，保守保留"
     return 0
   fi
-  if [[ -n "$holders" ]]; then
+  if grep -qxF "$id" "${RECLAIM_APPLY_CONTAINERS}"; then
     printf '%s\t%s\t%s\n' "$id" "kept" "复核发现容器引用——保留"
     return 0
   fi

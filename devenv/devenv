@@ -1181,6 +1181,13 @@ cmd_reclaim_images() {
   fi
 
   # --- 应用：逐镜像复核后删除（无 -f；失败即保留并报告）---
+  # 删除前重扫容器引用快照（scan→apply 窗口内新建的容器也钉住；
+  # 重扫失败 fail-closed——宁可整轮不删）；之后的并发创建由引擎 in-use 兜底
+  if ! RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt" reclaim_scan_container_images > "$work/containers-apply.txt"; then
+    final failed 3 step="containers-rescan"
+    die 3 "删除前容器引用复核扫描失败（引擎异常）——fail closed，本轮不执行删除"
+  fi
+  export RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt"
   local n_deleted=0 n_failed=0 vid verdict reason aid aresult areason atags
   : > "$work/apply-results.tsv"
   # 单次 awk 预生成 reclaim 清单（id+tags）——不在循环内逐镜像 fork awk

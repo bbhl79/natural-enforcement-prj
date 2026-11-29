@@ -211,8 +211,10 @@ ev_log "== 3b. 构造 scratch 回收 fixture（复用超龄悬空镜像）"
 SCRATCH_IMG=""
 while IFS= read -r cand; do
   [[ -n "$cand" ]] || continue
-  # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）
-  if [[ -n "$(docker ps -a --filter "ancestor=$cand" -q 2>/dev/null)" ]]; then continue; fi
+  # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）。
+  # 实测坑：podman ancestor 过滤器对全长度 sha256 ID 不匹配（短 hex 才命中）——
+  # 用容器 .Image 全量扫描比对，不用过滤器
+  if docker ps -aq 2>/dev/null | while IFS= read -r c; do docker inspect "$c" --format '{{.Image}}' 2>/dev/null; done | grep -qxF "$cand"; then continue; fi
   age_check="$(docker image inspect "$cand" --format '{{.Created}}' 2>/dev/null)"
   # 需超过 25h（宽限期 1440min + 余量）。ISO→epoch 用纯 awk days-from-civil
   # （GNU date -d 在 macOS BSD date 不存在——验收清单项 15 为〔W〕〔M〕双平台；
