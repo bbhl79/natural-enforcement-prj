@@ -151,7 +151,10 @@ case "$cmd" in
         if [[ -n "$fmt" ]]; then
           # --format 模式（复核 tag 集用）：单 ref
           ref="${refs[0]:-}"
-          [[ -f "$STATE/images/$ref" ]] || exit 1
+          if [[ ! -f "$STATE/images/$ref" ]]; then
+            echo "Error response from daemon: failed to find image $ref: No such image" >&2
+            exit 1
+          fi
           case "$fmt" in
             *RepoTags*) jq -r '[(.RepoTags // [])[] | . + " "] | add // ""' "$STATE/images/$ref" ;;
             *) printf '\n' ;;
@@ -536,6 +539,33 @@ run t9 env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" reclaim-images
   || fail "T9" "stdout 非空：$(head -2 "$SANDBOX/t9.out")"
 grep -q '\[reclaim\]' "$SANDBOX/t9.err" \
   && pass "T9 人读 verdict 行入 stderr" || fail "T9" "stderr 缺 verdict 行"
+
+
+# ---------------------------------------------------------------------------
+# T11 gone 语义：复核时镜像已消失（级联删除/并发清理）→ gone 按成功计，不误报 exit 4
+# ---------------------------------------------------------------------------
+rmimg_all; rmcontainers
+IMG_GONE="$(h64 gone-img)"
+IMG_SURVIVOR="$(h64 survivor-img)"
+mkimg "$IMG_GONE" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
+mkimg "$IMG_SURVIVOR" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
+# 单元粒度验证 reclaim_apply_one 的判定（GONE 预删模拟级联删除：复核时 inspect
+# 报 No such image → gone 按成功计；正常镜像 → deleted）
+OUT11="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  rm -f "'"$MOCK_DOCKER_STATE"'/images/sha256:'"$IMG_GONE"'"
+  reclaim_apply_one "sha256:'"$IMG_GONE"'" "natural-enforcement/tools:wt-deadbeef"
+' _ "$MINI" 2>/dev/null)"
+printf '%s' "$OUT11" | grep -q "$(printf '\t')gone$(printf '\t')" \
+  && pass "T11 复核时镜像已消失 → gone（级联删除不误报失败）" \
+  || fail "T11" "out=$OUT11"
+OUT11B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_apply_one "sha256:'"$IMG_SURVIVOR"'" "natural-enforcement/tools:wt-deadbeef"
+' _ "$MINI" 2>/dev/null)"
+printf '%s' "$OUT11B" | grep -q "$(printf '\t')deleted$(printf '\t')" \
+  && pass "T11 对照：正常镜像 → deleted" \
+  || fail "T11b" "out=$OUT11B"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

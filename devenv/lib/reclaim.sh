@@ -300,13 +300,24 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
     printf '%s\t%s\t%s\n' "$id" "kept" "复核发现容器引用——保留"
     return 0
   fi
-  # 复核 2：tag 集未变（并发 build/tag 登记即放弃本次删除）
-  local now_tags scan_sorted now_sorted
-  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{range .RepoTags}}{{.}} {{end}}' 2>/dev/null)" || now_tags="inspect-failed"
-  if [[ "$now_tags" == "inspect-failed" ]]; then
-    printf '%s\t%s\t%s\n' "$id" "kept" "复核 inspect 失败（镜像已消失或引擎异常）——保留"
+  # 复核 2：tag 集未变（并发 build/tag 登记即放弃本次删除）。
+  # inspect 失败二分（实测语义）：「镜像已不在」（podman 级联删除会连带清理无引用
+  # 父镜像——本次回收期望的结果）按成功计入 gone；「引擎异常/超时」才保守保留。
+  local now_tags scan_sorted now_sorted inspect_err
+  inspect_err="$(mktemp /tmp/ne-reclaim-inspect-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-inspect-err.%s' "$$")"
+  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{range .RepoTags}}{{.}} {{end}}' 2>"$inspect_err")"
+  local inspect_rc=$?
+  if (( inspect_rc != 0 )); then
+    if grep -qiE 'no such image|not known|failed to find image' "$inspect_err" 2>/dev/null; then
+      rm -f "$inspect_err"
+      printf '%s\t%s\t%s\n' "$id" "gone" "镜像在删除前已消失（级联删除/并发清理——回收目标已达成）"
+      return 0
+    fi
+    rm -f "$inspect_err"
+    printf '%s\t%s\t%s\n' "$id" "kept" "复核 inspect 失败（引擎异常/超时）——保留"
     return 0
   fi
+  rm -f "$inspect_err"
   scan_sorted="$(printf '%s\n' $scan_tags | sed '/^$/d' | sort | tr '\n' ' ')"
   now_sorted="$(printf '%s\n' $now_tags | sed 's|^docker\.io/||; /^$/d' | sort | tr '\n' ' ')"
   if [[ "$scan_sorted" != "$now_sorted" ]]; then

@@ -1184,9 +1184,11 @@ cmd_reclaim_images() {
     [[ -n "$vid" ]] || continue
     reclaim_apply_one "$vid" "$atags" >> "$work/apply-results.tsv"
   done < "$work/reclaim-list.tsv"
+  local n_gone=0
   while IFS=$'\t' read -r aid aresult areason; do
     case "$aresult" in
       deleted) n_deleted=$((n_deleted + 1)) ;;
+      gone) n_gone=$((n_gone + 1)) ;;  # 级联删除/并发清理已达成回收目标——按成功计
       *) n_failed=$((n_failed + 1)) ;;
     esac
     ev reclaim.applied id="$aid" result="$aresult" reason="$areason"
@@ -1194,13 +1196,13 @@ cmd_reclaim_images() {
   done < "$work/apply-results.tsv"
 
   if (( n_failed > 0 )); then
-    warn "回收部分完成：已删除 ${n_deleted}，保留/失败 ${n_failed}（逐项原因见上；宁多留勿误删，可重跑）"
-    final failed 4 action=apply deleted="$n_deleted" deleteFailed="$n_failed" \
+    warn "回收部分完成：已删除 ${n_deleted}（另 ${n_gone} 个已消失），保留/失败 ${n_failed}（逐项原因见上；宁多留勿误删，可重跑）"
+    final failed 4 action=apply deleted="$n_deleted" gone="$n_gone" deleteFailed="$n_failed" \
       reclaim="$n_reclaim" keep="$n_keep" confirm="$n_confirm" young="$n_young"
     exit 4
   fi
-  note "回收完成：已删除 ${n_deleted} 个无主镜像（保留 ${n_keep} / 待确认 ${n_confirm} / 宽限期内 ${n_young}）"
-  final ok 0 action=apply deleted="$n_deleted" deleteFailed=0 \
+  note "回收完成：已删除 ${n_deleted} 个无主镜像（另 ${n_gone} 个已消失；保留 ${n_keep} / 待确认 ${n_confirm} / 宽限期内 ${n_young}）"
+  final ok 0 action=apply deleted="$n_deleted" gone="$n_gone" deleteFailed=0 \
     reclaim="$n_reclaim" keep="$n_keep" confirm="$n_confirm" young="$n_young"
   return 0
 }
