@@ -120,4 +120,42 @@ describe('verify 命令：违规路径（exit 7 + 类别输出）', () => {
     expect(res.code).toBe(7)
     expect(res.data.some((l) => l.startsWith('VIOLATION\tannotation\t'))).toBe(true)
   })
+
+  it('意外用例面（review 整改 R2）：非 def-NNNN 的 spec 文件 → END error 7 + index:unexpected 数据线', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reportedRecord('DEF-0001'))
+    put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
+    put(root, 'tests/repro/stray.spec.ts', 'test("x", () => {})\n')
+    const res = run(root, ['verify'])
+    expect(res.code).toBe(7)
+    expect(endFields(res.protocol).slice(0, 3)).toEqual(['END', 'error', '7'])
+    expect(res.data.some((l) => l.startsWith('VIOLATION\tindex:unexpected\t') && l.includes('tests/repro/stray.spec.ts'))).toBe(true)
+    // 违规 → 零落盘（无 W 注册表）
+    expect(res.protocol.filter((l) => l.startsWith('W\t'))).toEqual([])
+  })
+
+  it('意外用例面嵌套形态（review 整改 R2）：子目录内 spec 文件 → END error 7', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reportedRecord('DEF-0001'))
+    put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
+    put(root, 'tests/repro/nested/deep/evil.spec.ts', 'test("x", () => {})\n')
+    const res = run(root, ['verify'])
+    expect(res.code).toBe(7)
+    expect(res.data.some((l) => l.startsWith('VIOLATION\tindex:unexpected\t') && l.includes('nested/deep/evil.spec.ts'))).toBe(true)
+  })
+})
+
+describe('verify 命令：旗标纪律（review 整改 R8b）', () => {
+  it('--write-registry 死旗标已移除 → END error 2（注册表始终重建，旗标不再静默忽略）', () => {
+    const root = tempTree()
+    const res = run(root, ['verify', '--write-registry'])
+    expect(res.code).toBe(2)
+    expect(endFields(res.protocol).slice(0, 3)).toEqual(['END', 'error', '2'])
+  })
+
+  it('任意未知参数 → END error 2', () => {
+    const root = tempTree()
+    const res = run(root, ['verify', '--bogus'])
+    expect(res.code).toBe(2)
+  })
 })
