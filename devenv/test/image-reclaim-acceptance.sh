@@ -323,6 +323,7 @@ docker image ls -aq --no-trunc | sort > "$EV_DIR/04-images-before.txt"
 docker ps -aq | sort > "$EV_DIR/04-containers-before.txt"
 docker volume ls -q | sort > "$EV_DIR/04-volumes-before.txt"
 rc=0; ev_run 04-dry-run "$REPO_ROOT/devenv/devenv" --json reclaim-images || rc=$?
+cover_ok "AC1 dry-run 退出码与只列不删"
 chk "AC1 dry-run exit 0" "$(( rc == 0 ? 0 : 1 ))" "rc=$rc"
 
 verdict_of() { # verdict_of <id64> → verdict（从 dry-run JSONL）
@@ -330,12 +331,14 @@ verdict_of() { # verdict_of <id64> → verdict（从 dry-run JSONL）
 }
 V_SHARED="$(verdict_of "${A_WS_ID#sha256:}")"
 [[ "$V_SHARED" == keep ]] \
+  && cover_ok "AC2/AC4 共享镜像被 live 状态钉住 → keep" \
   && pass "AC2+AC4 反例（dry-run）：共享镜像被 A 状态钉住 → keep（B 已消失）" \
   || fail "AC4 dry-run" "共享镜像 verdict=$V_SHARED（期望 keep）"
 if [[ -n "$SCRATCH_IMG" ]]; then
   V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
   [[ "$V_SCRATCH" == reclaim ]] \
-    && pass "scratch（dead 归属超龄）→ reclaim 候选" \
+    && cover_ok "正向回收的 dry-run 分类（dead 归属 + 超龄 → reclaim 候选）" \
+  && pass "scratch（dead 归属超龄）→ reclaim 候选" \
     || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
 else
   ev_log "NOTE: 无 scratch fixture——跳过其 dry-run 分类断言"
@@ -352,6 +355,7 @@ if [[ -n "$LEGACY_IMG" ]]; then
   V_LEGACY="$(verdict_of "$LEGACY_IMG")"
   [[ "$V_LEGACY" == keep ]] \
     && cover_ok "legacy 停止容器引用探针" \
+    && cover_ok "AC5 legacy 停止容器固化镜像 → keep" \
     && pass "AC5 衔接：legacy 容器固化镜像（已停止容器引用）→ keep" \
     || fail "legacy container image" "verdict=$V_LEGACY（期望 keep）"
 else
@@ -464,6 +468,7 @@ else
 fi
 # AC4：共享镜像仍在
 if [[ -n "$(docker image inspect "$A_WS_ID" --format '{{.Id}}' 2>/dev/null)" ]]; then
+  cover_ok "AC4 共享镜像在 apply 后未被回收"
   pass "AC4 Windows 反例实证：B 消失后共享镜像未被回收（A 仍需要）"
 else
   fail "AC4 反例" "共享镜像 $A_WS_ID 被误删！"
@@ -471,6 +476,7 @@ fi
 # AC3 镜像级：apply 后 undetermined-tag 镜像仍在（未被回收）
 if [[ -n "$UNDET_IMG" ]]; then
   if [[ -n "$(docker image inspect "sha256:$UNDET_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
+    cover_ok "AC3 undetermined-tag 镜像 apply 后仍在"
     pass "AC3：undetermined-tag 镜像 apply 后仍在（未被回收）"
   else
     fail "AC3 survived" "undetermined-tag 镜像被回收（应判待确认保留）"
@@ -481,6 +487,7 @@ docker ps -aq | sort > "$EV_DIR/05-containers-after.txt"
 docker volume ls -q | sort > "$EV_DIR/05-volumes-after.txt"
 if diff -q "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" >/dev/null \
    && diff -q "$EV_DIR/04-volumes-before.txt" "$EV_DIR/05-volumes-after.txt" >/dev/null; then
+  cover_ok "AC5 apply 前后容器/卷清单逐字节不变"
   pass "AC5：apply 前后容器与卷清单逐字节不变（与数据删除严格分离）"
 else
   fail "AC5" "容器/卷变化：$(diff "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" | head -2) $(diff "$EV_DIR/04-volumes-before.txt" "$EV_DIR/05-volumes-after.txt" | head -2)"
@@ -504,6 +511,7 @@ if [[ -z "$SCRATCH_IMG" ]]; then
 elif jq -r 'select(.event == "reclaim.image") | .id' "$EV_DIR/06-redry.out" | grep -q "$SCRATCH_IMG"; then
   fail "幂等" "已删除 scratch 仍出现在候选"
 else
+  cover_ok "幂等复核（二次 dry-run 判定稳定）"
   pass "幂等：已回收镜像不再出现"
 fi
 
