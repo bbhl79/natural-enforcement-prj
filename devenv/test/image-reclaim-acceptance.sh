@@ -20,10 +20,20 @@
 #   --skip-build   跳过 A/B 构建（复用既有镜像；仅调试 harness 自身时用——
 #                  正式验收必须完整构建以证明共享语义）
 #
+# 作用域与风险（诚实口径，勿删）：
+#   本 harness 在**共享引擎**上执行 `devenv reclaim-images --apply`——那是
+#   **全局回收**（删除引擎上全部「确定无主」的项目镜像，不限本 harness 自造的
+#   fixture）。它**不触碰其它 worktree 的运行栈**（容器/卷/网络一律不动，
+#   回收只删镜像），但确实可能删除其它项目镜像——这正是被回收命令的定义。
+#   因此 apply 阶段需要显式操作者确认：设 RECLAIM_ACCEPTANCE_GLOBAL_APPLY=1
+#   才会执行；未设置则跳过 apply 阶段并记 NOT-COVERED（dry-run 分类、keep
+#   判据、容器/卷不动性仍全程验证）。
+#   正向删除断言同样依赖一个「dead 归属 + 超龄 + 无引用」的候选存在——
+#   机器上此类候选不存在时记 NOT-COVERED（不构造 young fixture 强删）。
+#
 # 前置：在主 worktree（本仓库 dev/特性分支）内执行；真实引擎可用
 # （devenv doctor 通过）。脚本自行创建/清理 linked worktree B 与 scratch
-# fixture，不触碰其它 worktree 的运行栈（只读扫描 + 仅删除本 harness 自造
-# fixture 命名的镜像）。
+# fixture。
 # ============================================================================
 set -Eeuo pipefail
 
@@ -43,6 +53,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 EV_DIR="${EV_DIR_ARG:-$REPO_ROOT/.artifacts/75-image-reclaim}"
+# 覆盖计数：每个可选探针显式登记「已实证 / 未覆盖」——未覆盖必须进入结果文件
+# （不能只写日志 NOTE 后仍报 PASS——复核实测：harness 多条路径可假通过）
+COVERAGE_OK=() COVERAGE_MISSED=()
+cover_ok() { COVERAGE_OK+=("$1"); }
+cover_missed() { COVERAGE_MISSED+=("$1"); }
 ev_init "$EV_DIR"
 : > "$EV_DIR/99-result.txt"
 printf 'RESULT=INCOMPLETE\n' > "$EV_DIR/99-result.txt"
@@ -162,6 +177,7 @@ if (( SKIP_BUILD )); then :; else
   # （重建也算流程成功，但共享验证随后如实失败）。测试本身失败不阻断 harness
   # （这里只取新鲜度绑定语义）。
   if jq -e 'select(.event == "workspace.fresh")' "$EV_DIR/02-b-freshness.out" >/dev/null 2>&1; then
+    cover_ok "跨 worktree 采纳路径（workspace.fresh）"
     pass "B 新鲜度命中采纳既有镜像（workspace.fresh——#59 采纳路径实证）"
   elif jq -e 'select(.event == "workspace.built")' "$EV_DIR/02-b-freshness.out" >/dev/null 2>&1; then
     ev_log "NOTE: B 未命中新鲜度（重建）——共享语义未复现"
@@ -262,6 +278,14 @@ jq -n --arg suffix "$SCRATCH_TAG_SUFFIX" --arg gd "/nonexistent/$SCRATCH_TAG_SUF
 # undetermined fixture：gitdir 存在但 root 缺失
 UNDET_SUFFIX="0bad75cc"
 mkdir -p "/tmp/ne-75-undet-gitdir"
+# undetermined-tag 镜像：空 tar import（无父镜像、无子镜像——不干扰其它断言）
+UNDET_IMG=""
+if command -v tar >/dev/null 2>&1; then
+  UOUT="$(tar -cf - -T /dev/null 2>/dev/null | docker import - "natural-enforcement/tools:wt-$UNDET_SUFFIX" 2>/dev/null || true)"
+  UOUT="${UOUT#sha256:}"
+  [[ "$UOUT" =~ ^[0-9a-f]{64}$ ]] && UNDET_IMG="$UOUT"
+  ev_log "undetermined-tag fixture：${UNDET_IMG:-构造失败}（tag wt-$UNDET_SUFFIX）"
+fi
 jq -n --arg suffix "$UNDET_SUFFIX" --arg gd "/tmp/ne-75-undet-gitdir" --arg rt "/nonexistent/undet-root" \
   '{schemaVersion:1,suffix:$suffix,gitDir:$gd,worktreeRoot:$rt,projectName:"x",registeredAt:"2026-01-01T00:00:00Z"}' \
   > "$REGISTRY_ROOT_REAL/$UNDET_SUFFIX.json"
@@ -302,13 +326,25 @@ fi
 if [[ -n "$LEGACY_IMG" ]]; then
   V_LEGACY="$(verdict_of "$LEGACY_IMG")"
   [[ "$V_LEGACY" == keep ]] \
+    && cover_ok "legacy 停止容器引用探针" \
     && pass "AC5 衔接：legacy 容器固化镜像（已停止容器引用）→ keep" \
     || fail "legacy container image" "verdict=$V_LEGACY（期望 keep）"
 else
   ev_log "NOTE: 无 legacy 容器（natural-enforcement-api-1）——legacy 探针跳过"
+  cover_missed "legacy 停止容器引用探针（机器上无 legacy 容器）"
 fi
-# AC3：undetermined suffix 的镜像不进 reclaim——构造其 tag 太贵，改为断言
-# undetermined 登记未被清理 + 扫描计数体现
+# AC3 镜像级实证：undetermined suffix 的 tag 判 confirm（待确认、不删），
+# 且 apply 后仍在——此前只断言「登记未被清理 + 计数」，即使真实引擎把
+# undetermined tag 错判 reclaim，harness 仍会 PASS（复核实测盲区）。
+if [[ -n "$UNDET_IMG" ]]; then
+  cover_ok "AC3 undetermined-tag 镜像级判据"
+  V_UNDET="$(verdict_of "$UNDET_IMG")"
+  [[ "$V_UNDET" == "confirm" ]] \
+    && pass "AC3：undetermined suffix 的镜像判 confirm（待确认，不进 reclaim）" \
+    || fail "AC3 verdict" "verdict=$V_UNDET（期望 confirm）"
+else
+  fail "AC3 fixture" "undetermined-tag 镜像构造失败"
+fi
 [[ -f "$REGISTRY_ROOT_REAL/$UNDET_SUFFIX.json" ]] \
   && pass "AC3：undetermined 登记未被自动清理" \
   || fail "AC3" "undetermined 登记被清理"
@@ -334,24 +370,81 @@ fi
 # 5. apply 验收（AC2/AC4/AC5 + 正向回收）
 # ---------------------------------------------------------------------------
 ev_log "== 5. apply 验收（生产路径，默认宽限期 1440min 不关闭）"
-rc=0; ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
+# 共享引擎上的全局回收是破坏性操作 → 需显式操作者确认（RECLAIM_ACCEPTANCE_
+# GLOBAL_APPLY=1）。未确认则跳过 apply 阶段并记 NOT-COVERED（不假装已实证）。
+APPLY_RAN=1
+if [[ "${RECLAIM_ACCEPTANCE_GLOBAL_APPLY:-}" != "1" ]]; then
+  APPLY_RAN=0
+  cover_missed "apply 全局回收阶段（需 RECLAIM_ACCEPTANCE_GLOBAL_APPLY=1 显式确认）"
+  ev_log "NOT-COVERED: 未设 RECLAIM_ACCEPTANCE_GLOBAL_APPLY=1——跳过 apply 全局回收阶段"
+  ev_run 05-apply-skipped "$REPO_ROOT/devenv/devenv" --json reclaim-images || true
+  : > "$EV_DIR/05-apply.out"
+fi
+rc=0
+if (( APPLY_RAN )); then
+  ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
+else
+  rc=0
+fi
+if (( APPLY_RAN )); then
+  # apply 的退出码必须落在约定集合 {0, 4}——exit 2/3/6（参数/引擎/锁）或
+  # 未执行删除都要判失败（复核实测：apply rc 此前无任何断言，可完全没删也 PASS）
+  APPLY_RC_EXPECTED=0
+  [[ "$rc" == 0 || "$rc" == 4 ]] && APPLY_RC_EXPECTED=1
+  if (( APPLY_RC_EXPECTED )); then
+    pass "apply 退出码在约定集合 {0,4}（rc=$rc）"
+  else
+    fail "apply 退出码" "rc=$rc（期望 0 或 4——2/3/6 分别是参数/引擎/锁错误）"
+  fi
+  # apply 的终值事件必须如实反映模式与删除数
+  FINAL_LINE="$(tail -1 "$EV_DIR/05-apply.out" 2>/dev/null)"
+  FINAL_ACTION="$(printf '%s' "$FINAL_LINE" | jq -r '.action // empty' 2>/dev/null)"
+  [[ "$FINAL_ACTION" == "apply" ]] \
+    && pass "apply 终值 action=apply（未误报 dry-run）" \
+    || fail "apply action" "action=$FINAL_ACTION（期望 apply）"
+else
+  cover_missed "apply 退出码/终值协议断言（apply 未执行）"
+  cover_missed "正向删除断言（apply 未执行）"
+  cover_missed "apply 后镜像存活断言（apply 未执行）"
+fi
 # apply 允许 exit 0（全部删除成功）或 4（部分失败）；关键是分类语义
 applied_verdict() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/05-apply.out" | head -1; }
 applied_result() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.applied" and .id == $id) | .result' "$EV_DIR/05-apply.out" | head -1; }
 
-# 正向：scratch 被删除（无 fixture 时记 NOT-COVERED，不算失败也不算通过）
-if (( SCRATCH_SKIP_DELETE )); then
+# 正向：scratch 被删除（无 fixture / apply 未跑时记 NOT-COVERED）
+if (( ! APPLY_RAN )); then
+  ev_log "NOT-COVERED: 正向删除断言（apply 未执行）"
+elif (( SCRATCH_SKIP_DELETE )); then
   ev_log "NOT-COVERED: 正向删除断言（无超龄 fixture；共享引擎不关闭宽限期）"
-elif [[ -z "$(docker image inspect "sha256:$SCRATCH_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
-  pass "正向：dead 归属 scratch 镜像已被回收"
 else
-  fail "正向回收" "scratch 镜像仍存在（applied=$(applied_result "$SCRATCH_IMG")）"
+  SCRATCH_GONE="$(docker image inspect "sha256:$SCRATCH_IMG" --format '{{.Id}}' 2>/dev/null)"
+  SCRATCH_APPLIED="$(applied_result "$SCRATCH_IMG")"
+  if [[ -z "$SCRATCH_GONE" ]]; then
+    # 镜像确已消失——但还须证明是「被回收」而非「inspect 引擎错误导致的假象」
+    # （复核实测：末次 tag 摘除连带删除本体时曾被误报 kept）
+    if [[ "$SCRATCH_APPLIED" == "deleted" || "$SCRATCH_APPLIED" == "gone" ]]; then
+      cover_ok "正向删除（dead 归属超龄镜像确被回收）"
+      pass "正向：dead 归属 scratch 镜像已被回收（applied=$SCRATCH_APPLIED）"
+    else
+      fail "正向回收" "镜像已消失但未记为回收（applied=$SCRATCH_APPLIED——期望 deleted/gone）"
+    fi
+  else
+    fail "正向回收" "scratch 镜像仍存在（applied=$SCRATCH_APPLIED）"
+  fi
 fi
 # AC4：共享镜像仍在
 if [[ -n "$(docker image inspect "$A_WS_ID" --format '{{.Id}}' 2>/dev/null)" ]]; then
   pass "AC4 Windows 反例实证：B 消失后共享镜像未被回收（A 仍需要）"
 else
   fail "AC4 反例" "共享镜像 $A_WS_ID 被误删！"
+fi
+# AC3 镜像级：apply 后 undetermined-tag 镜像仍在（未被回收）
+if [[ -n "$UNDET_IMG" ]]; then
+  if [[ -n "$(docker image inspect "sha256:$UNDET_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
+    pass "AC3：undetermined-tag 镜像 apply 后仍在（未被回收）"
+  else
+    fail "AC3 survived" "undetermined-tag 镜像被回收（应判待确认保留）"
+  fi
 fi
 # AC5：容器/卷清单逐字节不变（不动容器/卷/数据）
 docker ps -aq | sort > "$EV_DIR/05-containers-after.txt"
@@ -394,12 +487,29 @@ fi
   echo "A_WS_ID: $A_WS_ID"
   echo "B_SUFFIX(dead): $B_SUFFIX"
   echo "scratch: sha256:$SCRATCH_IMG (wt-$SCRATCH_TAG_SUFFIX)"
+  echo "undet_img: sha256:$UNDET_IMG (wt-$UNDET_SUFFIX)"
+  echo "apply_ran: $APPLY_RAN"
   echo "failures: $FAILURES"
+  echo "covered: ${#COVERAGE_OK[@]} 项"
+  for c in ${COVERAGE_OK[@]+"${COVERAGE_OK[@]}"}; do echo "  - $c"; done
+  echo "uncovered: ${#COVERAGE_MISSED[@]} 项"
+  for c in ${COVERAGE_MISSED[@]+"${COVERAGE_MISSED[@]}"}; do echo "  - $c"; done
 } > "$EV_DIR/90-summary.txt"
 
+# 未覆盖项必须显式进入结果文件——只写日志 NOTE 后仍报 PASS 会让人误以为
+# 该维度已实证（复核实测：harness 多条路径可假通过）
 if (( FAILURES == 0 )); then
-  echo "RESULT=PASS" > "$EV_DIR/99-result.txt"
-  ev_log "验收通过（0 失败）"
+  if (( ${#COVERAGE_MISSED[@]} == 0 )); then
+    echo "RESULT=PASS" > "$EV_DIR/99-result.txt"
+    echo "COVERAGE=full" >> "$EV_DIR/99-result.txt"
+    ev_log "验收通过（0 失败，覆盖完整）"
+  else
+    echo "RESULT=PASS-PARTIAL" > "$EV_DIR/99-result.txt"
+    echo "COVERAGE=partial" >> "$EV_DIR/99-result.txt"
+    echo "UNCOVERED=${#COVERAGE_MISSED[@]}" >> "$EV_DIR/99-result.txt"
+    for c in ${COVERAGE_MISSED[@]+"${COVERAGE_MISSED[@]}"}; do echo "UNCOVERED_ITEM=$c" >> "$EV_DIR/99-result.txt"; done
+    ev_log "验收通过但覆盖不完整（未覆盖 ${#COVERAGE_MISSED[@]} 项，见 99-result.txt）"
+  fi
   exit 0
 else
   echo "RESULT=FAIL failures=$FAILURES" > "$EV_DIR/99-result.txt"

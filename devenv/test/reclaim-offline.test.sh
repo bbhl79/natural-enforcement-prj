@@ -118,6 +118,13 @@ for a in "$@"; do
   prev="$a"
 done
 
+# 全部 docker 调用统一记录（AC5 断言「无 prune/volume/network/容器删除」必须
+# 覆盖所有调用——只 grep rmi 分支的日志会让断言永真）
+{
+  printf '%s' "$cmd"
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$STATE/docker-calls.log"
 case "$cmd" in
   version)
     case "$fmt" in
@@ -131,6 +138,12 @@ case "$cmd" in
     sub="${refs[0]:-}"; refs=("${refs[@]:1}")
     case "$sub" in
       ls)
+        # MOCK_LS_FAIL：模拟引擎异常（枚举失败）——扫描必须 fail closed，
+        # 不能把失败当成「空候选」（复核实测：失败被掩盖成 candidates=0/exit 0）
+        if [[ "${MOCK_LS_FAIL:-}" == "1" ]]; then
+          echo "Error response from daemon: engine connection reset" >&2
+          exit 1
+        fi
         # 从原始参数提取过滤器（ls 的过滤器以 --filter x=y 或 x=y 形态出现）
         filter="$*"
         for f in "$STATE/images"/*; do
@@ -148,6 +161,12 @@ case "$cmd" in
           (( hit )) && jq -r '.Id' "$f"
         done ;;
       inspect)
+        # MOCK_INSPECT_ENGINE_FAIL：模拟引擎异常（连接重置）——与「确证 No such
+        # image」必须区分：前者 fail closed，后者才可跳过
+        if [[ "${MOCK_INSPECT_ENGINE_FAIL:-}" == "1" ]]; then
+          echo "Error response from daemon: engine connection reset" >&2
+          exit 1
+        fi
         if [[ -n "$fmt" ]]; then
           # --format 模式（复核 tag 集用）：单 ref
           ref="${refs[0]:-}"
@@ -224,7 +243,14 @@ case "$cmd" in
       for a in "$@"; do printf ' %s' "$a"; done
       printf '\n'
     } >> "$STATE/rmi-calls.log"
-    [[ "${MOCK_RMI_FAIL:-}" == "1" ]] && exit 1
+    # MOCK_RMI_FAIL=1：全部 rmi 失败（摘 tag 即失败）
+    # MOCK_RMI_FAIL=id：仅 rmi <ID> 失败（摘 tag 成功）——覆盖最后一步失败路径
+    if [[ "${MOCK_RMI_FAIL:-}" == "1" ]]; then exit 1; fi
+    if [[ "${MOCK_RMI_FAIL:-}" == "id" ]]; then
+      for ref in "$@"; do
+        [[ "$ref" == sha256:* ]] && exit 1
+      done
+    fi
     for ref in "$@"; do
       if [[ "$ref" != sha256:* ]]; then
         # tag 摘除：从命中镜像的 RepoTags 移除（多 tag 时仅摘 tag，不动本体）
@@ -426,10 +452,12 @@ scanundet="$(jq -r 'select(.event == "reclaim.scan") | .worktreeUndetermined' "$
   || fail "T1 registry-clean" "登记文件缺失"
 
 # AC5：与数据删除严格分离——dry-run 无任何 prune/容器或卷操作（除 rmi 扫描期本就没有）
-if grep -qE 'prune|volume|network rm|docker rm ' "$MOCK_DOCKER_STATE/rmi-calls.log" 2>/dev/null; then
-  fail "T1 AC5" "出现 prune/卷/网络操作"
+# 断言必须基于「全部 docker 调用」日志——只 grep rmi 分支的日志会让断言永真
+# （volume/network/prune/容器删除调用根本不进 rmi-calls.log；复核实测盲区）
+if grep -qE 'prune|volume|network rm|docker rm |rm -f' "$MOCK_DOCKER_STATE/docker-calls.log" 2>/dev/null; then
+  fail "T1 AC5" "出现 prune/卷/网络操作（docker-calls.log）"
 else
-  pass "T1 AC5：无 prune/容器/卷/网络操作"
+  pass "T1 AC5：无 prune/容器/卷/网络操作（全量 docker 调用日志核对）"
 fi
 
 # ---------------------------------------------------------------------------
@@ -784,6 +812,88 @@ if [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16" ]]; then
 else
   fail "T16b" "父镜像被删（有子镜像时不应删除）"
 fi
+
+
+# ---------------------------------------------------------------------------
+# T17 枚举失败 → fail closed（不得伪装成空候选/exit 0）——评审复现 T8F
+# ---------------------------------------------------------------------------
+OUT17="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_LS_FAIL=1 bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_image_ids >/dev/null 2>&1 && echo "scan-ok" || echo "scan-failed-rc$?"
+' _ "$MINI" 2>/dev/null)"
+[[ "$OUT17" == scan-failed-rc1 ]] \
+  && pass "T17 枚举失败 → fail closed（非空候选伪装）" \
+  || fail "T17" "out=$OUT17（期望 scan-failed-rc1）"
+OUT17B="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_LS_FAIL=1 bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  "$1/devenv/devenv" --json reclaim-images
+' _ "$MINI" 2>/dev/null || true)"
+RC17B="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_LS_FAIL=1 bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+[[ "$RC17B" == 3 ]] \
+  && pass "T17 命令级：枚举失败 → exit 3（非 0 成功）" \
+  || fail "T17b" "rc=$RC17B（期望 3——不得报告成功）"
+
+# ---------------------------------------------------------------------------
+# T18 inspect 引擎异常 → fail closed；确证 No such image → 跳过（失败二分）
+# ---------------------------------------------------------------------------
+OUT18="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT_ENGINE_FAIL=1 bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_image_ids >/dev/null 2>&1 || true
+' _ "$MINI" 2>/dev/null)"
+RC18="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT_ENGINE_FAIL=1 bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+[[ "$RC18" == 3 ]] \
+  && pass "T18 inspect 引擎异常 → exit 3 fail closed（不把无法确定当无引用）" \
+  || fail "T18" "rc=$RC18（期望 3）"
+
+# ---------------------------------------------------------------------------
+# T19 登记条目损坏 → fail closed；gitDir 消失但 root 尚存 → 待确认（非 dead）
+# ---------------------------------------------------------------------------
+REG_BROKEN="$REGISTRY/broken0001.json"
+printf '{ this is not json' > "$REG_BROKEN"
+RC19="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+[[ "$RC19" == 3 ]] \
+  && pass "T19 登记条目损坏 → exit 3 fail closed（不静默跳过丢 pin）" \
+  || fail "T19" "rc=$RC19（期望 3）"
+rm -f "$REG_BROKEN"
+# gitDir 消失但 root 尚存 → 待确认（其 root 内的状态绑定仍可能钉住镜像）
+ROOT_ALIVE="$SANDBOX/root-alive"; mkdir -p "$ROOT_ALIVE/.devenv-state"
+printf 'IMAGE_ID=sha256:%s\n' "$(h64 rootalive-img)" > "$ROOT_ALIVE/.devenv-state/workspace-image.env"
+mkreg 0badf001 "$SANDBOX/gone-gitdir-0badf001" "$ROOT_ALIVE"
+WT_TMP="$SANDBOX/wt-t19.tsv"
+OUT19="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_worktrees "$2" >/dev/null 2>&1
+' _ "$MINI" "$WT_TMP" 2>/dev/null)"
+V19="$(awk -F'\t' '$1 == "0badf001" {print $2}' "$WT_TMP" 2>/dev/null)"
+[[ "$V19" == "undetermined" ]] \
+  && pass "T19 gitDir 消失但 root 尚存 → 待确认（非 dead）" \
+  || fail "T19b" "status=$V19（期望 undetermined）"
+
+# ---------------------------------------------------------------------------
+# T20 live 状态文件不可读 → fail closed（不丢 pin）
+# ---------------------------------------------------------------------------
+ROOT_UNREAD="$SANDBOX/root-unread"; mkdir -p "$ROOT_UNREAD/.devenv-state"
+printf 'IMAGE_ID=sha256:%s\n' "$(h64 unread-img)" > "$ROOT_UNREAD/.devenv-state/workspace-image.env"
+chmod 000 "$ROOT_UNREAD/.devenv-state/workspace-image.env"
+mkdir -p "$ROOT_UNREAD/.gitdir"   # gitDir 存在 → 登记判 live → 状态绑定必被扫描
+mkreg 0badf002 "$ROOT_UNREAD/.gitdir" "$ROOT_UNREAD"
+RC20="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set +e; "$1/devenv/devenv" --json reclaim-images >/dev/null 2>&1; echo $?
+' _ "$MINI" 2>/dev/null)"
+chmod 644 "$ROOT_UNREAD/.devenv-state/workspace-image.env"
+[[ "$RC20" == 3 ]] \
+  && pass "T20 live 状态文件不可读 → exit 3 fail closed（不丢 pin）" \
+  || fail "T20" "rc=$RC20（期望 3）"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

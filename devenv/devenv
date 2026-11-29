@@ -1099,11 +1099,20 @@ cmd_reclaim_images() {
 
   docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
     || die 3 "引擎连接异常。排查：devenv doctor"
-  local ids
-  ids="$(reclaim_scan_image_ids)"
+  local ids idrc=0
+  ids="$(reclaim_scan_image_ids)" || idrc=$?
+  if (( idrc != 0 )); then
+    die 3 "候选镜像枚举失败（引擎异常/超时）——fail closed，不回收"
+  fi
   if [[ -z "$ids" ]]; then
     note "无可回收候选（范围内项目镜像为空）"
-    final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run
+    # action 如实反映本次模式：空候选时硬编码 dry-run 会让 --apply 被误报为
+    # 只读运行（复核实测：apply 全失败仍报 action=dry-run、exit 0）
+    if (( apply == 1 )); then
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=apply
+    else
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run
+    fi
     return 0
   fi
   # inspect 批量化（单批一次引擎往返；千级候选下逐镜像 inspect 分钟级，实测批量
@@ -1131,10 +1140,21 @@ cmd_reclaim_images() {
     else
       # 批量不完整/失败 → 本批降级逐镜像（失败的跳过——跳过即不回收，
       # 保守方向安全；下轮扫描自然再拾）
-      local sub=$(( idx ))
+      local sub=$(( idx )) ierr
       while (( sub < end )); do
         crc=0
-        ijson="$(reclaim_docker_timeout 30 docker image inspect "${idarr[$sub]}" 2>/dev/null | jq -r "$inspect_jq" 2>/dev/null)" || crc=$?
+        ierr="$(mktemp /tmp/ne-reclaim-iinspect.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-iinspect.%s' "$$")"
+        ijson="$(reclaim_docker_timeout 30 docker image inspect "${idarr[$sub]}" 2>"$ierr" | jq -r "$inspect_jq" 2>/dev/null)" || crc=$?
+        if (( crc != 0 )); then
+          # 失败二分：确证「镜像已不存在」（扫描窗口内被并发回收）→ 跳过（无钉住
+          # 证据缺口）；引擎异常/超时 → fail closed 整轮不删（静默跳过 = 把
+          # 「无法确定」当成「无引用」，复核实测 T8F 即此路径）
+          if ! grep -qiE 'no such image|not known|failed to find image' "$ierr" 2>/dev/null; then
+            rm -f "$ierr"
+            die 3 "候选镜像 inspect 失败（引擎异常/超时）——fail closed，不回收"
+          fi
+        fi
+        rm -f "$ierr"
         [[ -n "$ijson" ]] && printf '%s\n' "$ijson" >> "$work/images.tsv"
         sub=$(( sub + 1 ))
       done
@@ -1144,8 +1164,13 @@ cmd_reclaim_images() {
   [[ -s "$work/images.tsv" ]] || { note "候选镜像已全部消失（并发清理）"; final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run; return 0; }
 
   reclaim_scan_container_images > "$work/container-images.txt" || die 3 "容器引用扫描失败（引擎异常）——fail closed，不回收"
-  reclaim_scan_worktrees "$work/worktrees.tsv"
-  reclaim_scan_state_pins "$work/worktrees.tsv" > "$work/pins.txt"
+  # 登记核对 / 状态绑定扫描失败 → fail closed（登记损坏或状态文件不可读时，
+  # 其对应 worktree 的镜像 pin 会丢失——「无法确定」不能变成「没有引用」）
+  local wtrc=0 pinrc=0
+  reclaim_scan_worktrees "$work/worktrees.tsv" || wtrc=$?
+  (( wtrc != 0 )) && die 3 "worktree 登记核对失败（登记损坏或读取异常）——fail closed，不回收"
+  reclaim_scan_state_pins "$work/worktrees.tsv" > "$work/pins.txt" || pinrc=$?
+  (( pinrc != 0 )) && die 3 "状态绑定扫描失败（状态文件不可读/损坏）——fail closed，不回收"
 
   local candidates wt_live wt_dead wt_undet
   candidates="$(wc -l < "$work/images.tsv" | tr -d ' ')"
@@ -1158,9 +1183,14 @@ cmd_reclaim_images() {
   note "扫描：候选 ${candidates} 个镜像；worktree 登记 live=${wt_live} dead=${wt_dead} 待确认=${wt_undet}"
 
   # --- 分类 + 报告（单 awk 进程；keep > confirm > young > reclaim；宁多留勿误删）---
+  # 分类器失败必须走约定错误出口：set -e 下未守卫的命令失败会直接终止进程
+  # （绕过 die 3 的 stderr 错误路径、退出码非约定值）——显式守卫。
+  local cls_rc=0
   reclaim_classify "$work/images.tsv" "$work/pins.txt" "$work/worktrees.tsv" \
-    "$work/container-images.txt" "$(( min_age * 60 ))" "$min_age" "$(date +%s)" "$work"
-  [[ -f "$work/counts.env" ]] || die 3 "镜像分类失败（awk 执行异常）——fail closed，不回收"
+    "$work/container-images.txt" "$(( min_age * 60 ))" "$min_age" "$(date +%s)" "$work" || cls_rc=$?
+  if (( cls_rc != 0 )) || [[ ! -f "$work/counts.env" ]]; then
+    die 3 "镜像分类失败（awk 执行异常）——fail closed，不回收"
+  fi
   # counts.env 是本进程 awk 自写的 KEY=VALUE（非用户输入），source 加载安全
   local n_reclaim=0 n_keep=0 n_confirm=0 n_young=0 total_reclaim_size=0
   . "$work/counts.env"
@@ -1184,7 +1214,6 @@ cmd_reclaim_images() {
   # 删除前重扫容器引用快照（scan→apply 窗口内新建的容器也钉住；
   # 重扫失败 fail-closed——宁可整轮不删）；之后的并发创建由引擎 in-use 兜底
   if ! RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt" reclaim_scan_container_images > "$work/containers-apply.txt"; then
-    final failed 3 step="containers-rescan"
     die 3 "删除前容器引用复核扫描失败（引擎异常）——fail closed，本轮不执行删除"
   fi
   export RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt"

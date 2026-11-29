@@ -66,12 +66,28 @@ worktree_register() {
 # 排除：上游镜像（非 ne 前缀）、ne-lockgen:tmp（无前缀且自建自清）、构建中间层
 # （无产物 label）。
 reclaim_scan_image_ids() {
-  {
-    docker image ls -a --no-trunc --filter "reference=${RECLAIM_PROJECT_PREFIX}*" --format '{{.ID}}' 2>/dev/null
-    docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}}' 2>/dev/null
-    docker image ls -a --no-trunc --filter 'label=devenv.tools.input-hash' --format '{{.ID}}' 2>/dev/null
-    docker image ls -a --no-trunc --filter 'label=devenv.playwright.image' --format '{{.ID}}' 2>/dev/null
-  } | awk 'NF && /^sha256:[0-9a-f]+$/' | sort -u
+  # 枚举失败必须 fail closed：失败被掩盖成「空候选」会让命令报告成功且零删除，
+  # 而真实情况是「无法确定」——语义完全不同（复核实测：四次 ls 的失败被
+  # 末尾 sort 吞掉）。任一次 ls 失败即 return 1。
+  local out rc=0 filter
+  out="$(mktemp /tmp/ne-reclaim-ids.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-ids.%s' "$$")"
+  : > "$out"
+  for filter in \
+    "reference=${RECLAIM_PROJECT_PREFIX}*" \
+    'label=devenv.snapshot.hash' \
+    'label=devenv.tools.input-hash' \
+    'label=devenv.playwright.image'; do
+    rc=0
+    reclaim_docker_timeout 60 docker image ls -a --no-trunc --filter "$filter" --format '{{.ID}}' 2>/dev/null >> "$out" || rc=$?
+    if (( rc != 0 )); then
+      rm -f "$out"
+      return 1
+    fi
+  done
+  awk 'NF && /^sha256:[0-9a-f]+$/' "$out" | sort -u
+  local prc=$?
+  rm -f "$out"
+  return "$prc"
 }
 
 # 全部容器（含已停止）引用的 image ID 集合（stdout 去重）。
@@ -138,14 +154,29 @@ reclaim_scan_worktrees() { # $1=输出文件
   local -a entries=("$root"/*.json)
   shopt -u nullglob
   for entry in ${entries[@]+"${entries[@]}"}; do
+    # 登记条目损坏 → fail closed（静默跳过会让该条目的存活 root 失去 pin，
+    # 仍存活的镜像被判「无引用」→ 误删。这是无法确定，不是「没有引用」）
+    if ! jq -e . "$entry" >/dev/null 2>&1; then
+      printf '登记册条目无法解析（JSON 损坏）——fail closed，不回收：%s\n' "$entry" >&2
+      return 1
+    fi
     suffix="$(jq -r '.suffix // empty' "$entry" 2>/dev/null)"
     gd="$(jq -r '.gitDir // empty' "$entry" 2>/dev/null)"
     rt="$(jq -r '.worktreeRoot // empty' "$entry" 2>/dev/null)"
-    [[ "$suffix" =~ ^[0-9a-f]{8}$ && -n "$gd" ]] || continue
+    if [[ ! "$suffix" =~ ^[0-9a-f]{8}$ || -z "$gd" ]]; then
+      printf '登记册条目字段不完整（suffix/gitDir 缺失或非法）——fail closed，不回收：%s\n' "$entry" >&2
+      return 1
+    fi
     # 存活判定（ADR）：gitDir 消失 = git 层面确定死亡；gitDir 在而 root 缺失 =
     # 登记与目录不一致且无法确定 → 待确认
     if [[ ! -e "$gd" ]]; then
-      status="dead"
+      # gitDir 消失但 root 目录尚存 → 可能是 git 元数据损坏/半删除——无法确定，
+      # 不能判「确定死亡」（其 root 内的状态绑定仍可能钉住镜像）
+      if [[ -n "$rt" && -d "$rt" ]]; then
+        status="undetermined"
+      else
+        status="dead"
+      fi
     elif [[ -n "$rt" && ! -d "$rt" ]]; then
       status="undetermined"
     else
@@ -179,21 +210,47 @@ reclaim_scan_worktrees() { # $1=输出文件
 # （E2E_IMAGE_ID）、e2e-runs/*.json 中 status=running/aborted 的 run 绑定。
 # 只读解析（awk/jq），绝不 source 状态文件——损坏/手改的状态文件不构成执行面。
 reclaim_scan_state_pins() { # $1=worktrees.tsv（stdout pins）
-  local line suffix status rt gd origin st f eid rid rstatus
+  local line suffix status rt gd origin st f eid rid rstatus ws_ids
   while IFS=$'\t' read -r suffix status rt gd origin; do
     [[ "$status" == "live" && -n "$rt" ]] || continue
     st="$rt/.devenv-state"
     [[ -d "$st" ]] || continue
     f="$st/workspace-image.env"
     if [[ -f "$f" ]]; then
-      for eid in $(awk -F= '/^(IMAGE_ID|TOOLS_IMAGE_ID)=/{print $2}' "$f" 2>/dev/null); do
+      # 状态文件存在却读不出内容（权限/损坏）→ 无法核实 → fail closed
+      # （静默跳过 = 丢失该 worktree 的镜像 pin = 共享镜像被误判无主，
+      #  正是 AC4 要防的路径）
+      if [[ ! -r "$f" ]]; then
+        printf 'live worktree 状态文件不可读——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
+      ws_ids="$(awk -F= '/^(IMAGE_ID|TOOLS_IMAGE_ID)=/{print $2}' "$f" 2>/dev/null)" || {
+        printf 'live worktree 状态文件解析失败——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      }
+      if [[ -z "$ws_ids" ]] && [[ -s "$f" ]]; then
+        printf 'live worktree 状态文件无可识别镜像 ID——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
+      for eid in $ws_ids; do
         [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
           && printf '%s\t%s\n' "$eid" "state:${suffix}:workspace-image.env"
       done
     fi
     f="$st/e2e-image.env"
     if [[ -f "$f" ]]; then
-      eid="$(awk -F= '/^E2E_IMAGE_ID=/{print $2}' "$f" 2>/dev/null | tail -1)"
+      if [[ ! -r "$f" ]]; then
+        printf 'live worktree 状态文件不可读——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
+      eid="$(awk -F= '/^E2E_IMAGE_ID=/{print $2}' "$f" 2>/dev/null | tail -1)" || {
+        printf 'live worktree 状态文件解析失败——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      }
+      if [[ -z "$eid" ]] && [[ -s "$f" ]]; then
+        printf 'live worktree 状态文件无可识别镜像 ID——fail closed，不回收：%s\n' "$f" >&2
+        return 1
+      fi
       [[ "$eid" =~ ^sha256:[0-9a-f]{64}$ ]] \
         && printf '%s\t%s\n' "$eid" "state:${suffix}:e2e-image.env"
     fi
