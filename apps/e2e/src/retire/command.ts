@@ -12,8 +12,8 @@
 import type { DefectRecord } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
-import { defectJsonRel, loadTree, readIfExists, type DefectTree } from '../tree.js'
-import { refuseParseErrors, sha256 } from '../util.js'
+import { loadTree, type DefectTree } from '../tree.js'
+import { recordBindingSha, refuseIdIntegrity, refuseParseErrors } from '../util.js'
 import { z } from 'zod'
 
 const RetirePayloadSchema = z.strictObject({
@@ -52,6 +52,10 @@ export function cmdRetire(args: string[], root: string, sink: OpSink, readStdin:
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）：文件名 ↔ record.id 失配/撞号时按 id 寻址会写到
+  // 别的文件（静默覆盖真记录）——事实源损坏，拒绝落账。
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${id}（defects/ 下无对应 JSON）`)
   const r = loaded.record
@@ -59,9 +63,10 @@ export function cmdRetire(args: string[], root: string, sink: OpSink, readStdin:
 
   // 记录绑定（可选）：写锁采集与引擎重核之间记录被改 → 拒绝
   if (p.recordSha !== undefined) {
-    const currentSha = sha256(readIfExists(tree, defectJsonRel(id)) ?? '')
-    if (currentSha !== p.recordSha) {
-      return end(sink, 'error', 8, '缺陷记录在退役采集后被改动（sha256 不符）——重跑 retire')
+    // 目标文件缺失 → 判**不符**（review2 P2(d)）：旧实现退化为 sha256("") 恒真
+    const currentSha = recordBindingSha(tree, loaded.file)
+    if (currentSha === null || currentSha !== p.recordSha) {
+      return end(sink, 'error', 8, '缺陷记录在退役采集后被改动或缺失（sha256 不符）——重跑 retire')
     }
   }
 
@@ -77,12 +82,12 @@ export function cmdRetire(args: string[], root: string, sink: OpSink, readStdin:
     status: 'retired',
     retirement: { at: p.at, by: p.by, reason: p.reason, ...(p.issue === undefined ? {} : { issue: p.issue }) },
   }
-  emit(sink, { op: 'W', path: defectJsonRel(id), content: `${JSON.stringify(newRecord, null, 2)}\n` })
+  emit(sink, { op: 'W', path: loaded.file, content: `${JSON.stringify(newRecord, null, 2)}\n` })
 
   // 派生缓存同事务重建（用例已删 → specPath=null）
   const withRetired: DefectTree = {
     ...tree,
-    defects: new Map([...tree.defects, [id, { file: defectJsonRel(id), record: newRecord }]]),
+    defects: new Map([...tree.defects, [id, { file: loaded.file, record: newRecord }]]),
     reproSpecs: new Map([...tree.reproSpecs].filter(([k]) => k !== id)),
     draftSpecs: new Map([...tree.draftSpecs].filter(([k]) => k !== id)),
   }

@@ -250,6 +250,22 @@ describe('防降级校验器：注解纪律（annotation）', () => {
     expect(verifyTree(loadTree(root)).some((x) => x.rule === 'annotation' && x.detail.includes('草稿不得启用'))).toBe(true)
   })
 
+  it('graduation.specPath ≠ 唯一用例路径 → index:spec-path 违规（review2 P4：重排后残留旧名）', () => {
+    const root = tempTree()
+    // 重排后的症状：用例文件已改名为 def-0002.spec.ts，记录里的 specPath 还指着
+    // 旧名 def-0003.spec.ts（重排只改大写 id 时就会这样）——判定器按 specPath 归属
+    // → 签名永不匹配 + missingCases 永久假红，而 verify 却绿着。
+    const r = graduatedRecord('DEF-0002') as Record<string, unknown>
+    const g = { ...(r.graduation as Record<string, unknown>) }
+    g.specPath = 'tests/repro/def-0003.spec.ts'
+    r.graduation = g
+    put(root, 'defects/DEF-0002.json', JSON.stringify(r))
+    put(root, 'replay/DEF-0002.mjs', 'process.exit(0)\n')
+    put(root, 'tests/repro/def-0002.spec.ts', graduatedSpec('DEF-0002'))
+    const vs = verifyTree(loadTree(root))
+    expect(vs.some((x) => x.rule === 'index:spec-path' && x.detail.includes('def-0003.spec.ts'))).toBe(true)
+  })
+
   it('expected-fail graduated 缺失败签名 → annotation 违规（签名背书）', () => {
     const root = tempTree()
     const r = graduatedRecord('DEF-0001') as Record<string, unknown>
@@ -301,18 +317,25 @@ describe('防降级校验器：编号纪律（numbering）', () => {
     expect(vs.some((x) => x.rule === 'numbering:hole' && x.detail.includes('DEF-0002'))).toBe(true)
   })
 
-  it('撞号（两个文件同编号）→ numbering:duplicate 违规', () => {
+  it('撞号（不同文件名、相同 record.id）→ numbering:duplicate + index:id-mismatch（review2 P2：旧断言把盲区固化成「必须为空」）', () => {
     const root = tempTree()
-    // 文件名集合查重：DEF-0001.json 只能有一个文件，但 record.id 撞号由
-    // 文件名不同而 record.id 相同触发——loadTree 按 id 去重，文件名集合仍含两个
+    // 文件名集合查重看不见「不同文件名、同一 record.id」——按 record.id 查重才看得见；
+    // 且该文件名的 record.id 与文件名失配 → 事实源损坏（编号的锚是文件名）。
     put(root, 'defects/DEF-0001.json', JSON.stringify(reportedRecord('DEF-0001')))
     put(root, 'defects/DEF-0002.json', JSON.stringify({ ...reportedRecord('DEF-0002'), id: 'DEF-0001' }))
     put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
     const vs = verifyTree(loadTree(root))
-    // 文件名 0001/0002 无重复；但 record.id 撞号 → loadTree 去重后只剩一条，
-    // 编号连续性按文件名集合判：0001,0002 连续 → 无 hole。撞号在 renumber 收敛。
-    // 此处断言：树仍可校验（不崩溃），且 record.id 与文件名失配由索引/状态检查兜底
-    expect(vs.filter((x) => x.rule === 'numbering:duplicate')).toEqual([])
+    expect(vs.some((x) => x.rule === 'numbering:duplicate' && x.detail.includes('DEF-0001'))).toBe(true)
+    expect(vs.some((x) => x.rule === 'index:id-mismatch' && x.detail.includes('defects/DEF-0002.json'))).toBe(true)
+  })
+
+  it('文件名编号 ≠ record.id（无撞号）→ index:id-mismatch 违规（编号以文件名为锚）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', JSON.stringify(reportedRecord('DEF-0001')))
+    put(root, 'defects/DEF-0002.json', JSON.stringify({ ...reportedRecord('DEF-0002'), id: 'DEF-0009' }))
+    put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
+    const vs = verifyTree(loadTree(root))
+    expect(vs.some((x) => x.rule === 'index:id-mismatch' && x.detail.includes('DEF-0009'))).toBe(true)
   })
 })
 

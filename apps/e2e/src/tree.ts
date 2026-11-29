@@ -13,10 +13,40 @@ export interface LoadedDefect {
   record: DefectRecord
 }
 
+/**
+ * 文件名编号 ↔ record.id 失配（事实源损坏；review2 P2）。
+ * file   违规文件（相对 root）
+ * fileId 文件名隐含的 id（DEF-NNNN）
+ * recordId 记录内的 id（与 fileId 不符）
+ */
+export interface IdMismatch {
+  file: string
+  fileId: string
+  recordId: string
+}
+
+/**
+ * 同一 record.id 出现在多个缺陷文件（撞号；review2 P2）。
+ * id    撞号的 record.id
+ * files 涉及的全部文件（**双方都保留**——不静默吞掉任何一方）
+ */
+export interface DuplicateId {
+  id: string
+  files: string[]
+}
+
 export interface DefectTree {
   root: string
+  /**
+   * record.id → 记录（**先读先得**：撞号时不覆盖先读到的记录——review2 P2；
+   * 撞号双方见 duplicateIds）。
+   */
   defects: Map<string, LoadedDefect>
   defectFiles: string[] // defects/ 下全部 .json 文件名（含解析失败的，供报错定位）
+  /** 文件名编号 ↔ record.id 失配的全部文件（事实源损坏；保留全部供报告） */
+  idMismatches: IdMismatch[]
+  /** record.id 撞号（双方文件都列出） */
+  duplicateIds: DuplicateId[]
   replayScripts: Set<string> // replay/DEF-NNNN.mjs 文件名
   reproSpecs: Map<string, string[]> // tests/repro/def-NNNN.spec.ts（相对 root）
   draftSpecs: Map<string, string[]> // tests/repro/_drafts/def-NNNN.draft.spec.ts
@@ -60,9 +90,17 @@ function collectSpecFiles(dir: string, relBase: string, out: string[]): void {
   }
 }
 
+/** 文件名锚 id：defects/DEF-NNNN.json → DEF-NNNN；非该形态 → null（事实源损坏） */
+function fileIdOf(file: string): string | null {
+  const m = /^DEF-(\d{4})\.json$/.exec(file)
+  return m?.[1] !== undefined ? `DEF-${m[1]}` : null
+}
+
 export function loadTree(root: string): DefectTree {
   const defects = new Map<string, LoadedDefect>()
   const parseErrors: { file: string; error: string }[] = []
+  const idMismatches: IdMismatch[] = []
+  const duplicateIds: DuplicateId[] = []
   const defectFiles = listFiles(join(root, 'defects'), '.json')
   for (const f of defectFiles) {
     const rel = `defects/${f}`
@@ -71,8 +109,22 @@ export function loadTree(root: string): DefectTree {
       parseErrors.push({ file: rel, error: parsed.error })
       continue
     }
-    // 同号文件（撞号）由校验器报 numbering:duplicate（#116）；这里后读覆盖先读，
-    // 保证查询命令不至于崩溃。
+    // 文件名编号 ↔ record.id 强制绑定（review2 P2）：编号的**唯一锚是文件名**，
+    // 记录内 id 与文件名不一致 = 事实源损坏——不得「以 record.id 为准」静默吞掉
+    // 另一个文件里的真记录（旧实现按 id 覆盖 Map，后者被前者吃掉）。
+    const fileId = fileIdOf(f)
+    if (fileId !== parsed.record.id) {
+      idMismatches.push({ file: rel, fileId: fileId ?? '(文件名非 DEF-NNNN.json)', recordId: parsed.record.id })
+    }
+    // 撞号（不同文件名、同一 record.id）：**先读先得**——不覆盖先读到的记录；
+    // 双方文件都留档（duplicateIds），供校验器报 numbering:duplicate。
+    const prev = defects.get(parsed.record.id)
+    if (prev !== undefined) {
+      const dup = duplicateIds.find((d) => d.id === parsed.record.id)
+      if (dup) dup.files.push(rel)
+      else duplicateIds.push({ id: parsed.record.id, files: [prev.file, rel] })
+      continue
+    }
     defects.set(parsed.record.id, { file: rel, record: parsed.record })
   }
 
@@ -104,7 +156,18 @@ export function loadTree(root: string): DefectTree {
   collectSpecFiles(join(root, 'tests/repro'), 'tests/repro', allSpecs)
   const unexpectedSpecFiles = allSpecs.filter((rel) => !EXPECTED_SPEC_RE.test(rel)).sort()
 
-  return { root, defects, defectFiles, replayScripts, reproSpecs, draftSpecs, unexpectedSpecFiles, parseErrors }
+  return {
+    root,
+    defects,
+    defectFiles,
+    idMismatches,
+    duplicateIds,
+    replayScripts,
+    reproSpecs,
+    draftSpecs,
+    unexpectedSpecFiles,
+    parseErrors,
+  }
 }
 
 export function readIfExists(tree: DefectTree, relPath: string): string | undefined {

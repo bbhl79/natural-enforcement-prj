@@ -12,6 +12,7 @@ import {
   replayRel,
   specRel,
 } from './tree.js'
+import { recordBindingSha } from './util.js'
 
 const temps: string[] = []
 function tempTree(): string {
@@ -172,5 +173,56 @@ describe('意外用例面（review 整改 R2：索引层不可被静默绕过）
     put(root, 'tests/repro/random.spec.jsx', 'test("x", () => {})\n')
     const tree = loadTree(root)
     expect(tree.unexpectedSpecFiles).toEqual(['tests/repro/random.spec.jsx'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// review2 P2：文件名编号 ↔ record.id 强制绑定（编号的锚是文件名，不是记录里的 id）
+// ---------------------------------------------------------------------------
+describe('编号绑定（review2 P2：文件名 ↔ record.id）', () => {
+  it('文件名编号 ≠ record.id → 记为失配（事实源损坏），文件仍装载不丢', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reported('DEF-0001'))
+    put(root, 'defects/DEF-0002.json', reported('DEF-0007')) // 文件名 0002，记录写 0007
+    const tree = loadTree(root)
+    expect(tree.idMismatches).toEqual([{ file: 'defects/DEF-0002.json', fileId: 'DEF-0002', recordId: 'DEF-0007' }])
+    // 记录仍装载（不静默丢弃）——但按 id 寻址不再可信 → 命令面据实源损坏拒绝
+    expect(tree.defects.has('DEF-0007')).toBe(true)
+    expect(tree.defects.get('DEF-0007')?.file).toBe('defects/DEF-0002.json')
+  })
+
+  it('多个文件同时失配 → 全部保留（报告不吞掉任何一方）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reported('DEF-0009'))
+    put(root, 'defects/DEF-0002.json', reported('DEF-0008'))
+    const tree = loadTree(root)
+    expect(tree.idMismatches.map((m) => m.file)).toEqual(['defects/DEF-0001.json', 'defects/DEF-0002.json'])
+  })
+
+  it('不同文件名、同一 record.id → 撞号双方都留档，Map 先读先得（不覆盖真记录）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reported('DEF-0001'))
+    put(root, 'defects/DEF-0002.json', reported('DEF-0001')) // 撞号
+    const tree = loadTree(root)
+    expect(tree.duplicateIds).toEqual([{ id: 'DEF-0001', files: ['defects/DEF-0001.json', 'defects/DEF-0002.json'] }])
+    // 先读先得：真记录（DEF-0001.json）不被 DEF-0002.json 覆盖
+    expect(tree.defects.get('DEF-0001')?.file).toBe('defects/DEF-0001.json')
+  })
+
+  it('正常树 → 无失配、无撞号', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reported('DEF-0001'))
+    put(root, 'defects/DEF-0002.json', reported('DEF-0002'))
+    const tree = loadTree(root)
+    expect(tree.idMismatches).toEqual([])
+    expect(tree.duplicateIds).toEqual([])
+  })
+
+  it('绑定哈希：目标文件缺失 → null（不得退化成 sha256("") 恒真）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', reported('DEF-0001'))
+    const tree = loadTree(root)
+    expect(recordBindingSha(tree, 'defects/DEF-0001.json')).toMatch(/^[0-9a-f]{64}$/)
+    expect(recordBindingSha(tree, 'defects/DEF-9999.json')).toBeNull()
   })
 })

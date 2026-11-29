@@ -147,6 +147,28 @@ describe('retire：拒绝路径', () => {
     expect(r.code).toBe(10)
   })
 
+  it('撞号（不同文件名、同一 record.id）→ END error 10 + 零落盘（不得覆盖真记录；review2 P2）', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    // DEF-0002.json 里写的是 DEF-0001 —— 按 id 寻址会落到别的文件（覆盖真 DEF-0001.json）
+    put(root, 'defects/DEF-0002.json', JSON.stringify(graduatedRecord('DEF-0001')))
+    const r = run(root, ['retire', 'DEF-0001'], PAYLOAD)
+    expect(r.code).toBe(10)
+    expect(endFields(r.protocol)[3]).toContain('撞号')
+    expect(ops(r.protocol)).toEqual([]) // 零落盘：真 DEF-0001.json 不被覆盖
+  })
+
+  it('文件名编号 ≠ record.id → END error 10 + 零落盘（事实源损坏；review2 P2）', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    // DEF-0002.json 内写 DEF-0009 —— 编号的锚是文件名，失配即事实源损坏
+    put(root, 'defects/DEF-0002.json', JSON.stringify(graduatedRecord('DEF-0009')))
+    const r = run(root, ['retire', 'DEF-0001'], PAYLOAD)
+    expect(r.code).toBe(10)
+    expect(endFields(r.protocol)[3]).toContain('失配')
+    expect(ops(r.protocol)).toEqual([])
+  })
+
   it('记录绑定哈希不符 → END error 8（零落盘）', () => {
     const root = tempTree()
     seedGraduated(root, 'DEF-0001')

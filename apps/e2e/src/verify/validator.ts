@@ -20,6 +20,7 @@
 // 本模块是**纯函数**：零基础设施、零副作用——mkdtemp 临时树即可单测。
 import { minGateAttempts, MECHANICAL_ENGINES, type DefectRecord } from '../defect/schema.js'
 import { countFailLines, headerDefectId } from '../graduate/transcribe.js'
+import { normalizeSpecPath } from '../signature/rebase.js'
 import { readIfExists, type DefectTree } from '../tree.js'
 
 export interface Violation {
@@ -76,6 +77,20 @@ export function verifyTree(tree: DefectTree): Violation[] {
     if (!seen.has(n)) push('numbering:hole', `DEF-${String(n).padStart(4, '0')} 缺号（连续无洞是审计底线）`)
   }
 
+  // numbering:duplicate（review2 P2）：**record.id** 撞号——不同文件名持有同一 id。
+  // 文件名查重看不见它（文件名天然唯一），旧实现按 id 覆盖 Map 还会静默吞掉真记录。
+  for (const d of tree.duplicateIds) {
+    push('numbering:duplicate', `${d.id} 出现在多个缺陷文件（record.id 撞号）：${d.files.join(' + ')}`)
+  }
+
+  // index:id-mismatch（review2 P2）：编号的锚是文件名——文件名编号必须 == record.id。
+  for (const m of tree.idMismatches) {
+    push(
+      'index:id-mismatch',
+      `${m.file}: 文件名编号 ${m.fileId} ≠ record.id ${m.recordId}（编号以文件名为锚——按 id 寻址会写到别的文件）`,
+    )
+  }
+
   // 逐缺陷：status / gate / replay / transcribe / index / annotation
   for (const { record: d } of tree.defects.values()) {
     for (const e of invariantErrors(d)) push('status', `${d.id}: ${e}`)
@@ -100,6 +115,17 @@ export function verifyTree(tree: DefectTree): Violation[] {
       if (specs.length === 0) push('index', `${d.id}: ${d.status} 缺 tests/repro/def-*.spec.ts（降级或丢失）`)
       if (specs.length > 1) push('index', `${d.id}: 复现用例多于一个（${specs.join(', ')}）`)
       if (drafts.length > 0) push('index', `${d.id}: 已毕业仍残留草稿（${drafts.join(', ')}）`)
+      // index:spec-path（review2 P4）：graduation.specPath 必须就是**唯一**用例路径。
+      // 重排（renumber）改了用例文件名却不改 specPath → 判定器按 specPath 归属，
+      // 签名永不匹配 + missingCases 永久假红（verify 却绿）。
+      const specPath = d.graduation?.specPath
+      const only = specs.length === 1 ? specs[0] : undefined
+      if (specPath !== undefined && only !== undefined && normalizeSpecPath(specPath) !== normalizeSpecPath(only)) {
+        push(
+          'index:spec-path',
+          `${d.id}: graduation.specPath=${specPath} ≠ 唯一用例路径 ${only}（用例改名/重排后须同步改写）`,
+        )
+      }
     } else if (d.status === 'reported') {
       if (specs.length > 0) push('index', `${d.id}: reported 状态出现正式用例（毕业是唯一合法写入路径）`)
     } else if (d.status === 'retired') {
