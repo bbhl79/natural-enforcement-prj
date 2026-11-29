@@ -196,6 +196,10 @@ describe('草稿区与转正', () => {
     expect(countFailLines(draft)).toBe(0) // 锚行是注释态，不算启用
     expect(headerDefectId(draft)).toBe('DEF-0002')
   })
+  it('锚行必须在占位断言之前（test.fail() 调用时生效——#117 ci117-final regression-fail 实证）', () => {
+    const draft = transcribeDraft(agentSession)
+    expect(draft.indexOf(DRAFT_FAIL_MARKER)).toBeLessThan(draft.indexOf(PLACEHOLDER_ASSERT))
+  })
   it('占位断言未替换 → 拒绝转正', () => {
     expect(activateDraft(transcribeDraft(agentSession), true).ok).toBe(false)
   })
