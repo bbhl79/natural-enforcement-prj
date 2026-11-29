@@ -95,8 +95,18 @@ e2e_verify_removed_path() { # <被删路径> → 0 合法 / 1 违规（stderr �
       id=""
     fi
     if [[ -n "$id" ]]; then
+      local rec="$REPO_ROOT/apps/e2e/defects/$id.json"
       # jq 读状态（不用 grep -P；jq 是白名单宿主工具）
-      st="$(jq -r '.status // empty' "$REPO_ROOT/apps/e2e/defects/$id.json" 2>/dev/null || true)"
+      st="$(jq -r '.status // empty' "$rec" 2>/dev/null || true)"
+      # id 对应核对（review2 P16）：被删用例 def-NNNN.spec.ts 必须对应**同号**且
+      # 文件名与 record.id 一致的退役记录（编号锚=文件名，见 review2 P2）——
+      # 否则「退役」只是同名巧合，不是这条用例的退役。
+      local rec_id
+      rec_id="$(jq -r '.id // empty' "$rec" 2>/dev/null || true)"
+      if [[ "$rec_id" != "$id" ]]; then
+        printf '[devenv] ERROR: [diff] 复现用例被删除/移出：%s（须伴随 retire %s；退役记录 id 不符：%s）\n' "$path" "$id" "${rec_id:-无记录}" >&2
+        return 1
+      fi
       if [[ "$st" != "retired" ]]; then
         printf '[devenv] ERROR: [diff] 复现用例被删除/移出：%s（须伴随 retire %s；当前状态=%s）\n' "$path" "$id" "${st:-无记录}" >&2
         return 1

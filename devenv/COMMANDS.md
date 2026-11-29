@@ -18,7 +18,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 预取镜像锁中的上游镜像（分阶段、有进度/超时、可中断续跑；机器级拉取锁） | `devenv prefetch` | 0 或 3/4/5/6 |
 | 固定快照构建工具镜像 + 安装依赖 + turbo build（幂等；构建前跑供应链静态门禁；记录快照哈希与不可变镜像标识） | `devenv build [--lockgen]` | 0 或 3/4/6 |
 | 启动 db/redis/rustfs → 迁移幂等应用 → api/worker，等待真实健康终态（幂等） | `devenv up` | 0 或 3/4/5/6 |
-| 停止（连带清掉不在 compose 文件中的本项目容器；--volumes 再清数据卷；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes]` | 0 或 3/6 |
+| 停止（连带清掉不在 compose 文件中的本项目容器；--volumes 再清数据卷——**命名卷含全部 per-run 库，钉住 run 的取证数据环境随之消失**：有钉住（或登记册不可判定）时先 WARN 再拒绝，须显式 `--force`/`--ignore-pins`；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes] [--force\|--ignore-pins]` | 0 或 2/3/4/6 |
 | 重启 | `devenv restart [svc...]` | 0 或 3/6 |
 | 启动前端并发布宿主端口（零端口不变量的唯一例外；省略 --port 由引擎运行时分配空闲端口并回读实际端口进终值/status，--port N 显式固定发布；up 与 --down 路径均持栈排他锁） | `devenv web [--port N] [--down]` | 0 或 2/3/4/5/6 |
 | 容器状态（人读表含发布端口） | `devenv ps [-a]` | 0 或 3 |
@@ -976,6 +976,9 @@ hint/runs[]`）。脚本原始输出与人类诊断走 **stderr**，结果流纯
 - 编号：`defect next-id` 同口径（本地 max+1，`--remote` 经 `devenv gh` 叠读远端 best-effort，
   失败只 WARN 回退本地）；登记阶段重核编号/脚本位占用，被占用 → exit 8 要求重跑。
 - **不自动 commit**：记录与脚本需要同一 commit 入库（由实施者/PR 落）。
+- **登记前置（review2 P8）**：任一轮**必需**证据导出失败（`e2e_export_artifacts` 非零）
+  → 登记前置不成立 → **零登记**（缺陷记录/脚本零落盘）+ exit 4。旧口径只 WARN、登记照走、
+  终值 `registered=true` + exit 0（登记了却拿不到证据 URI）。
 
 ### 引擎桥与三段式
 
@@ -1020,8 +1023,9 @@ registered/recordPath/replayPath/remoteNumbering/gate{…}/runs[]/reason/hint`�
   产物按同一窗口老化清理。
 
 **删除双条件（宁漏勿误）**：资源被删当且仅当 ① 带 e2e 专属前缀（`e2e_` 库 / `e2e-` bucket /
-`e2e-…-evidence-processing` 队列）**且与 run id 派生名一致**（防篡改记录指向开发资源），
-② 有 run 登记册记录。缺一不删只 WARN。孤儿扫描枚举引擎内 e2e 前缀资源（库/bucket/队列）
+`e2e-…-evidence-processing` 队列）**且与 run id 派生名一致**（db/bucket/queue/**project/
+network**——network 须等于 `${PROJECT}-e2e-<rid>-net`，防篡改记录指向开发资源或开发栈
+网络，见 review2 P9），② 有 run 登记册记录。缺一不删只 WARN。孤儿扫描枚举引擎内 e2e 前缀资源（库/bucket/队列）
 + 产物目录，**无登记册记录 → WARN 不删**。最坏情况：开发库 `natural_enforcement_dev` /
 开发 bucket `ne-dev-evidence` 无 e2e 前缀，**永不进候选集**（离线 R2/R3 实证）。
 
@@ -1034,8 +1038,11 @@ registered/recordPath/replayPath/remoteNumbering/gate{…}/runs[]/reason/hint`�
   run 同样默认钉住（取证现场可能含部分证据）。
 - **解钉**（`e2e unpin`）：① 发现全部过门禁登记——缺陷记录 evidence URI / gate.keySpaces /
   gate.rounds 关联本 run 且 gate 实测达标（`allFailed` + attempts ≥ 1，状态 reported/
-  graduated/fixed/retired）；有失败发现但无已登记关联 → exit 8（先 report 或显式放弃）。
-  ② `--abandon --reason R` 显式放弃（记原因，总是可用）。绿跑无发现可直接解钉。
+  graduated/fixed/retired）；**「全部登记」必须可证明**：发现数（run.json
+  `stats.unexpected`）≤ 已登记缺陷数，否则 exit 8（旧口径只要有一条登记就放行，发现数
+  多于登记数只 WARN）；run.json 缺失/损坏 → **不可判定** → 保持钉住（不得以「无发现」
+  解钉）。② `--abandon --reason R` 显式放弃（记原因，总是可用——证据不可判定时的唯一
+  出口）。绿跑（run.json 完好且无失败发现）可直接解钉。
   解钉后数据+产物**转入保留窗口**（非立即删除；`updatedAt` 重置起算）。
 - **续钉**（`e2e pin --reason R`）：超期复核出口之一；保留原始 `since`（总时长可见），
   `expires` 顺延，原因入 history。已回收 run 拒绝（exit 8）。
@@ -1311,28 +1318,37 @@ recordPath/reason/hint`）；人类摘要走 stderr。
    - 注解纪律：skip/fixme/only 全禁（复现轨道降级后门）；test.fail() 当且仅当
      graduated 恰一行；expected-fail 毕业记录必含 failureSignature；graduated/fixed
      必含 confirmation（两段式是唯一毕业路径，#111；required-ness 由 #106 deferred 至本票）。
-   - 编号唯一 + 连续无洞（按 defects/ 文件名集合查重）。
+   - 编号唯一 + 连续无洞（按 defects/ **文件名集合**查重；另按 **record.id** 查重——
+     不同文件名持有同一 id 是撞号，文件名查重看不见它，见 review2 P2）。
    - 门禁证据（attempts ≥ 被测路径下限且 allFailed）；状态条件字段；replay 脚本存在；
      机械引擎 counterexample。
    - 违规 → **exit 7** + 类别输出（终值 `categories` + stderr 逐条 `[rule] detail`）；
      VIOLATION 数据线供机器消费。注册表漂移**不**在此码（WARN only，始终重建）。
 3. **可选 diff 级**（`--diff-base <ref>`；本地默认不跑，CI 必须带基线参数，#72 接线）：
    - 路径白名单：`apps/e2e/defects` + `apps/e2e/tests/repro`。
-   - `git diff --name-status merge-base(HEAD,base) HEAD`：D 与 R*（旧路径按删处理）。
+   - `git diff --name-status merge-base(HEAD,base) HEAD`：D 按删处理；**R* 解析新路径**
+     ——新路径在 HEAD 存在、落在白名单**规范形态**且**自洽**（记录 id == 新文件名编号；
+     用例文件头 id == 新文件名编号）→ 判为改名放行（机械重排合法，见 review2 P3）；
+     否则回落按旧路径删除判定。
    - **删缺陷记录无条件红**——「删账+重排编号」洗白路径唯有此闸能抓（生命周期校验
      被洗白后仍绿，diff 级是第二道闸）。
-   - 删用例/移出须伴随退役（对应记录 status 必须 retired，否则红）。
+   - 删用例/移出须伴随退役（对应记录 status 必须 retired **且 record.id 与文件名编号
+     一致**，否则红——同名巧合不等于这条用例的退役，见 review2 P16）。
    - 基线不可解析 → **exit 2**（显式错误，绝不静默跳过）。
 
 **退役（`devenv e2e retire <ID> --reason <r>`）**：缺陷生命周期的合法出口（Spec-e2e §9）。
 reason 必填（误报/spec 债务/功能下线共用此出口）；**不设审批门**——PR review 即控制点。
 同事务删用例（正式 + 草稿）+ 记录 `status=retired` **永久留档**（graduation/fix 保留为
 历史）+ 派生缓存重建。退役后毕业被拒（exit 8，graduate precheck retired 终态）。
-写锁临界区（`e2e-lifecycle-<wt>`）内原子应用；记录绑定哈希重核（采集后被改即拒）。
+写锁临界区（`e2e-lifecycle-<wt>`）内原子应用；记录绑定哈希重核（采集后被改即拒；
+记录文件缺失时载荷**省略** `recordSha` 键——空串会撞 schema `min(1)` 把「缺陷不存在」
+误报成「载荷形态不符」，见 review2 P11）。
 
 **编号机械重排（`devenv e2e renumber`）**：撞号/断号收敛为 DEF-0001..n（唯一连续）。
 按 defects/ 文件名编号升序遍历，只向下改名（目标位必空）；连带 spec/draft/replay
-改名改引用（`split(oldId).join(newId)` + 文件头正则替换）+ 记录 id 字段同步 + 缓存重建。
+改名改引用（`split(oldId).join(newId)` + 文件头正则替换）+ 记录 id 字段同步 + 缓存重建；
+改写**同时覆盖小写形态**（`def-NNNN`）——`graduation.specPath` 与失败签名 assertionId 的
+file 分量因此同步更新（否则判定器按旧 specPath 归属 → 签名永不匹配，见 review2 P4）。
 W 新名在前、D 旧名在后（路径不变时只 W 不 D）；多 agent 并发取号由**后合入方**执行。
 非法记录不可机械重排 → exit 10。
 
@@ -1346,6 +1362,72 @@ op 应用结束同一临界区）；verify 整体另持 `stack-<wt>` 共享租�
 （已退役/记录绑定不符）| 10 缺陷不存在/schema 不符。
 
 **内容哈希 v1 不做**（绊倒合法重构，Spec-e2e §8 口径）；残余风险靠 PR review 与探索再发现兜底。
+
+### review2 整改（PR #121 两轴评审 P1–P16；语义变更以本小节为准）
+
+**P1 op 协议严格化**：落账流契约 = `END` **恰一行** + `END` 是最后一条有效行 +
+status=ok。缺 END（截断流，即便引擎 rc=0）/ END 之后仍有数据行 / 两行 END / END 字段
+不全 → **exit 4 且零落盘**。校验下沉在 `e2e_ops_apply`（不依赖各调用方兜底）。
+
+**P2 编号绑定（文件名 ↔ record.id）**：编号的唯一锚是**文件名**。loadTree 记
+`idMismatches`（文件名编号 ≠ record.id）与 `duplicateIds`（不同文件名同一 record.id，
+双方都留档），Map **先读先得**不覆盖；写者一律按 loadTree 给出的**实际文件路径**落盘。
+绑定损坏 → 命令面 **exit 10**（零落盘）；校验器另报 `index:id-mismatch` +
+`numbering:duplicate`。绑定哈希在目标文件缺失时判**不符**（不得退化为 sha256("") 恒真）。
+
+**P3 diff 级与机械重排互斥**：R* 分支解析**新路径**——新路径在 HEAD 存在、落在白名单
+**规范形态**（`defects/DEF-NNNN.json` / 顶层 `tests/repro/def-NNNN.spec.ts`）且**自洽**
+（记录 id == 新文件名编号；用例文件头 id == 新文件名编号）→ 判为改名放行；否则回落按
+删除判定（移出白名单 / 挪进嵌套目录 / 改名不同步改 id 仍红）。旧口径「R* 一律按删处理」
+会让任何真实重排在 CI 必红，堵死 Spec §4「撞号由后合入方机械重排」。
+
+**P4 renumber 改写小写路径 + `index:spec-path`**：见上节 renumber 段；校验器新增
+`index:spec-path`（`graduation.specPath` 必须等于唯一用例路径）。
+
+**P5 门禁「无更新运行」扫描 fail-closed**：登记册 JSON 解析失败 → **exit 8**
+「无法判定更新运行状态」，**不回退 `[]`**（旧口径把「无法判定」当「没有更新运行」，
+令牌重验据此放行）。
+
+**P6 原子落账**：全量暂存 → 统一切换（预检全过才动工作树；落位用同目录临时文件 +
+rename）；中途失败按记录回滚并**逐字节校验**；还原不完整时明确报「还原不完整，请人工
+核对」并保留备份与操作日志（`.devenv-state/e2e-op/run.XXXXXX/ops.log`）——**禁止把失败
+宣称成成功**。
+
+**P7 解钉的「全部发现已登记」必须可证明**：发现数（run.json `stats.unexpected`）≤ 已过
+门禁登记的关联缺陷数，方可解钉；run.json 缺失/损坏 → **不可判定** → 保持钉住（不得以
+「无发现」解钉）；释放只剩 `--abandon --reason`（显式人工放弃，记原因入登记册）。
+
+**P8 report 登记前置**：任一轮**必需**证据导出失败 → 登记前置不成立 → **零登记**
+（缺陷记录/脚本零落盘）+ exit 4（旧口径只 WARN，登记照走、`registered=true`、exit 0）。
+
+**P9 回收双条件含 network**：登记册 `network` 须等于 `${PROJECT}-e2e-<rid>-net`
+（per-run 派生名），否则双条件不满足 → 不删 + WARN；`e2e_disconnect_infra` 另设网络名
+守卫——非派生名只 WARN，绝不 disconnect/rm 开发栈网络（「开发资源永不进候选集」）。
+
+**P10 退出码枚举**：`devenv help` 与本文件一致登记 7（生命周期校验失败）| 8（状态转移/
+前置不符）。
+
+**P11 retire 载荷**：`recordSha` 可选，记录文件缺失时**省略该键**（空串撞 `min(1)` →
+exit 2；正确语义是 exit 10「缺陷不存在」）。
+
+**P12 路径守卫禁 glob**：op 路径含 `*`/`?`/`[`/`]` 一律拒绝；分量切分 `set -f`（非 glob
+展开）——通配符会让守卫在**另一条路径**上生效（符号链接分量检查失效）。
+
+**P13 生命周期校验 fail-closed**：引擎 rc=0 但缺 END 终值行 → exit 4（协议截断、零落盘），
+不得判全绿。
+
+**P14 `down --volumes` 与钉住**：见命令表 `down` 行（先 WARN 再拒绝，须 `--force`/
+`--ignore-pins`）。
+
+**P15 参数缺值收口**：全部 `--flag` 缺值一律 `die 2`（exit 2 + `[devenv] ERROR:` 前缀）；
+旧 `${2:?}` 口径掉出退出码枚举（报 exit 1）。
+
+**P16 接受偏差（部分实现 + 登记）**：diff 级「用例删除须伴随退役」现已**核对退役记录
+与被删用例的 id 对应**（记录文件 `defects/<id>.json` 且 `record.id == <id>`，编号锚=
+文件名，见 P2）；**未**强校验「该退役由本 diff 引入」——按 Spec-e2e §9，退役**不设审批
+门、PR review 即控制点**（记录与用例删除同一 commit 由人合入），跨 PR 的历史退役无法
+由 diff 级区分。**接受偏差**，控制点 = PR review（ADR `2026-11-19-16-48-e2e双轨生命周期机制.md`
+§9）；残余风险：绕过 PR review 的本地提交不受此闸约束（与「不设审批门」教义一致）。
 
 ## e2e charter 认领与 triage 衔接（#114）
 
