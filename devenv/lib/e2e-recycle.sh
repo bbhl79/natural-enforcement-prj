@@ -137,11 +137,15 @@ e2e_recycle_one() { # <rid> <regfile>
     queue="$(jq -r '.queue' "$f")"; project="$(jq -r '.project' "$f")"
     network="$(jq -r '.network' "$f")"; artdir="$(jq -r '.artifactsDir' "$f")"
     # 删除双条件·第一条件：e2e 专属前缀 AND 与 run id 派生名一致（防篡改记录指向开发资源）
+    # network 也在条件内（review2 P9）：派生网络名 = ${PROJECT_NAME}-e2e-<rid>-net——
+    # 缺失该条件时，被篡改成开发栈网络名的登记册会让双条件通过，
+    # e2e_disconnect_infra 拿开发栈 db/redis/rustfs 跑 `network disconnect -f`（开发栈下线）。
     if [[ "$db" != e2e_* || "$db" != "$(e2e_db_name "$rid")" ]] \
       || [[ "$bucket" != e2e-* || "$bucket" != "$(e2e_bucket_name "$rid")" ]] \
       || [[ "$queue" != "$(e2e_queue_name "$rid")" ]] \
-      || [[ "$project" != "${PROJECT_NAME}-e2e-${rid}" ]]; then
-      warn "回收跳过（双条件不满足：资源名缺 e2e 前缀或与 run id 派生名不符，宁漏勿误）：$rid（db=$db bucket=$bucket）"
+      || [[ "$project" != "${PROJECT_NAME}-e2e-${rid}" ]] \
+      || [[ "$network" != "${PROJECT_NAME}-e2e-${rid}-net" ]]; then
+      warn "回收跳过（双条件不满足：资源名缺 e2e 前缀或与 run id 派生名不符，宁漏勿误）：$rid（db=$db bucket=$bucket network=$network）"
       ev e2e_recycle.skipped runId="$rid" reason="prefix-or-derivation-mismatch"
       exit 0
     fi
@@ -335,16 +339,43 @@ e2e_defect_gate_registered() { # <defect-file> → 0 已登记 / 1 未
     and (.reproducibility.gate.allFailed == true)
     and ((.reproducibility.gate.attempts // 0) >= 1)' "$f" >/dev/null 2>&1
 }
-e2e_run_had_findings() { # <rid> → 0 有失败发现 / 1 无（保守：不确定按有）
-  local rj="$E2E_ARTIFACTS_ROOT/$rid/run.json" u
-  if [[ -f "$rj" ]]; then
-    u="$(jq -r '.stats.unexpected // 0' "$rj" 2>/dev/null)"
-    [[ "$u" =~ ^[0-9]+$ ]] && (( u > 0 )) && return 0
-    [[ "$(jq -r '.status' "$rj" 2>/dev/null)" == "failed" ]] && return 0
-    return 1
-  fi
-  [[ "$(jq -r '.status' "$E2E_REGISTRY_DIR/$rid.json" 2>/dev/null)" == "failed" ]] && return 0
-  return 1
+# 发现判定三态（review2 P7）：区分「无发现」与「不可判定」。
+#   none       无失败发现（run.json 完好 + stats.unexpected=0 + run 未失败）
+#   count:<n>  有 n 个失败发现（run.json 完好；run 失败但计数为 0 时按 ≥1 计）
+#   unknown    **不可判定**（run.json 缺失/损坏/stats 不可解析）——证据不可读时
+#              不得把「读不到」说成「没有」（旧实现把缺失/损坏当无发现 → 可解钉）
+e2e_run_findings_state() { # <rid> → stdout: none | count:<n> | unknown
+  local rid="$1" rj="$E2E_ARTIFACTS_ROOT/$rid/run.json" u st
+  [[ -f "$rj" ]] || { printf 'unknown'; return 0; }
+  u="$(jq -r '(.stats.unexpected // 0)' "$rj" 2>/dev/null)" || { printf 'unknown'; return 0; }
+  st="$(jq -r '(.status // "")' "$rj" 2>/dev/null)" || { printf 'unknown'; return 0; }
+  [[ "$u" =~ ^[0-9]+$ ]] || { printf 'unknown'; return 0; }
+  if (( u > 0 )); then printf 'count:%s' "$u"; return 0; fi
+  if [[ "$st" == "failed" ]]; then printf 'count:1'; return 0; fi
+  printf 'none'
+}
+
+e2e_run_had_findings() { # <rid> → 0 有失败发现 / 1 无 / 2 不可判定（保守：不确定按有）
+  local st; st="$(e2e_run_findings_state "$1")"
+  case "$st" in
+    none) return 1 ;;
+    unknown) return 2 ;;
+    *) return 0 ;;
+  esac
+}
+
+# 钉住 run 计数（**保守**：登记册损坏计为不可判定，不得当「无钉住」）
+# 输出：<可判定钉住数> <不可判定登记册数>
+e2e_pins_guard_count() {
+  local f n=0 unknown=0
+  shopt -s nullglob
+  local -a files=("$E2E_REGISTRY_DIR"/*.json)
+  shopt -u nullglob
+  for f in ${files[@]+"${files[@]}"}; do
+    if ! jq -e . "$f" >/dev/null 2>&1; then unknown=$((unknown + 1)); continue; fi
+    [[ "$(jq -r '.pin.pinned // false' "$f" 2>/dev/null)" == "true" ]] && n=$((n + 1))
+  done
+  printf '%s %s' "$n" "$unknown"
 }
 
 # --- 命令面 -------------------------------------------------------------------
@@ -366,8 +397,8 @@ cmd_e2e_pin() { # 续钉 / 重新钉住（记原因）：e2e pin <rid> --reason 
   local rid="" reason="" by=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --reason) reason="${2:?--reason 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --reason) [[ $# -ge 2 ]] || die 2 "--reason 需要值"; reason="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e pin <rid> --reason R [--by WHO]）" ;;
       *) [[ -z "$rid" ]] || die 2 "多余参数：$1"; rid="$1"; shift ;;
     esac
@@ -408,8 +439,8 @@ cmd_e2e_unpin() { # 解钉：e2e unpin <rid> [--abandon --reason R] [--by WHO]
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --abandon) abandon=1; shift ;;
-      --reason) reason="${2:?--reason 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --reason) [[ $# -ge 2 ]] || die 2 "--reason 需要值"; reason="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e unpin <rid> [--abandon --reason R] [--by WHO]）" ;;
       *) [[ -z "$rid" ]] || die 2 "多余参数：$1"; rid="$1"; shift ;;
     esac
@@ -455,17 +486,27 @@ cmd_e2e_unpin() { # 解钉：e2e unpin <rid> [--abandon --reason R] [--by WHO]
   if (( ${#unregistered[@]} > 0 )); then
     die 8 "关联缺陷未过门禁登记（${unregistered[*]}）——发现尚未稳定登记，不得解钉；先 devenv e2e report 登记，或 --abandon --reason 显式放弃"
   fi
-  if (( ${#registered[@]} == 0 )); then
-    if e2e_run_had_findings "$rid"; then
-      die 8 "run 有失败发现但无已过门禁登记的关联缺陷记录——先 devenv e2e report 登记发现，或 --abandon --reason 显式放弃"
+  # 「全部发现已登记」必须**可证明**（review2 P7）：旧口径只要有一条登记就放行，
+  # 发现数明显多于登记数也只是 WARN（bot 实测 unexpected=2 / registered=1 → 仍解钉）。
+  # 新口径：发现数 ≤ 已登记缺陷数方为「全部登记」；证据不可判定（run.json 缺失/
+  # 损坏）一律保持钉住——解钉只剩 `--abandon --reason`（显式人工放弃）一条路。
+  local fstate findings_count=0
+  fstate="$(e2e_run_findings_state "$rid")"
+  if [[ "$fstate" == "unknown" ]]; then
+    die 8 "run 证据不可判定（run.json 缺失或损坏：$E2E_ARTIFACTS_ROOT/$rid/run.json）——不得以「无发现」解钉；补跑取证或 --abandon --reason 显式放弃"
+  fi
+  if [[ "$fstate" == count:* ]]; then
+    findings_count="${fstate#count:}"
+    if (( ${#registered[@]} < findings_count )); then
+      die 8 "「全部发现已登记」不可证明：发现数 ${findings_count} > 已登记缺陷数 ${#registered[@]}——不得解钉；先 devenv e2e report 登记剩余发现，或 --abandon --reason 显式放弃"
     fi
-    unpin_reason="no-findings（绿跑，无发现需登记）"
-  else
     unpin_reason="findings-registered: ${registered[*]}"
     defects_json="$(printf '%s\n' ${registered[@]+"${registered[@]}"} | jq -R -s 'split("\n") | map(select(length > 0))')"
-    if e2e_run_had_findings "$rid"; then
-      warn "run 失败计数可能多于已登记缺陷数（${#registered[@]}）——若仍有未登记发现，解钉后窗口仅保留 ${E2E_RETENTION_WINDOW_DAYS} 天；必要时续钉或补登记"
-    fi
+  elif (( ${#registered[@]} > 0 )); then
+    unpin_reason="findings-registered: ${registered[*]}"
+    defects_json="$(printf '%s\n' ${registered[@]+"${registered[@]}"} | jq -R -s 'split("\n") | map(select(length > 0))')"
+  else
+    unpin_reason="no-findings（绿跑，无发现需登记）"
   fi
   e2e_registry_merge "$rid" \
     '.pin = (.pin + {pinned:false,unpinnedAt:$at,unpinReason:$r,registeredDefects:$defects,

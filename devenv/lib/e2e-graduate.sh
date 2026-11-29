@@ -269,9 +269,9 @@ cmd_e2e_graduate() { # e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by W
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --fixed) fixed=1; shift ;;
-      --confirm) confirm="${2:?--confirm 需要值}"; shift 2 ;;
-      --run-id) base="${2:?--run-id 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --confirm) [[ $# -ge 2 ]] || die 2 "--confirm 需要值"; confirm="$2"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; base="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO] [--confirm 令牌]）" ;;
       *)
         [[ -z "$id" ]] || die 2 "多余参数：$1（用法：e2e graduate <DEF-NNNN> [--fixed] [--confirm 令牌]）"
@@ -470,9 +470,17 @@ e2e_graduate_confirm_apply() { # <id> <token> <by> → 0 已落账 / 非 0 拒�
   local -a regfiles=()
   shopt -s nullglob; regfiles=("$E2E_REGISTRY_DIR"/*.json); shopt -u nullglob
   if (( ${#regfiles[@]} > 0 )); then
+    # 「无更新运行」扫描不得 fail-open（review2 P5）：登记册 JSON 损坏时 jq 退出 5
+    # 且无 stdout——旧实现 `|| printf '[]'` 把「无法判定」静默当成「没有更新运行」，
+    # 令牌重验据此放行（旧令牌在有更新运行/登记册损坏时仍可落账）。
+    local newer_rc=0
     newer="$(jq -s --arg id "$id" --arg since "$token_started" \
       '[.[] | select(.defectId==$id and .graduateRole=="verify-run" and .startedAt > $since) | .runId]' \
-      "${regfiles[@]}" 2>/dev/null || printf '[]')"
+      "${regfiles[@]}" 2>/dev/null)" || newer_rc=$?
+    if (( newer_rc != 0 )); then
+      E2E_GRAD_REFUSAL="无法判定更新运行状态（登记册 JSON 解析失败：${regfiles[*]}）——令牌重验不可放行，修复登记册后重跑"
+      return 8
+    fi
   fi
   # 载荷（提案投影 + 现场事实）→ 引擎重验 + 落账 op
   local payload
