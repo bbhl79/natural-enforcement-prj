@@ -1,7 +1,9 @@
 // 生命周期决策引擎 → devenv 的 op 行协议发射器（#106；格式由原型定型，ADR 记录）。
 //   W\t<relpath>\t<base64(utf8)>   写文件（relpath 相对 apps/e2e）
 //   D\t<relpath>                   删文件
-//   V\t<id数字段>\t<expect>\t<b64>  校验运行载荷（expect=fail|pass）
+//   V\t<id数字段>\t<expect>\t<b64>  校验运行载荷（expect=fail|pass；只由只读计划命令
+//                                    transcribe/plan 发射，宿主编排直接解析驱动真跑，
+//                                    不经 op 应用——review 整改 R5）
 //   END\t<status>\t<code>\t<message> 终值（每次调用恰一行，最后输出）
 // CLI 是纯决策引擎：不落盘；写/删/校验运行全部以协议行输出，由 devenv 宿主侧原子应用。
 // 协议通道（容器 stdout）纯净可被 bash 逐行解析；人类可读摘要走独立通道（stderr）。

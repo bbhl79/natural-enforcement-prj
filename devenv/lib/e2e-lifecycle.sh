@@ -10,9 +10,11 @@
 #     校验运行以 op 行协议输出，由本库在**宿主侧原子应用**（全有或全无）：
 #       W\t<relpath>\t<base64>   写文件（relpath 相对 apps/e2e）
 #       D\t<relpath>             删文件
-#       V\t<id数字段>\t<expect>\t<b64>  校验运行载荷（devenv 真跑一次，expect=fail|pass）
+#       V\t<id数字段>\t<expect>\t<b64>  校验运行载荷（只属只读计划命令 transcribe/plan
+#                                      的输出：宿主编排直接解析驱动 per-run 真跑，不经 op
+#                                      应用——review 整改 R5；落账流含 V 行 = 协议异常 exit 4）
 #       END\t<status>\t<code>\t<message> 终值（status=ok|error）
-#     V 判定不符 → exit 9 零落盘；END error → 透传码零落盘；拒绝原因透出 stderr。
+#     真跑判定不符 → exit 9 零落盘（编排层驱动）；END error → 透传码零落盘；拒绝原因透出 stderr。
 #   - 原型坑收口（NOTES-e2e §5.2）：`set -e` + 命令替换会吞掉 END 行诊断——
 #     先捕获 rc，再判协议：有 END 行按协议拒绝（透传码 + 消息），无 END 行 =
 #     容器/构建问题（映射 exit 4，子进程码入 taskRc，不外逸枚举）。
