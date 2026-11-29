@@ -193,6 +193,14 @@ GitHub App 认证入口（身份：GitHub App，非个人账号）：
                             BP_GITHUB_TOKEN/GITHUB_TOKEN 存在时优先；漂移或无法核查即非零；
                             --require-bypass-actors 为管理员强校验绕过名单，须管理员令牌）
 
+CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费）：
+  diff-base                 GHA 事件 → 真实 diff 基线 commit SHA（stdout；--json 终值 base 字段）：
+                            pull_request=GITHUB_BASE_REF（fetch origin 基线分支）/ push=
+                            事件载荷 .before 真实前一提交（全零/不可解析=初始/force-push
+                            边缘 → 显式报错）/ workflow_dispatch=载荷默认分支；非 GHA 上下文/
+                            缺失输入显式失败（fail-closed，绝不静默跳过防降级）；本地 verify
+                            默认不变（不跑 diff 级）。前置：actions/checkout 须 fetch-depth: 0
+
 测试：
   test:auth                 认证入口离线测试（不访问 GitHub）
   test:auth:integration     认证入口真实集成测试（默认只读；写操作需显式旗标）
@@ -1236,6 +1244,8 @@ case "$CMD" in
   # charter 认领是 tracker 操作（bash 五要素解析 + devenv gh），不触引擎/容器/栈
   charter)                cmd_charter "$@" ;;
   branch-protection)      cmd_branch_protection "$@" ;;
+  # CI diff 基线解析（#72）：纯 git 只读 + GHA 事件上下文，不触引擎
+  diff-base)              cmd_diff_base "$@" ;;
   test:auth)              bash "$REPO_ROOT/devenv/test/offline.test.sh" ;;
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
