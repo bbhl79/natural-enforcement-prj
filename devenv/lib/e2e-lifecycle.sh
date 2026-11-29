@@ -131,6 +131,10 @@ e2e_ops_path_check() { # <relpath> → 0 合法 / 1 越界
   [[ -n "$p" ]] || return 1
   [[ "$p" != /* ]] || return 1
   case "$p" in *$'\t'*|*$'\n'*|*$'\r'*) return 1 ;; esac
+  # 通配符字符一律拒绝（review2 P12）：路径里的 * / ? 会让「按分量」的守卫在
+  # **另一个路径**上做检查（glob 展开后的匹配集 ≠ 字面路径），符号链接分量检查
+  # 因此不成立于真正被写入的那条路径。
+  case "$p" in *[\*\?\[\]]*) return 1 ;; esac
   local IFS='/'
   set -f
   for seg in $p; do
