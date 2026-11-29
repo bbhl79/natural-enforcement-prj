@@ -12,7 +12,7 @@
 import type { DefectRecord } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
-import { defectJsonRel, loadTree, readIfExists } from '../tree.js'
+import { defectJsonRel, loadTree, readIfExists, type DefectTree } from '../tree.js'
 import { refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
 
