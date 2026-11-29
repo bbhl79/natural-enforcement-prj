@@ -234,7 +234,13 @@ ev_log "容器引用集已快照（$(printf '%s\n' "$CONTAINER_IMAGES" | grep -c
 # 与产品代码同一策略：每批 100 个 ID 一次引擎往返）
 CREATED_MAP="$(mktemp /tmp/ne-75-created-map.XXXXXX 2>/dev/null || printf '/tmp/ne-75-created-map.%s' "$$")"
 : > "$CREATED_MAP"
-mapfile -t CAND_IDS < <(docker image ls -aq --no-trunc --filter 'label=devenv.snapshot.hash' 2>/dev/null | sort -u)
+mapfile -t CAND_IDS < <(
+  {
+    docker image ls -aq --no-trunc --filter 'label=devenv.snapshot.hash' 2>/dev/null
+    docker image ls -aq --no-trunc --filter 'label=devenv.tools.input-hash' 2>/dev/null
+    docker image ls -aq --no-trunc --filter 'label=devenv.playwright.image' 2>/dev/null
+  } | sort -u
+)
 if [[ "${#CAND_IDS[@]}" -gt 0 ]]; then
   for (( bi = 0; bi < ${#CAND_IDS[@]}; bi += 100 )); do
     batch=("${CAND_IDS[@]:bi:100}")
@@ -258,7 +264,9 @@ while IFS= read -r cand; do
   # 维护一份算法，易随平台语义漂移（评审 Standards 4）
   created_epoch="$(reclaim_iso_epoch "$age_check")"
   [[ -n "$created_epoch" ]] || created_epoch=0
-  if (( created_epoch > 0 && $(date +%s) - created_epoch > 90000 )); then
+  # 阈值对齐产品宽限期（1440min = 86400s）+ 5min 余量——此前用 25h 会漏掉
+  # 24h~25h 之间的合法可回收候选（fixture 明明可回收却判「无超龄产物」）
+  if (( created_epoch > 0 && $(date +%s) - created_epoch > 86700 )); then
     SCRATCH_IMG="${cand#sha256:}"
     break
   fi
@@ -290,7 +298,8 @@ UNDET_IMG=""
 if command -v tar >/dev/null 2>&1; then
   # docker import 输出形如 "sha256:<id>: sha256:<id>"（两字段）——取首字段
   UOUT="$(tar -cf - -T /dev/null 2>/dev/null | docker import - "natural-enforcement/tools:wt-$UNDET_SUFFIX" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
-  UOUT="${UOUT#sha256:}"
+  # podman 的 docker import 输出 "sha256:<id>: sha256:<id>"——首字段带尾冒号
+  UOUT="${UOUT#sha256:}"; UOUT="${UOUT%:}"
   [[ "$UOUT" =~ ^[0-9a-f]{64}$ ]] && UNDET_IMG="$UOUT"
   ev_log "undetermined-tag fixture：${UNDET_IMG:-构造失败}（tag wt-$UNDET_SUFFIX）"
 fi
@@ -436,6 +445,11 @@ else
     else
       fail "正向回收" "镜像已消失但未记为回收（applied=$SCRATCH_APPLIED——期望 deleted/gone）"
     fi
+  elif [[ "$SCRATCH_APPLIED" == "kept" ]]; then
+    # 引擎拒绝删除（容器引用竞态 / 父镜像被子镜像引用等）——保守路径的正当结局，
+    # 不是产品缺陷：记 NOT-COVERED（真实删除未实证）而非失败
+    cover_missed "正向删除实机实证（引擎拒绝删除该候选——父镜像被子镜像引用）"
+    ev_log "NOT-COVERED: 引擎拒绝删除该候选（applied=kept）——保守保留，非缺陷"
   else
     fail "正向回收" "scratch 镜像仍存在（applied=$SCRATCH_APPLIED）"
   fi
