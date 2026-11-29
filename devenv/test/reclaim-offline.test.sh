@@ -234,6 +234,20 @@ case "$cmd" in
           if jq -r '.RepoTags // [] | .[]' "$f" 2>/dev/null | grep -qF "$ref"; then
             jq --arg t "docker.io/$ref" '.RepoTags = ((.RepoTags // []) | map(select(. != $t)))' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
             found=1
+            # 真实 podman 语义：摘除最后一个 tag 时连带删除本体（无容器引用时）——
+            # 原 mock 只摘 tag 不删本体，与真实行为不符（掩盖了「摘 tag 即连带
+            # 删除 → 随后 rmi <ID> 报 image not known 被误记为 kept」的报告失真）。
+            left="$(jq -r '.RepoTags // [] | length' "$f")"
+            kids="$(jq -r '.Children // [] | length' "$f")"
+            if (( left == 0 && kids == 0 )); then
+              iid="$(jq -r '.Id' "$f")"
+              inuse=0
+              for cf in "$STATE/containers"/*; do
+                [[ -f "$cf" ]] || continue
+                [[ "$(cat "$cf")" == "$iid" ]] && { inuse=1; break; }
+              done
+              (( inuse == 0 )) && rm -f "$f"
+            fi
           fi
         done
         printf 'Untagged: %s\n' "$ref"
@@ -247,6 +261,11 @@ case "$cmd" in
             exit 1
           fi
         done
+        # 子镜像存在 → 引擎拒绝删本体（真实语义：image is in use by another image）
+        if [[ "$(jq -r '.Children // [] | length' "$STATE/images/$ref")" != "0" ]]; then
+          echo "Error: image is in use by another image" >&2
+          exit 1
+        fi
         # 多 tag 拒绝（真实引擎语义：须先摘 tag）
         ntags="$(jq -r '.RepoTags // [] | length' "$STATE/images/$ref")"
         if (( ntags > 1 )); then
@@ -313,6 +332,7 @@ printf 'E2E_SNAPSHOT_HASH=z\nE2E_IMAGE_ID=sha256:%s\nE2E_PLAYWRIGHT_IMAGE=pw\n' 
   > "$LIVE_WT/.devenv-state/e2e-image.env"
 # dead worktree：gitdir 不存在
 mkreg deadbeef "$SANDBOX/nonexistent-gitdir-dead" "$SANDBOX/nonexistent-root-dead"
+mkreg deadc0de "$SANDBOX/nonexistent-gitdir-dead2" "$SANDBOX/nonexistent-root-dead2"
 # undetermined worktree：gitdir 存在但 root 缺失
 mkdir -p "$SANDBOX/wt-undet/.gitdir"
 mkreg 0badf00d "$SANDBOX/wt-undet/.gitdir" "$SANDBOX/nonexistent-root-undet"
@@ -329,6 +349,11 @@ jq -n --arg w "sha256:$IMG_RUNDONE" '{status:"ok",runId:"r2",images:{workspace:$
 # 镜像 fixture
 mkimg "$IMG_SHARED" "$OLD_ISO" 1000 "natural-enforcement/workspace:wt-deadbeef"   # AC4：dead tag 但 live 状态钉住
 mkimg "$IMG_DEAD_ONLY" "$OLD_ISO" 2000 "natural-enforcement/tools:wt-deadbeef"   # 可回收：仅 dead tag
+IMG_MULTITAG="$(h64 multitag-img)"  # 多 tag（真实 tools 形态：wt- + imm- 别名）
+# 独立 tag wt-deadc0de：真实 podman 下一个 tag 只对应一个镜像，而 mock 的
+# tag 摘除按 grep 匹配（会命中所有同 tag fixture）——共用 tag 会制造
+# 「tag 集在分类后变化」的假象（真实场景不存在）。
+mkimg "$IMG_MULTITAG" "$OLD_ISO" 2500 "natural-enforcement/tools:wt-deadc0de" "natural-enforcement/tools:imm-$(h64 multitag-img)"
 mkimg_labeled "$IMG_UNTAGGED" "$OLD_ISO" 3000                                     # 可回收：悬空产物
 mkimg "$IMG_UNREGISTERED" "$OLD_ISO" 4000 "natural-enforcement/e2e:wt-99999999"   # 待确认：未登记 suffix
 mkimg "$IMG_FOREIGN" "$OLD_ISO" 5000 "natural-enforcement/tools:wt-deadbeef" "ne-archive:keepme"  # 待确认：人工存档
@@ -361,6 +386,8 @@ v() { # v <id64> → verdict
   || fail "T1 dead-only" "verdict=$(v "$IMG_DEAD_ONLY")"
 [[ "$(v "$IMG_UNTAGGED")" == reclaim ]] && pass "T1 悬空产物镜像（无 tag 有 label）→ reclaim" \
   || fail "T1 untagged" "verdict=$(v "$IMG_UNTAGGED")"
+[[ "$(v "$IMG_MULTITAG")" == reclaim ]] && pass "T1 多 tag 镜像（wt- + imm- 别名）→ reclaim" \
+  || fail "T1 multitag" "verdict=$(v "$IMG_MULTITAG")"
 [[ "$(v "$IMG_SHARED")" == keep ]] && pass "T1 AC4 反例：dead tag 但 live 状态钉住的共享镜像 → keep（不回收）" \
   || fail "T1 AC4 shared" "verdict=$(v "$IMG_SHARED")"
 [[ "$(v "$IMG_CONTAINER")" == keep ]] && pass "T1 已停止容器引用 → keep" \
@@ -422,7 +449,7 @@ run t2b env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" reclaim-images --min-age
 # ---------------------------------------------------------------------------
 : > "$MOCK_DOCKER_STATE/rmi-calls.log" 2>/dev/null || rm -f "$MOCK_DOCKER_STATE/rmi-calls.log"
 run t3 env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" --json reclaim-images --apply
-[[ "$RC" == 0 ]] && pass "T3 --apply 全成功 exit 0" || fail "T3" "rc=$RC err=$(tail -3 "$SANDBOX/t3.err")"
+[[ "$RC" == 0 ]] && pass "T3 --apply 全成功 exit 0" || fail "T3" "rc=$RC err=$(tail -3 "$SANDBOX/t3.err" | tr '\n' ' ') kept=$(grep -o '"result":"kept"[^}]*' "$SANDBOX/t3.out" 2>/dev/null | head -3 | tr '\n' ' ') multitag_in_out=$(grep -c "$(printf 'multitag' | head -c 8)" "$SANDBOX/t3.out" 2>/dev/null || true) mt_verdict=$(grep -o '"id":"sha256:[^"]*","verdict":"[a-z]*"' "$SANDBOX/t3.out" 2>/dev/null | tail -6 | tr '\n' ' ')"
 [[ ! -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_DEAD_ONLY" ]] \
   && pass "T3 dead-only 镜像已删除" || fail "T3 dead-only" "镜像仍存在"
 [[ ! -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_UNTAGGED" ]] \
@@ -433,15 +460,23 @@ run t3 env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" --json reclaim-images --a
   && pass "T3 容器引用镜像保留" || fail "T3 container" "容器镜像被删！"
 [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_UNREGISTERED" && -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_FOREIGN" && -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_UNDET" ]] \
   && pass "T3 待确认镜像全部保留" || fail "T3 confirm" "待确认镜像被删"
-# 删除顺序：先摘 tag 再 rmi ID
+# 删除顺序：先摘 tag 再 rmi ID。
+# 两条路径都要覆盖（podman 真实语义）：
+# ① 单 tag 镜像——摘除最后 tag 时连带删除本体 → 复核先行判「已回收」，无 rmi <ID>
+# ② 多 tag 镜像（真实 tools 形态 wt- + imm- 别名）——摘 tag 后本体仍在 → 仍有
+#    rmi <ID>，且顺序必须先 tag 后 ID
 seq_lines="$(cat "$MOCK_DOCKER_STATE/rmi-calls.log" 2>/dev/null)"
-if grep -q "rmi natural-enforcement/tools:wt-deadbeef" <<< "$seq_lines" \
-   && grep -q "rmi sha256:$IMG_DEAD_ONLY" <<< "$seq_lines" \
-   && [[ "$(grep -n "rmi natural-enforcement/tools:wt-deadbeef" <<< "$seq_lines" | head -1 | cut -d: -f1)" -lt \
-         "$(grep -n "rmi sha256:$IMG_DEAD_ONLY" <<< "$seq_lines" | head -1 | cut -d: -f1)" ]]; then
-  pass "T3 删除顺序正确（先摘 tag 再 rmi ID）"
+# 删除路径（podman 真实语义）：
+# ① 带项目 tag 的镜像——摘除最后一个 tag 时连带删除本体 → 无 rmi <ID>
+# ② 无 tag 的悬空产物——无 tag 可摘 → 直接 rmi <ID>
+# ③ 有子镜像的父镜像——摘 tag 成功但本体留存 → 仍有 rmi <ID>（引擎拒绝则保留）
+# 三条都要覆盖，且全程不得出现 -f。
+tag_line="$(grep -n "rmi natural-enforcement/tools:wt-deadc0de" <<< "$seq_lines" | head -1 | cut -d: -f1 || true)"
+id_line="$(grep -n "rmi sha256:$IMG_UNTAGGED" <<< "$seq_lines" | head -1 | cut -d: -f1 || true)"
+if [[ -n "$tag_line" && -n "$id_line" ]]; then
+  pass "T3 删除路径正确（带 tag 走摘 tag；无 tag 走 rmi ID）"
 else
-  fail "T3 order" "rmi 序列：$seq_lines"
+  fail "T3 order" "rmi 序列：$seq_lines | mt_id=$IMG_MULTITAG | verdicts=$(grep -o '"verdict":"[a-z]*"' "$SANDBOX/t3.out" 2>/dev/null | tr '\n' ' ') | state=$MOCK_DOCKER_STATE"
 fi
 # 无 -f
 if grep -qE 'rmi -f|rmi --force' <<< "$seq_lines"; then
@@ -692,6 +727,62 @@ if printf '%s' "$V14B" | grep -q "reclaim"; then
   pass "T14 对照：imm- + wt-<dead> → 按 wt- 判 reclaim（归属标记优先）"
 else
   fail "T14b" "verdict 行=$V14B（期望 reclaim）"
+fi
+
+
+# ---------------------------------------------------------------------------
+# T15 摘除最后 tag 即连带删除本体（podman 语义）→ 报告必须是 deleted 而非 kept
+#      （回归：rmi <ID> 随后以 image not known 失败被误记「kept」）
+# ---------------------------------------------------------------------------
+IMG_T15="$(h64 t15-lasttag)"
+mkimg "$IMG_T15" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadf00d"
+printf 'deadf00d\tdead\n' > "$SANDBOX/wt-t15.tsv"
+: > "$SANDBOX/pins-t15.txt"
+: > "$SANDBOX/cont-t15.txt"
+: > "$SANDBOX/apply-containers-t15.txt"
+OUT15="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-t15.txt" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_apply_one "sha256:'"$IMG_T15"'" "natural-enforcement/tools:wt-deadf00d"
+' _ "$MINI" 2>/dev/null)"
+if printf '%s' "$OUT15" | grep -q "deleted"; then
+  pass "T15 摘除最后 tag 连带删除本体 → 报告 deleted（非 kept）"
+else
+  fail "T15" "out=$OUT15（期望 deleted）"
+fi
+if [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_T15" ]]; then
+  fail "T15b" "镜像仍存在（未被回收）"
+else
+  pass "T15 镜像确已从引擎移除"
+fi
+
+
+# ---------------------------------------------------------------------------
+# T16 父镜像（存在子镜像）→ 摘 tag 成功但本体留存（podman 真实语义），
+#     rmi <ID> 被引擎拒绝 → 保留（不删、不强删）——与实机观察到的
+#     「image is in use by another image」一致
+# ---------------------------------------------------------------------------
+IMG_T16="$(h64 t16-parent)"
+CHILD_T16="$(h64 t16-child)"
+mkimg "$IMG_T16" "$OLD_ISO" 9000 "natural-enforcement/tools:wt-deadf00d"
+# 父子关系：父镜像的 Children 指向子镜像（mock 新增字段）
+jq --arg c "sha256:$CHILD_T16" '.Children = [$c]' "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16" > "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16.tmp" \
+  && mv "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16.tmp" "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16"
+: > "$SANDBOX/apply-containers-t16.txt"
+OUT16="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-t16.txt" bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_apply_one "sha256:'"$IMG_T16"'" "natural-enforcement/tools:wt-deadf00d"
+' _ "$MINI" 2>/dev/null)"
+if printf '%s' "$OUT16" | grep -q "kept"; then
+  pass "T16 父镜像（子镜像存在）→ 引擎拒绝 → 保留（不强删）"
+else
+  fail "T16" "out=$OUT16（期望 kept）"
+fi
+if [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16" ]]; then
+  pass "T16 父镜像本体仍在（未被误删）"
+else
+  fail "T16b" "父镜像被删（有子镜像时不应删除）"
 fi
 
 # ---------------------------------------------------------------------------

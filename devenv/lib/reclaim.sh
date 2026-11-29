@@ -372,7 +372,25 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
     printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（$fail_untag）——本体保留"
     return 0
   fi
-  # 删除本体：in-use（并发容器创建）由引擎原子拒绝——失败即保留，绝不 -f
+  # 摘除后复核本体是否仍在（podman 行为：摘除最后一个 tag 时会连带删除本体——
+  # 此时再 rmi <ID> 会以「image not known」失败；若按失败记「kept」会把已回收
+  # 的镜像误报为保留——报告失真。复核先行，区分「已回收」与「引擎拒绝」）。
+  local gone_rc=0 gone_err=""
+  gone_err="$(mktemp /tmp/ne-reclaim-gone-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-gone-err.%s' "$$")"
+  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{.Id}}' 2>"$gone_err")" || gone_rc=$?
+  if (( gone_rc != 0 )); then
+    if grep -qiE 'no such image|not known|failed to find image' "$gone_err" 2>/dev/null; then
+      rm -f "$gone_err"
+      printf '%s\t%s\t%s\n' "$id" "deleted" "已回收（摘除最后 tag 时连带删除本体）"
+      return 0
+    fi
+    rm -f "$gone_err"
+    printf '%s\t%s\t%s\n' "$id" "kept" "摘除后复核失败（引擎异常/超时）——无法核实，保留"
+    return 0
+  fi
+  rm -f "$gone_err"
+  # 删除本体：in-use（并发容器创建）或存在被引用的子镜像由引擎原子拒绝
+  # ——失败即保留，绝不 -f
   if reclaim_docker_timeout 120 docker rmi "$id" >/dev/null 2>&1; then
     printf '%s\t%s\t%s\n' "$id" "deleted" "已回收"
   else
