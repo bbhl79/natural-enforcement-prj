@@ -3,7 +3,7 @@
   "id": "DEF-0004",
   "title": "nearby 查询空坐标参数被静默当作 0（契约数值语义的空串语义缺席）",
   "summary": "GET /enforcement-points/nearby?lat=&lng=…&radiusM=… 返回 200 且 center.lat=0：空串经 z.coerce.number() 静默当作 0（JavaScript Number(空串)===0 语义泄漏），查询静默落在原点而非 400 拒绝。对照 lat=abc → 400（NaN 被拒）——空串同样不是合法数字字面量。广州执法点位查询会静默落到几内亚湾原点（0,0），记录完整性/管辖事实基础受损。#117 毕业演练 agent 会话手工探针发现（dev 栈实测：lat= 空 → 200/center.lat=0；lat=abc → 400/invalid_type）。是否收紧契约属业务决策。",
-  "status": "reported",
+  "status": "graduated",
   "layer": "api",
   "discoveredAt": "2026-11-29T02:43:46Z",
   "discoveredBy": "hulei815-agent",
@@ -180,6 +180,49 @@
       "compareReason": "matched",
       "measuredAt": "2026-11-29T02:43:46Z",
       "scriptSha256": "5e4a717709df33010ed52abd0d34cde5f472decb7bee70e2cf226000b3727b58"
+    }
+  },
+  "graduation": {
+    "at": "2026-11-29T02:49:59Z",
+    "by": "hulei815-agent",
+    "specPath": "tests/repro/def-0004.spec.ts",
+    "mode": "expected-fail",
+    "verifiedRun": {
+      "expect": "fail",
+      "outcome": "fail",
+      "at": "2026-11-29T02:48:29Z",
+      "runId": "grad117-def4"
+    },
+    "failureSignature": {
+      "errorClass": "assertion",
+      "assertionId": "tests/repro/def-0004.spec.ts#DEF-0004 nearby 查询空坐标参数被静默当作 0（契约数值语义的空串语义缺席）#a1",
+      "semanticMarkers": [
+        {
+          "key": "actual",
+          "value": "200"
+        },
+        {
+          "key": "expected",
+          "value": "400"
+        },
+        {
+          "key": "matcher",
+          "value": "toBe"
+        }
+      ]
+    },
+    "confirmation": {
+      "at": "2026-11-29T02:49:59Z",
+      "by": "hulei815-agent",
+      "evidenceSnapshot": ".artifacts/e2e/grad117-def4/verify-results.json",
+      "token": {
+        "verifyRunId": "grad117-def4",
+        "evidenceHash": "sha256:1f513088474b4fd63bbd63f7ae53d6935580c62eb3a499b15c20df9e3d941c74",
+        "sourceTreeHash": "8d959508adfe7bb3b81dd84af69863b01b131a44",
+        "appImageDigest": "sha256:71400d2773ab205ab07e06330af6b7fd57e951c449b2601dd9b9f24c10d169a7",
+        "executorImageDigest": "sha256:b6ab86eacfa1ba0870b33f8be62f21d4c26e92c24a83deffd8ea91235f881e2b",
+        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
+      }
     }
   }
 }
