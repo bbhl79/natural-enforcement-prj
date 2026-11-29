@@ -1,0 +1,216 @@
+{
+  "schemaVersion": 1,
+  "id": "DEF-0003",
+  "title": "点位名称非空白控制字符被接受入库（契约输入卫生规则缺席）",
+  "summary": "POST /enforcement-points 接受内嵌 SOH（U+0001，非空白 C0 控制字符，#117 charter #130 收缩后最小反例 seed=676207566）的名称并入库，返回 201 + 数字 id。契约 nameSchema 正则只排除 NUL（#66 先例），其余 C0/C1 控制字符不受约束；对照证据展示名 validateOriginalName 显式拒绝 C0/C1 控制符/行段分隔符/双向控制符——同一系统两个人读名称字段口径不一致。与 DEF-0001/0002 空白族显式隔离：反例字符非空白，trim/nonblank 修复不影响本缺陷复现。发现由 #117 毕业演练 charter #130 绑定探索（E2E_CHARTER_GAPS=1 缺口探针 GAP-PT-NAME-03）产出结构化反例。是否收紧契约属业务决策，不在 e2e 票顺手改。",
+  "status": "reported",
+  "layer": "api",
+  "discoveredAt": "2026-11-29T02:12:23Z",
+  "discoveredBy": "hulei815-agent",
+  "charter": "#130 Charter-记录完整性-点位名称控制字符输入卫生",
+  "suspectedArea": "packages/contracts/src/enforcement-point.ts（nameSchema 正则只排 NUL，无控制字符约束）",
+  "severity": "low",
+  "evidence": [
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/exp117-input-hygiene/results.json"
+    },
+    {
+      "type": "trace",
+      "uri": ".artifacts/e2e/exp117-input-hygiene/test-results"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/exp117-input-hygiene/session-sheet.json"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a1/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a1/logs/api.log"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a2/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a2/logs/api.log"
+    },
+    {
+      "type": "json-report",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a3/replay.json"
+    },
+    {
+      "type": "log",
+      "uri": ".artifacts/e2e/rpt117-ctrl-a3/logs/api.log"
+    }
+  ],
+  "sanitized": true,
+  "engine": "fast-check",
+  "reproducibility": {
+    "kind": "external-state",
+    "seed": "676207566",
+    "path": "0:0:24:0",
+    "replayPath": "apps/e2e/replay/DEF-0003.mjs",
+    "replayCommand": "node apps/e2e/replay/DEF-0003.mjs",
+    "counterexample": {
+      "property": "P0/GAP-PT-NAME-03/point-name-control-chars",
+      "request": {
+        "method": "POST",
+        "path": "/enforcement-points",
+        "body": {
+          "name": "点位卫生-0000\u000100",
+          "lat": 23.1291,
+          "lng": 113.2644
+        }
+      },
+      "input": [
+        "\u0001",
+        "000000",
+        "inner"
+      ]
+    },
+    "gate": {
+      "attempts": 3,
+      "keySpaces": [
+        "rpt117-ctrl-a1",
+        "rpt117-ctrl-a2",
+        "rpt117-ctrl-a3"
+      ],
+      "allFailed": true,
+      "signatureMatched": true,
+      "rounds": [
+        {
+          "attempt": 1,
+          "runId": "rpt117-ctrl-a1",
+          "keySpace": {
+            "database": "e2e_rpt117_ctrl_a1",
+            "bucket": "e2e-rpt117-ctrl-a1",
+            "queue": "e2e-rpt117-ctrl-a1-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.control-char-name",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "400"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        },
+        {
+          "attempt": 2,
+          "runId": "rpt117-ctrl-a2",
+          "keySpace": {
+            "database": "e2e_rpt117_ctrl_a2",
+            "bucket": "e2e-rpt117-ctrl-a2",
+            "queue": "e2e-rpt117-ctrl-a2-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.control-char-name",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "400"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        },
+        {
+          "attempt": 3,
+          "runId": "rpt117-ctrl-a3",
+          "keySpace": {
+            "database": "e2e_rpt117_ctrl_a3",
+            "bucket": "e2e-rpt117-ctrl-a3",
+            "queue": "e2e-rpt117-ctrl-a3-evidence-processing"
+          },
+          "precondition": "空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间；无种子数据",
+          "scriptExitCode": 0,
+          "verdict": "reproduced",
+          "signature": {
+            "errorClass": "assertion",
+            "assertionId": "post-enforcement-points.control-char-name",
+            "semanticMarkers": [
+              {
+                "key": "body.id",
+                "value": "number"
+              },
+              {
+                "key": "http.status.actual",
+                "value": "201"
+              },
+              {
+                "key": "http.status.expected",
+                "value": "400"
+              }
+            ]
+          },
+          "comparison": {
+            "matched": true,
+            "reason": "matched",
+            "differences": []
+          }
+        }
+      ],
+      "precondition": "每轮：空库（DROP DATABASE WITH FORCE + CREATE）→ prisma migrate deploy 至最新 → 空 bucket → 空队列键空间，无种子数据；固定反例名（SOH 内嵌）在该轮库内不存在，故 name 唯一约束不撞（同库重复重放会 409 伪装成未复现）",
+      "baselineSignature": {
+        "errorClass": "assertion",
+        "assertionId": "post-enforcement-points.control-char-name",
+        "semanticMarkers": [
+          {
+            "key": "body.id",
+            "value": "number"
+          },
+          {
+            "key": "http.status.actual",
+            "value": "201"
+          },
+          {
+            "key": "http.status.expected",
+            "value": "400"
+          }
+        ]
+      },
+      "compareReason": "matched",
+      "measuredAt": "2026-11-29T02:12:23Z",
+      "scriptSha256": "c03fd14fa22a6d37d7c9278fd39a227dcd5d7e112f22cc3d157c24fe79185eb3"
+    }
+  }
+}
