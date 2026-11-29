@@ -61,18 +61,19 @@ e2e_lifecycle_cli() { # <args...> → 返回 CLI 退出码（不 die；协议输
   return "$rc"
 }
 
-# --- 树 tar + 载荷同一 stdin 通道（#112 ci judge / confirm-fix commit 复用）-----
-# 既需事实源树（判定读入库签名 / 落账重预检）又需实测证据载荷的命令：载荷作为 tar
-# 成员 `.lifecycle-payload.json` 与树同批只读进容器，解包后以该成员为 stdin exec 引擎
-# （--root 指向解包目录）。与 #110 e2e_graduate_cli 同构（成员名不同），无 bind 架构的
-# 读取通道语义不变；协议输出入 $E2E_LIFECYCLE_OPS，调用方按 END/数据行解析。
-e2e_lifecycle_payload_cli() { # <payload-file> <args...> → 引擎退出码（不 die）
-  local payload="$1"; shift
+# --- 树 tar + 载荷同一 stdin 通道（review 整改 R4 统一实现）----------------------
+# 既需事实源树（判定读入库签名 / 落账重预检 / 编号占用核对）又需实测证据载荷的命令
+# 共用同一桥：载荷作为 tar 成员 <member-name>（如 `.lifecycle-payload.json`）与树同批
+# 只读进容器，解包后以该成员为 stdin exec 引擎（--root 指向解包目录）。无 bind 架构的
+# 读取通道语义不变；协议输出写入 <out-var> 指名的全局变量（调用方按 END/数据行解析）。
+# 此前同一实现复制三份（lifecycle/graduate/report，仅成员名不同），已合并于此。
+e2e_lifecycle_payload_bridge() { # <payload-file> <member-name> <out-var> <args...> → 引擎退出码（不 die）
+  local payload="$1" member="$2" outvar="$3"; shift 3
   [[ -n "${WS_IMAGE_EFFECTIVE:-}" ]] || die 3 "生命周期引擎需要 workspace 镜像（先 ensure_fresh_workspace）"
   local tarfile stagedir p
   tarfile="$(mktemp)" || die 4 "无法创建生命周期树 tar 临时文件"
   stagedir="$(mktemp -d)" || { rm -f "$tarfile"; die 4 "无法创建生命周期载荷暂存目录"; }
-  if ! cp "$payload" "$stagedir/.lifecycle-payload.json"; then
+  if ! cp "$payload" "$stagedir/$member"; then
     rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期载荷暂存失败：$payload"
   fi
   local -a tar_paths=()
@@ -86,15 +87,23 @@ e2e_lifecycle_payload_cli() { # <payload-file> <args...> → 引擎退出码（�
     tar -cf "$tarfile" -T /dev/null \
       || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期空树打包失败"; }
   fi
-  (cd "$stagedir" && tar -rf "$tarfile" .lifecycle-payload.json) \
+  (cd "$stagedir" && tar -rf "$tarfile" "$member") \
     || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期载荷入 tar 失败"; }
   rm -rf "$stagedir"
-  E2E_LIFECYCLE_OPS="$(mktemp)"
-  local inner='mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in "$@" < /tmp/in/.lifecycle-payload.json'
+  local outfile
+  outfile="$(mktemp)" || { rm -f "$tarfile"; die 4 "无法创建生命周期协议输出临时文件"; }
+  printf -v "$outvar" '%s' "$outfile"
+  local inner="mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in \"\$@\" < /tmp/in/$member"
   local rc=0
-  compose run --rm -T tools bash -c "$inner" _ "$@" < "$tarfile" > "$E2E_LIFECYCLE_OPS" || rc=$?
+  compose run --rm -T tools bash -c "$inner" _ "$@" < "$tarfile" > "$outfile" || rc=$?
   rm -f "$tarfile"
   return "$rc"
+}
+
+# ci judge / confirm-fix commit / retire 等（#112/#116）：协议输出入 E2E_LIFECYCLE_OPS
+e2e_lifecycle_payload_cli() { # <payload-file> <args...> → 引擎退出码（不 die）
+  local payload="$1"; shift
+  e2e_lifecycle_payload_bridge "$payload" .lifecycle-payload.json E2E_LIFECYCLE_OPS "$@"
 }
 
 # 协议行提取用 awk（POSIX，macOS 可用）——不用 grep -P（BSD grep 无 -P，原型坑）
@@ -135,44 +144,12 @@ e2e_ops_path_symlink_check() { # <relpath> → 0 安全 / 1 有符号链接分�
   return 0
 }
 
-# --- V 载荷：宿主生成 .verify-run → tar 注入执行器 → 真跑一次 → 判定 -----------
-e2e_verify_payload_run() { # <id数字段> <expect:fail|pass> <b64> → 0 判定相符 / 9 不符
-  local vid="$1" expect="$2" b64="$3"
-  [[ -n "${E2E_PROJECT:-}" && -n "${E2E_IMAGE_EFFECTIVE:-}" ]] \
-    || die 3 "校验运行需要 per-run 隔离栈（api/worker/web + 执行器镜像）；V 载荷由毕业命令在 run 内驱动（#110）。修复：先起 run（devenv explore / 后续 graduate）"
-  # 前置健康检查（v1 失败归因靠前置健康 + 日志判读，Spec-e2e 风险节）
-  e2e_wait_healthy api 120
-  local tmpd="$E2E_LIFECYCLE_DIR/.verify-run"
-  rm -rf "$tmpd"
-  mkdir -p "$tmpd" || die 4 "校验运行临时目录不可写：$tmpd"
-  if ! printf '%s' "$b64" | openssl base64 -d -A > "$tmpd/def-$vid.verify.spec.ts" 2>/dev/null; then
-    rm -rf "$tmpd"
-    die 4 "V 载荷 base64 解码失败（def-${vid}）"
-  fi
-  ev step.started target="graduate verify-run" defect="$vid" expect="$expect"
-  local rc=0
-  (cd "$tmpd" && tar -cf - .) \
-    | e2e_compose run --rm -T e2e bash -c \
-      'mkdir -p /workspace/apps/e2e/.verify-run && tar -x -C /workspace/apps/e2e/.verify-run && cd /workspace/apps/e2e && pnpm --filter @ne/e2e exec playwright test --config=playwright.verify.config.ts' >&2 || rc=$?
-  rm -rf "$tmpd"
-  E2E_LIFECYCLE_TASK_RC="$rc"
-  if [[ "$expect" == "fail" ]]; then
-    if (( rc != 0 )); then
-      ev step.completed target="graduate verify-run" verdict="reproduced" expect="$expect" taskRc="$rc"
-      return 0
-    fi
-    ev step.completed target="graduate verify-run" verdict="did-not-fail" expect="$expect" taskRc="$rc"
-    return 9
-  fi
-  if (( rc == 0 )); then
-    ev step.completed target="graduate verify-run" verdict="passed" expect="$expect" taskRc="$rc"
-    return 0
-  fi
-  ev step.completed target="graduate verify-run" verdict="still-failing" expect="$expect" taskRc="$rc"
-  return 9
-}
-
-# --- 宿主侧原子应用：先 V 后 END 后 W/D；任一拒绝 → 零落盘 + 原因 --------------
+# --- 宿主侧原子应用：END 后 W/D；任一拒绝 → 零落盘 + 原因 -----------------------
+# V 行协议的诚实口径（review 整改 R5）：V 载荷只由**只读计划命令**（graduate
+# transcribe / confirm-fix plan）发射，宿主编排从查询输出直接解析并驱动 per-run
+# 真跑（e2e_verdict_verify_run），**不经本函数**。落账 op（commit/confirm）从不含
+# V 行——本路径曾是 #106 一段式设计的死代码（判定弱于 judgeVerifyRun：空转可伪过），
+# 故删除；V 行出现在落账流是协议异常，fail-closed 拒绝（exit 4 零落盘）。
 e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_LIFECYCLE_REFUSAL）
   local ops="$1"
   E2E_LIFECYCLE_REFUSAL=""
@@ -180,15 +157,10 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
   vline="$(awk -F'\t' '$1=="V"{print; exit}' "$ops")"
   endline="$(e2e_lifecycle_ops_end "$ops")"
 
-  # 1) V 载荷先真跑：判定不符 → 9，工作区零改动
+  # 1) V 行在落账流属协议异常（真跑由编排层驱动，不经 op 应用）→ fail-closed
   if [[ -n "$vline" ]]; then
-    local _t vid vexpect vb64 vrc=0
-    IFS=$'\t' read -r _t vid vexpect vb64 <<<"$vline"
-    e2e_verify_payload_run "$vid" "$vexpect" "$vb64" || vrc=$?
-    if (( vrc != 0 )); then
-      E2E_LIFECYCLE_REFUSAL="毕业校验运行判定不符（expect=${vexpect}，实际判定见上方 verdict 事件）——工作区零改动（全有或全无）"
-      return 9
-    fi
+    E2E_LIFECYCLE_REFUSAL="op 协议异常：V 校验载荷出现在落账流（V 行只属只读计划命令 graduate transcribe/confirm-fix plan 的输出，真跑由宿主编排驱动）——工作区零改动"
+    return 4
   fi
 
   # 2) END error → 透传引擎声明的退出码，零落盘
@@ -352,6 +324,90 @@ e2e_lifecycle_refuse() { # <code>
   local code="$1"
   final failed "$code" reason="$E2E_LIFECYCLE_REFUSAL" taskRc="$E2E_LIFECYCLE_TASK_RC"
   die "$code" "$E2E_LIFECYCLE_REFUSAL"
+}
+
+# --- verify 真跑 + 判定（review 整改 R4 统一实现；graduate/confirm-fix 共用）-----
+# graduate（#110/#111）与 confirm-fix（#112）的「verify 形态注入执行器 → 独立 verify
+# 配置真跑一次 → 导出 verify-results.json」与「graduate judge 真跑判定（#110 同一
+# 判定器，两方向核对证据真实执行）」两段编排机械同构，仅标签/载荷字段不同，统一于此。
+# 拒绝原因入 E2E_VRUN_REFUSAL（调用方复制到模块全局）；Playwright 原始退出码入
+# E2E_VRUN_TASK_RC（诊断）；判定证据（单行紧凑 JSON）入 E2E_VRUN_VERDICT_JSON。
+E2E_VRUN_REFUSAL=""
+E2E_VRUN_TASK_RC=""
+E2E_VRUN_VERDICT_JSON="null"
+
+e2e_verdict_verify_run() { # <label> <vid> <expect> <b64> → 0 结果已导出 / 非 0 环境错误码
+  local label="$1" vid="$2" expect="$3" b64="$4"
+  [[ -n "$vid" && -n "$b64" ]] || { E2E_VRUN_REFUSAL="缺 V 校验载荷（计划/转写协议异常）"; return 4; }
+  # 前置健康检查（v1 失败归因靠前置健康 + 日志判读，Spec-e2e 风险节）
+  e2e_wait_healthy api 120
+  local tmpd="$E2E_LIFECYCLE_DIR/.verify-run"
+  rm -rf "$tmpd"
+  mkdir -p "$tmpd" || { E2E_VRUN_REFUSAL="校验运行临时目录不可写：$tmpd"; return 4; }
+  if ! printf '%s' "$b64" | openssl base64 -d -A > "$tmpd/def-$vid.verify.spec.ts" 2>/dev/null; then
+    rm -rf "$tmpd"
+    E2E_VRUN_REFUSAL="V 载荷 base64 解码失败（def-${vid}）"
+    return 4
+  fi
+  ev step.started target="$label verify-run" defect="$vid" expect="$expect" runId="$E2E_ACTIVE_RUN_ID"
+  local rc=0
+  (cd "$tmpd" && tar -cf - .) \
+    | e2e_compose run --rm -T e2e bash -c \
+      'mkdir -p /workspace/apps/e2e/.verify-run && tar -x -C /workspace/apps/e2e/.verify-run && cd /workspace/apps/e2e && pnpm --filter @ne/e2e exec playwright test --config=playwright.verify.config.ts' >&2 || rc=$?
+  rm -rf "$tmpd"
+  E2E_VRUN_TASK_RC="$rc"
+  # 导出产物（verify-results.json 全量结果 → 签名提取与判定）；导出失败 = 无证据
+  local export_rc=0
+  e2e_export_artifacts || export_rc=$?
+  if (( export_rc != 0 )); then
+    E2E_VRUN_REFUSAL="校验运行产物导出失败（exit ${export_rc}）——无法留存证据：$E2E_RUN_DIR"
+    return 4
+  fi
+  if [[ ! -f "$E2E_RUN_DIR/verify-results.json" ]]; then
+    E2E_VRUN_REFUSAL="校验运行未产出 verify-results.json（执行器/配置异常？）——无证据不得判定"
+    return 4
+  fi
+  return 0
+}
+
+e2e_verdict_judge() { # <label> <vid> <expect> <specRel> <assertionId> <method> <path> <expectStatus|空>
+                      # → 0 判定相符 / 9 不符 / 非 0 其它
+  local label="$1" vid="$2" expect="$3" spec_rel="$4" assertion_id="$5" method="$6" path="$7" expect_status="$8"
+  local payload verdict rc=0
+  E2E_VRUN_VERDICT_JSON="null" # 每次判定重新采集（失败路径不留陈旧证据）
+  payload="$(mktemp)" || { E2E_VRUN_REFUSAL="无法创建 judge 载荷临时文件"; return 4; }
+  local es="null"
+  [[ -n "$expect_status" ]] && es="$expect_status"
+  jq -cn --argjson results "$(cat "$E2E_RUN_DIR/verify-results.json")" \
+    --arg expect "$expect" --arg specRel "$spec_rel" \
+    --arg assertionId "$assertion_id" --arg method "$method" \
+    --arg path "$path" --argjson es "$es" \
+    '{results:$results,expect:$expect,specRel:$specRel,assertionId:$assertionId,
+      request:{method:$method,path:$path},expectStatus:$es}' > "$payload" \
+    || { rm -f "$payload"; E2E_VRUN_REFUSAL="judge 载荷装配失败"; return 4; }
+  e2e_signature_query "$payload" graduate judge || rc=$?
+  rm -f "$payload"
+  if (( rc != 0 )); then
+    E2E_VRUN_REFUSAL="真跑判定引擎拒绝（exit ${rc}）：${E2E_SIG_REFUSAL}"
+    return "$rc"
+  fi
+  verdict="$(printf '%s\n' "$E2E_SIG_DATA" | awk -F'\t' '$1=="VERDICT"{print $2}')"
+  if [[ -z "$verdict" ]]; then
+    E2E_VRUN_REFUSAL="判定引擎未输出 VERDICT 数据线（协议通道被污染？）"
+    return 4
+  fi
+  E2E_VRUN_VERDICT_JSON="$verdict"
+  local ok kind reason
+  ok="$(printf '%s' "$verdict" | jq -r '.ok')"
+  kind="$(printf '%s' "$verdict" | jq -r '.verdict')"
+  reason="$(printf '%s' "$verdict" | jq -r '.reason')"
+  ev step.completed target="$label verify-run" defect="$vid" expect="$expect" \
+    verdict="$kind" executed="$(printf '%s' "$verdict" | jq -r '.executed')" taskRc="$E2E_VRUN_TASK_RC"
+  if [[ "$ok" != "true" ]]; then
+    E2E_VRUN_REFUSAL="${label} 真跑判定不符（expect=${expect}，verdict=${kind}）：${reason}——工作区零改动（全有或全无）"
+    return 9
+  fi
+  return 0
 }
 
 # --- 远端编号叠读（best-effort，经 devenv gh 入口；失败回退本地）---------------

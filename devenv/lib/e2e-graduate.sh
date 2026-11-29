@@ -115,39 +115,13 @@ e2e_graduate_token_field() { # <令牌字符串> <字段> → 字段值（解码
   printf '%s' "$std" | openssl base64 -d -A 2>/dev/null | jq -r --arg f "$2" '.[$f] // empty'
 }
 
-# --- commit 引擎桥：树 tar + 载荷同一 stdin 通道（镜像 #109 report 桥）-----------
-# commit 既需事实源树（状态机/记录绑定/位占用重预检 + 缓存重建）又需实测证据载荷，
-# 故载荷作为 tar 成员 `.graduate-payload.json` 与树同批只读进容器，解包后以该成员为
-# stdin exec 引擎（--root 指向解包目录）。无 bind 架构的读取通道语义不变。
+# --- commit 引擎桥：树 tar + 载荷同一 stdin 通道（review 整改 R4 统一实现）-------
+# commit/confirm 既需事实源树（状态机/记录绑定/位占用重预检 + 缓存重建）又需实测证据
+# 载荷，故载荷作为 tar 成员 `.graduate-payload.json` 与树同批只读进容器（共享桥实现见
+# lib/e2e-lifecycle.sh `e2e_lifecycle_payload_bridge`；无 bind 架构的读取通道语义不变）。
 e2e_graduate_cli() { # <payload-file> <args...> → 引擎退出码（协议输出入 $E2E_GRAD_OPS）
   local payload="$1"; shift
-  [[ -n "${WS_IMAGE_EFFECTIVE:-}" ]] || die 3 "graduate 引擎需要 workspace 镜像（先 ensure_fresh_workspace）"
-  local tarfile stagedir p
-  tarfile="$(mktemp)" || die 4 "无法创建 graduate 树 tar 临时文件"
-  stagedir="$(mktemp -d)" || { rm -f "$tarfile"; die 4 "无法创建 graduate 载荷暂存目录"; }
-  if ! cp "$payload" "$stagedir/.graduate-payload.json"; then
-    rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "graduate 载荷暂存失败：$payload"
-  fi
-  local -a tar_paths=()
-  for p in defects replay tests "$E2E_LIFECYCLE_REGISTRY"; do
-    if [[ -e "$E2E_LIFECYCLE_DIR/$p" ]]; then tar_paths+=("$p"); fi
-  done
-  if (( ${#tar_paths[@]} > 0 )); then
-    (cd "$E2E_LIFECYCLE_DIR" && tar -cf "$tarfile" "${tar_paths[@]}") \
-      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "graduate 事实源树打包失败"; }
-  else
-    tar -cf "$tarfile" -T /dev/null \
-      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "graduate 空树打包失败"; }
-  fi
-  (cd "$stagedir" && tar -rf "$tarfile" .graduate-payload.json) \
-    || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "graduate 载荷入 tar 失败"; }
-  rm -rf "$stagedir"
-  E2E_GRAD_OPS="$(mktemp)"
-  local inner='mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in "$@" < /tmp/in/.graduate-payload.json'
-  local rc=0
-  compose run --rm -T tools bash -c "$inner" _ "$@" < "$tarfile" > "$E2E_GRAD_OPS" || rc=$?
-  rm -f "$tarfile"
-  return "$rc"
+  e2e_lifecycle_payload_bridge "$payload" .graduate-payload.json E2E_GRAD_OPS "$@"
 }
 
 # --- ① transcribe：只读事实源 → 数据线 + V 载荷（零落盘）-----------------------
@@ -217,80 +191,30 @@ e2e_graduate_transcribe() { # <id> <fixed:0|1> → 0 计划入 E2E_GRAD_* / 非 
   return 0
 }
 
-# --- ② 真跑：verify 形态注入执行器 → 独立 verify 配置真跑一次 → 导出结果 ---------
-# 复用 #106 V 载荷机制（宿主 .verify-run 生成 → tar 注入执行器 overlay → verify 配置），
-# 但毕业需要**证据反馈**（签名写入记录），故由本编排驱动真跑 + 导出 + judge，再 commit。
+# --- ② 真跑/判定（review 整改 R4 共享实现；语义与 #110 编排一致）-----------------
+# verify 形态注入执行器 → 独立 verify 配置真跑一次 → 导出 verify-results.json →
+# graduate judge 两方向核对证据真实执行。与 confirm-fix 的机械同构段统一于
+# lib/e2e-lifecycle.sh（e2e_verdict_verify_run / e2e_verdict_judge）；本包装只做
+# 模块全局与共享全局之间的搬运（语义不变）。
 e2e_graduate_verify_run() { # → 0 真跑完成（结果已导出）/ 非 0 环境错误码
-  local vid="$E2E_GRAD_VID" b64="$E2E_GRAD_VB64"
-  [[ -n "$vid" && -n "$b64" ]] || { E2E_GRAD_REFUSAL="缺 V 校验载荷（转写协议异常）"; return 4; }
-  # 前置健康检查（v1 失败归因靠前置健康 + 日志判读，Spec-e2e 风险节）：环境未就绪归 3/5
-  e2e_wait_healthy api 120
-  local tmpd="$E2E_LIFECYCLE_DIR/.verify-run"
-  rm -rf "$tmpd"
-  mkdir -p "$tmpd" || { E2E_GRAD_REFUSAL="校验运行临时目录不可写：$tmpd"; return 4; }
-  if ! printf '%s' "$b64" | openssl base64 -d -A > "$tmpd/def-$vid.verify.spec.ts" 2>/dev/null; then
-    rm -rf "$tmpd"
-    E2E_GRAD_REFUSAL="V 载荷 base64 解码失败（def-${vid}）"
-    return 4
-  fi
-  ev step.started target="graduate verify-run" defect="$vid" expect="$E2E_GRAD_VEXPECT" runId="$E2E_ACTIVE_RUN_ID"
+  E2E_VRUN_REFUSAL=""
   local rc=0
-  (cd "$tmpd" && tar -cf - .) \
-    | e2e_compose run --rm -T e2e bash -c \
-      'mkdir -p /workspace/apps/e2e/.verify-run && tar -x -C /workspace/apps/e2e/.verify-run && cd /workspace/apps/e2e && pnpm --filter @ne/e2e exec playwright test --config=playwright.verify.config.ts' >&2 || rc=$?
-  rm -rf "$tmpd"
-  E2E_LIFECYCLE_TASK_RC="$rc"
-  # 导出产物（verify-results.json 全量结果 → 签名提取与判定）；导出失败 = 无证据
-  local export_rc=0
-  e2e_export_artifacts || export_rc=$?
-  if (( export_rc != 0 )); then
-    E2E_GRAD_REFUSAL="校验运行产物导出失败（exit ${export_rc}）——无法留存证据：$E2E_RUN_DIR"
-    return 4
-  fi
-  if [[ ! -f "$E2E_RUN_DIR/verify-results.json" ]]; then
-    E2E_GRAD_REFUSAL="校验运行未产出 verify-results.json（执行器/配置异常？）——无证据不得判定"
-    return 4
-  fi
-  return 0
+  e2e_verdict_verify_run graduate "$E2E_GRAD_VID" "$E2E_GRAD_VEXPECT" "$E2E_GRAD_VB64" || rc=$?
+  E2E_LIFECYCLE_TASK_RC="$E2E_VRUN_TASK_RC"
+  [[ -n "$E2E_VRUN_REFUSAL" ]] && E2E_GRAD_REFUSAL="$E2E_VRUN_REFUSAL"
+  return "$rc"
 }
 
-# --- ② judge：两方向核对证据真实执行（纯引擎 judgeVerifyRun）--------------------
 e2e_graduate_judge() { # → 0 判定相符（签名入 E2E_GRAD_SIGNATURE）/ 9 不符 / 非 0 其它
-  local payload verdict rc=0
-  payload="$(mktemp)" || { E2E_GRAD_REFUSAL="无法创建 judge 载荷临时文件"; return 4; }
-  local es="null"
-  [[ -n "$E2E_GRAD_EXPECT_STATUS" ]] && es="$E2E_GRAD_EXPECT_STATUS"
-  jq -cn --argjson results "$(cat "$E2E_RUN_DIR/verify-results.json")" \
-    --arg expect "$E2E_GRAD_EXPECT" --arg specRel "$E2E_GRAD_SPEC_REL" \
-    --arg assertionId "$E2E_GRAD_ASSERTION_ID" --arg method "$E2E_GRAD_REQ_METHOD" \
-    --arg path "$E2E_GRAD_REQ_PATH" --argjson es "$es" \
-    '{results:$results,expect:$expect,specRel:$specRel,assertionId:$assertionId,
-      request:{method:$method,path:$path},expectStatus:$es}' > "$payload" \
-    || { rm -f "$payload"; E2E_GRAD_REFUSAL="judge 载荷装配失败"; return 4; }
-  e2e_signature_query "$payload" graduate judge || rc=$?
-  rm -f "$payload"
-  if (( rc != 0 )); then
-    E2E_GRAD_REFUSAL="真跑判定引擎拒绝（exit ${rc}）：${E2E_SIG_REFUSAL}"
-    return "$rc"
-  fi
-  verdict="$(printf '%s\n' "$E2E_SIG_DATA" | awk -F'\t' '$1=="VERDICT"{print $2}')"
-  if [[ -z "$verdict" ]]; then
-    E2E_GRAD_REFUSAL="判定引擎未输出 VERDICT 数据线（协议通道被污染？）"
-    return 4
-  fi
-  E2E_GRAD_VERDICT_JSON="$verdict"
-  local ok kind reason
-  ok="$(printf '%s' "$verdict" | jq -r '.ok')"
-  kind="$(printf '%s' "$verdict" | jq -r '.verdict')"
-  reason="$(printf '%s' "$verdict" | jq -r '.reason')"
-  E2E_GRAD_SIGNATURE="$(printf '%s' "$verdict" | jq -c '.signature // null')"
-  ev step.completed target="graduate verify-run" defect="$E2E_GRAD_VID" expect="$E2E_GRAD_EXPECT" \
-    verdict="$kind" executed="$(printf '%s' "$verdict" | jq -r '.executed')" taskRc="$E2E_LIFECYCLE_TASK_RC"
-  if [[ "$ok" != "true" ]]; then
-    E2E_GRAD_REFUSAL="毕业校验运行判定不符（expect=${E2E_GRAD_EXPECT}，verdict=${kind}）：${reason}——工作区零改动（全有或全无）"
-    return 9
-  fi
-  return 0
+  E2E_VRUN_REFUSAL=""
+  local rc=0
+  e2e_verdict_judge graduate "$E2E_GRAD_VID" "$E2E_GRAD_EXPECT" "$E2E_GRAD_SPEC_REL" \
+    "$E2E_GRAD_ASSERTION_ID" "$E2E_GRAD_REQ_METHOD" "$E2E_GRAD_REQ_PATH" "$E2E_GRAD_EXPECT_STATUS" || rc=$?
+  # 判定证据恒搬运（失败也留痕）；签名在判定相符时由引擎给出（rebased 到 repro 身份）
+  E2E_GRAD_VERDICT_JSON="$E2E_VRUN_VERDICT_JSON"
+  E2E_GRAD_SIGNATURE="$(printf '%s' "$E2E_VRUN_VERDICT_JSON" | jq -c '.signature // null' 2>/dev/null || printf 'null')"
+  [[ -n "$E2E_VRUN_REFUSAL" ]] && E2E_GRAD_REFUSAL="$E2E_VRUN_REFUSAL"
+  return "$rc"
 }
 
 # --- ② 收集核对：final 用例被复现配置收集（毕业不改 CI 文件，只验证收集）---------
