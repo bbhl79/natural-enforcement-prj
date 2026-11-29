@@ -3,7 +3,7 @@
 // replay: node apps/e2e/replay/DEF-0004.mjs
 import { expect, test } from '@playwright/test'
 
-test("DEF-0004 nearby 查询空坐标参数被静默当作 0（契约数值语义的空串语义缺席）", async ({ request, page }, testInfo) => {
+test("DEF-0004 nearby 查询空坐标参数被静默当作 0（契约数值语义的空串语义缺席）", async ({ request }, testInfo) => {
   // 补完断言（agent 会话发现 → 非机械路径补全，#117 项 11）：
   // 复现步骤 = 缺陷报告反例原样行使——GET nearby 携空 lat 参数（键名在手、值为空串）。
   // 被检验规则：空坐标参数不是合法数字字面量，契约应拒绝（400；对照 lat=abc → 400 invalid_type）。
