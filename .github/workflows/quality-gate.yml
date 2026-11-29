@@ -1,13 +1,19 @@
-# 同构本地与 CI 基础质量门（#71；Spec-工程基座 §6 质量门与 CI）
+# 同构本地与 CI 质量门（#71 基础门 + #72 e2e 复现轨道接入；Spec-工程基座 §6 /
+# Spec-e2e §13 CI 集成 / ADR docs/adr/2026-11-29-08-00-CI复现轨道门禁拓扑.md）
 #
 # 硬约束：本文件内一切项目操作经 ./devenv/devenv 唯一入口——直接调用 compose
 # 会被 doctor 的 ci-workflows 静态门禁拒绝（doctor 是首步，即自检）。
 #
 # 顺序（先快后慢）：doctor（CI 矩阵条目校验 + 实际运行时报告）→ 分支保护漂移
 # 核对（dev 两层规则集 vs 保存配置，#73 自锁闭环：削弱保护即本检查红、合入被
-# 必需检查挡住）→ verify（无服务，lint + typecheck + test:unit，本地与 CI 同一
-# 入口同一校验器）→ up → test（集成）→ 取证 → 拆栈。本票不含 e2e/复现轨道接入
-# （归 Spec-e2e 体系后续票）。
+# 必需检查挡住）→ verify（lint + typecheck + test:unit + 生命周期校验 +
+# **diff 级防降级**：基线由 devenv diff-base 解析——pull_request 取真实 base ref
+# tip / push 取真实前一提交 / workflow_dispatch 取默认分支 tip；基线缺失或不可
+# 解析即红，绝不静默跳过）→ up → test（集成）→ **ci（e2e 复现轨道：起隔离栈只跑
+# 复现用例 + 失败签名逐条判定——预期失败只有签名匹配才判绿，判定权在引擎，
+# 本文件不重新实现判定语义，只消费 devenv ci 退出码）→ 取证（含 e2e run 产物
+# 索引与 ci-verdict.json）→ e2e 产物上传（留存 14 天，Spec-e2e §12）→ 拆栈。
+# 探索轨道不进常规 CI 门禁（Spec-e2e §1：探索发现是产出，不是门禁信号）。
 #
 # 失败/取消分层（如实，不写绝对保证）：
 #   - 普通失败：先取证（!cancelled() 覆盖）再拆栈；
@@ -29,8 +35,11 @@ jobs:
     runs-on: ubuntu-24.04  # 固定（升级须重新验收；doctor 每次运行记录实际系统版本）
     timeout-minutes: 30    # 执行段预算（Spec：中位数 ≤ 30 分钟；超时即强制终止）
     steps:
-      - name: 检出源码
+      - name: 检出源码（全历史：diff 级防降级的 merge-base 需要连通历史）
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # 缺省浅克隆下 merge-base 不可解析会显式报错（fail-closed
+                          # 不静默放过）——但那属配置缺陷而非真实违规，此处直接修配置
 
       - name: doctor（CI 矩阵条目校验 + 报告实际运行时；含 workflow 静态门禁自检）
         run: |
@@ -60,13 +69,22 @@ jobs:
           printf '| 分支保护漂移核对 | %ds | %d |\n' "$((t1 - t0))" "$rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
-      - name: verify（无服务质量门：lint + typecheck + test:unit）
+      - name: verify（lint + typecheck + test:unit + 生命周期校验 + diff 级防降级）
+        # diff 级基线由 devenv diff-base 解析（#72，Spec-e2e §8：CI 必须带真实基线）：
+        # pull_request = 真实 base ref（origin/<GITHUB_BASE_REF> tip，显式 fetch）；
+        # push = 事件载荷真实前一提交；workflow_dispatch = 默认分支 tip。
+        # 基线缺失/不可解析 → diff-base 非零退出即本步红，**绝不静默跳过防降级**
+        # （verify 不带 --diff-base 时才不跑 diff 级——CI 路径禁止该形态）。
         run: |
           t0=$(date +%s)
           rc=0
-          ./devenv/devenv verify || rc=$?
+          BASE=""
+          BASE="$(./devenv/devenv diff-base)" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            ./devenv/devenv verify --diff-base "$BASE" || rc=$?
+          fi
           t1=$(date +%s)
-          printf '| verify | %ds | %d |\n' "$((t1 - t0))" "$rc" >> "$GITHUB_STEP_SUMMARY"
+          printf '| verify（diff-base=%s） | %ds | %d |\n' "${BASE:-解析失败}" "$((t1 - t0))" "$rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: up（起栈至真实健康终态：db/redis/rustfs + 迁移 + api/worker）
@@ -85,6 +103,21 @@ jobs:
           ./devenv/devenv test || rc=$?
           t1=$(date +%s)
           printf '| test | %ds | %d |\n' "$((t1 - t0))" "$rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: ci（e2e 复现轨道：隔离栈只跑复现用例 + 失败签名逐条判定）
+        # Spec-e2e §7/§13：判绿不依赖裸 expected-fail 语义——判定权在引擎
+        # （devenv ci 内部 judgeReproRun 逐条比对入库签名：签名匹配的预期失败判绿；
+        # 基础设施错误/定位失败/签名不符/意外通过均判红 exit 4）。本步骤只消费
+        # 退出码，不在 YAML 重新实现任何判定语义。探索轨道不进此门（Spec-e2e §1）。
+        # run 产物（results.json / ci-verdict.json / trace / html-report / run.json）
+        # 落 .artifacts/e2e/<run-id>/，由取证步骤索引、上传步骤留存 14 天。
+        run: |
+          t0=$(date +%s)
+          rc=0
+          ./devenv/devenv ci || rc=$?
+          t1=$(date +%s)
+          printf '| ci（复现轨道+签名判定） | %ds | %d |\n' "$((t1 - t0))" "$rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: 取证（诊断材料；普通失败路径先取证再拆栈）
@@ -112,6 +145,24 @@ jobs:
           echo "rc=$? logs-all" >> "$E/capture.rc"
           ./devenv/devenv doctor > "$E/doctor.txt" 2>&1
           echo "rc=$? doctor" >> "$E/capture.rc"
+          # e2e 复现轨道证据（#72）：ci-verdict.json（判定引擎逐条判定——预期失败
+          # 签名匹配判绿的权威证据）与 run.json（run 登记册副本）收进取证目录；
+          # 完整产物树（results/trace/html-report/录屏）在 .artifacts/e2e/ 由
+          # 「上传 e2e 复现轨道产物」步骤留存 14 天。cp 失败不红（continue-on-error
+          # 步骤口径），以 e2e-copies.txt 可查。
+          : > "$E/e2e-copies.txt"
+          for d in .artifacts/e2e/*/; do
+            [ -d "$d" ] || continue
+            rid="$(basename "$d")"
+            for f in ci-verdict.json run.json; do
+              if [ -f "$d$f" ]; then
+                cp "$d$f" "$E/e2e-${rid}-${f}" 2>/dev/null \
+                  && echo "copied $d$f -> e2e-${rid}-${f}" >> "$E/e2e-copies.txt" \
+                  || echo "copy-failed $d$f" >> "$E/e2e-copies.txt"
+              fi
+            done
+          done
+          ls .artifacts/e2e/ > "$E/e2e-runs-index.txt" 2>&1 || echo "no .artifacts/e2e/" > "$E/e2e-runs-index.txt"
           t1=$(date +%s)
           printf '| 取证 | %ds | 0 |\n' "$((t1 - t0))" >> "$GITHUB_STEP_SUMMARY"
           exit 0
@@ -125,6 +176,17 @@ jobs:
           path: .artifacts/ci/
           include-hidden-files: true  # 路径在隐藏目录 .artifacts/ 下（v4 默认排除隐藏路径）
           retention-days: 30
+          if-no-files-found: warn
+
+      - name: 上传 e2e 复现轨道产物（留存 14 天）
+        if: ${{ !cancelled() }}
+        continue-on-error: true  # 同取证口径：产物服务瞬断不得把绿跑判红；质量结论归 verify/ci
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-repro-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .artifacts/e2e/
+          include-hidden-files: true
+          retention-days: 14  # Spec-e2e §12：CI 产物上传 retention 14 天
           if-no-files-found: warn
 
       - name: 拆栈（尽力收尾；取消/强制终止不写绝对保证）
