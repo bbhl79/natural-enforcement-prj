@@ -497,6 +497,69 @@ run_cmd r6f "$DEVENV" e2e unpin green-p1
 [[ "$RC" == 8 ]] && pass "R6 已解钉重复解钉 → exit 8" || fail "R6f" "rc=$RC（期望 8）"
 
 # ---------------------------------------------------------------------------
+# R8（review2 P9）：篡改登记册 .network 指向开发栈网络 → 双条件不满足 → 不删 + WARN
+#     （旧口径只核 db/bucket/queue/project：network 被篡改时双条件仍通过，
+#      e2e_disconnect_infra 会拿开发栈 db/redis/rustfs 跑 `network disconnect -f`
+#      ——开发栈下线，违 COMMANDS.md §12「开发资源永不进候选集」）
+# ---------------------------------------------------------------------------
+seed_reg tamper-net explore ok "$AGED_ISO" false
+# 篡改成**开发栈默认网络名**（compose 的 <project>_default）——最坏情况
+jq --arg n "${PROJECT}_default" '.network=$n' "$REGDIR/tamper-net.json" > "$REGDIR/tn.tmp" && mv "$REGDIR/tn.tmp" "$REGDIR/tamper-net.json"
+: > "$STATE/calls.log"
+run_cmd r8 env E2E_MAX_PINNED_RUNS=50 "$DEVENV" explore --run-id trigger-c1
+[[ "$RC" == 0 ]] && pass "R8 触发 explore 成功" || fail "R8" "rc=$RC err=$(tail -6 "$SANDBOX/r8.err")"
+grep -q '双条件不满足' "$SANDBOX/r8.err" \
+  && pass "R8 篡改 network（指向开发栈网络）→ 双条件不满足 WARN 不删" || fail "R8" "缺双条件 WARN：$(tail -6 "$SANDBOX/r8.err")"
+if grep -q 'DROP DATABASE IF EXISTS "e2e_tamper_net"' "$STATE/calls.log" \
+  || grep -q 'delete-bucket.js e2e-tamper-net' "$STATE/calls.log"; then
+  fail "R8" "network 被篡改的 run 仍进了删除候选：$(grep -E 'tamper' "$STATE/calls.log" | tail -5)"
+else
+  pass "R8 篡改 network 的 run 未被回收（库/bucket 未删）"
+fi
+if grep -q "network disconnect -f ${PROJECT}_default" "$STATE/calls.log" \
+  || grep -q "network rm ${PROJECT}_default" "$STATE/calls.log"; then
+  fail "R8" "开发栈网络被 disconnect/rm（开发栈下线）：$(grep -E 'network (disconnect|rm)' "$STATE/calls.log" | tail -3)"
+else
+  pass "R8 开发栈网络未被 disconnect/rm（只拆 per-run 派生网络）"
+fi
+grep -qx 'natural_enforcement_dev' "$STATE/dbs.txt" && grep -qx 'ne-dev-evidence' "$STATE/buckets.txt" \
+  && pass "R8 开发资源完好" || fail "R8" "开发资源受损"
+
+# ---------------------------------------------------------------------------
+# R9（review2 P7）：「全部发现已登记」必须可证明——2 发现 / 1 登记 → 拒绝解钉
+#     （旧口径只要有一条登记就放行，发现数多于登记数也只是 WARN）
+# ---------------------------------------------------------------------------
+jq -cn --arg uri ".artifacts/e2e/half-p1/results.json" \
+  '{schemaVersion:1,id:"DEF-9002",status:"reported",engine:"fast-check",layer:"api",severity:"low",
+    title:"t",summary:"s",charter:"c",suspectedArea:"a",discoveredAt:"x",discoveredBy:"y",sanitized:true,
+    evidence:[{type:"json-report",uri:$uri}],
+    reproducibility:{kind:"external-state",replayCommand:"node x.mjs",gate:{attempts:3,keySpaces:["half-p1"],allFailed:true}}}' \
+  > "$MINI/apps/e2e/defects/DEF-9002.json"
+seed_reg half-p1 explore failed "$NOW_ISO" true
+jq '.stats.unexpected=2 | .status="failed"' "$ART/half-p1/run.json" > "$ART/half-p1/r.tmp" && mv "$ART/half-p1/r.tmp" "$ART/half-p1/run.json"
+run_cmd r9 "$DEVENV" e2e unpin half-p1
+[[ "$RC" == 8 ]] && pass "R9 2 发现 / 1 登记 → 拒绝解钉 exit 8" || fail "R9" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/r9.err")"
+grep -q '不可证明' "$SANDBOX/r9.err" \
+  && pass "R9 拒绝原因点明「全部发现已登记」不可证明" || fail "R9" "stderr 缺原因：$(tail -4 "$SANDBOX/r9.err")"
+[[ "$(jq -r '.pin.pinned' "$REGDIR/half-p1.json")" == "true" ]] \
+  && pass "R9 仍保持钉住（未写 pinned=false）" || fail "R9" "pin 状态被改：$(jq -c '.pin' "$REGDIR/half-p1.json")"
+
+# ---------------------------------------------------------------------------
+# R10（review2 P7）：证据损坏（run.json 缺失/损坏）不得当「无发现」解钉
+# ---------------------------------------------------------------------------
+seed_reg corrupt-p1 explore ok "$NOW_ISO" true
+printf 'not-json\n' > "$ART/corrupt-p1/run.json"
+run_cmd r10 "$DEVENV" e2e unpin corrupt-p1
+[[ "$RC" == 8 ]] && pass "R10 证据损坏 → 拒绝 no-findings 解钉 exit 8" || fail "R10" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/r10.err")"
+grep -q '不可判定' "$SANDBOX/r10.err" \
+  && pass "R10 拒绝原因点明证据不可判定" || fail "R10" "stderr 缺原因：$(tail -4 "$SANDBOX/r10.err")"
+[[ "$(jq -r '.pin.pinned' "$REGDIR/corrupt-p1.json")" == "true" ]] \
+  && pass "R10 仍保持钉住" || fail "R10" "pin 状态被改：$(jq -c '.pin' "$REGDIR/corrupt-p1.json")"
+# 显式放弃仍是唯一出口
+run_cmd r10b "$DEVENV" e2e unpin corrupt-p1 --abandon --reason "取证损坏，人工放弃"
+[[ "$RC" == 0 ]] && pass "R10 显式放弃（--abandon --reason）仍可解钉" || fail "R10b" "rc=$RC（期望 0）"
+
+# ---------------------------------------------------------------------------
 # R7 钉住清单查询（原因 + 时长）+ e2e runs 含 pin 状态
 # ---------------------------------------------------------------------------
 seed_reg query-p1 explore ok "$NOW_ISO" true
