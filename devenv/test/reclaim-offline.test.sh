@@ -477,18 +477,28 @@ SYN_SUFFIX="$(printf '%s' "synthetic-no-register" | sha256sum | awk '{print $1}'
 [[ ! -f "$REGISTRY/$SYN_SUFFIX.json" ]] \
   && pass "T6 注入身份跳过登记（不污染真实登记册）" \
   || fail "T6b" "合成身份被登记"
-# 注销：仅当 gitDir 匹配才移除（子 shell 执行，变量经环境传入）
-mkreg cafe0001 "$SANDBOX/gone-gitdir" "$SANDBOX/gone-root"
-OUT="$(DEVENV_REGISTRY_ROOT="$REGISTRY" GONE_GITDIR="$SANDBOX/gone-gitdir" bash -c '
-  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
-  worktree_deregister cafe0001 "/other/path"   # 不匹配 → 不删
-  [[ -f "$DEVENV_REGISTRY_ROOT/cafe0001.json" ]] && echo kept-mismatch
-  worktree_deregister cafe0001 "$GONE_GITDIR"  # 匹配 → 删除
-  [[ ! -f "$DEVENV_REGISTRY_ROOT/cafe0001.json" ]] && echo removed-match
-' _ "$MINI" 2>/dev/null)"
-[[ "$OUT" == *kept-mismatch* && "$OUT" == *removed-match* ]] \
-  && pass "T6 注销仅匹配 gitDir 时移除（suffix 复用不误删）" \
-  || fail "T6 dereg" "out=$OUT"
+# 登记永不自动注销（评审裁决）：代码面不存在 deregister 函数——注销会使
+# suffix 落入「未登记=待确认」，走正路删除（git worktree remove / branch-cleanup）
+# 的 worktree 镜像成为永久垃圾，架空本票目标。dead 条目保留正是回收依据。
+if grep -q 'worktree_deregister' "$MINI/devenv/lib/reclaim.sh" "$MINI/devenv/devenv" 2>/dev/null; then
+  fail "T6 dereg" "代码面仍存在 worktree_deregister（注销会使回收目标落空）"
+else
+  pass "T6 无自动注销路径（dead 条目保留=回收依据；评审裁决）"
+fi
+# 端到端目的断言：dead 登记保留时，其 wt tag 镜像（无其它引用）→ reclaim 候选。
+# deadbeef 登记自场景搭建起即 dead（gitDir 不存在）；T3 已验证 IMG_DEAD_ONLY
+# （tag wt-deadbeef）被判 reclaim 并实删——此处反向对照：把同一镜像改挂未登记
+# suffix tag，应落入 confirm（验证「注销即永久垃圾」的对照语义）。
+IMG_CTRLSUFFIX="$(h64 ctrl-suffix-img)"
+mkimg "$IMG_CTRLSUFFIX" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-eee90000"
+run t6c env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" --json reclaim-images
+v6c() { grep -F "sha256:$1" "$SANDBOX/t6c.out" | jq -r 'select(.event == "reclaim.image") | .verdict' | head -1; }
+[[ "$(v6c "$IMG_CTRLSUFFIX")" == confirm ]] \
+  && pass "T6 对照：未登记 suffix（等效于被注销的 dead）→ confirm 不回收（印证注销危害）" \
+  || fail "T6 ctrl" "verdict=$(v6c "$IMG_CTRLSUFFIX")（期望 confirm）"
+[[ -f "$REGISTRY/deadbeef.json" ]] \
+  && pass "T6 dead 登记在多次回收运行后仍保留（不自动清登记）" \
+  || fail "T6 dead-kept" "deadbeef 登记缺失"
 
 # ---------------------------------------------------------------------------
 # T7 git-list 补充：本克隆未登记 worktree 按 live 钉住（登记册非唯一事实源）

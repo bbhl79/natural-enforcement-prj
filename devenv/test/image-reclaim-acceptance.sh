@@ -61,8 +61,10 @@ SCRATCH_IMG=""
 SCRATCH_TAG_SUFFIX="dec0de75"   # scratch fixture 用的伪 dead suffix（8hex，不会撞真实 wt）
 
 cleanup() {
-  # 尽力恢复：删 B 的登记、清 scratch fixture 镜像与 B worktree 残骸
+  # 尽力恢复：删 B 的登记、清 scratch/undetermined fixture 与 B worktree 残骸
   rm -f "$REGISTRY_ROOT_REAL/$SCRATCH_TAG_SUFFIX.json" 2>/dev/null || true
+  rm -f "$REGISTRY_ROOT_REAL/0bad75cc.json" 2>/dev/null || true
+  rm -rf "/tmp/ne-75-undet-gitdir" 2>/dev/null || true
   if [[ -n "${B_SUFFIX:-}" ]]; then rm -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" 2>/dev/null || true; fi
   if [[ -n "${SCRATCH_IMG:-}" ]]; then docker rmi "sha256:$SCRATCH_IMG" >/dev/null 2>&1 || true; fi
   docker rmi "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null 2>&1 || true
@@ -104,8 +106,7 @@ if (( SKIP_BUILD )); then
   ev_log "== 1. 跳过构建（--skip-build；复用既有镜像）"
 else
   ev_log "== 1. A 构建（主 worktree devenv build）"
-  ev_run 01-a-build "$REPO_ROOT/devenv/devenv" --json build
-  rc=$?
+  ev_run 01-a-build "$REPO_ROOT/devenv/devenv" --json build || rc=$?
   if (( rc != 0 )); then ev_log "A 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
 fi
 A_WS_ID=""
@@ -141,8 +142,7 @@ B_SUFFIX="$(printf '%s' "$B_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
 ev_log "B worktree：$B_DIR（suffix=$B_SUFFIX；已叠加 A 未提交状态）"
 
 if (( SKIP_BUILD )); then :; else
-  (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build)
-  rc=$?
+  (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build) || rc=$?
   if (( rc != 0 )); then ev_log "B 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-B-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
 fi
 B_WS_ID=""
@@ -223,8 +223,7 @@ ev_log "== 4. dry-run 验收"
 docker image ls -aq --no-trunc | sort > "$EV_DIR/04-images-before.txt"
 docker ps -aq | sort > "$EV_DIR/04-containers-before.txt"
 docker volume ls -q | sort > "$EV_DIR/04-volumes-before.txt"
-ev_run 04-dry-run "$REPO_ROOT/devenv/devenv" --json reclaim-images
-rc=$?
+ev_run 04-dry-run "$REPO_ROOT/devenv/devenv" --json reclaim-images || rc=$?
 chk "AC1 dry-run exit 0" "$(( rc == 0 ? 0 : 1 ))" "rc=$rc"
 
 verdict_of() { # verdict_of <id64> → verdict（从 dry-run JSONL）
@@ -281,8 +280,7 @@ fi
 # 5. apply 验收（AC2/AC4/AC5 + 正向回收）
 # ---------------------------------------------------------------------------
 ev_log "== 5. apply 验收（默认宽限期——生产路径；fixture 已超龄不受影响）"
-ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply
-rc=$?
+ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
 # apply 允许 exit 0（全部删除成功）或 4（部分失败）；关键是分类语义
 applied_verdict() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/05-apply.out" | head -1; }
 applied_result() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.applied" and .id == $id) | .result' "$EV_DIR/05-apply.out" | head -1; }

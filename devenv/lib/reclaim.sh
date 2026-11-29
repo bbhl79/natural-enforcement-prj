@@ -14,7 +14,9 @@
 # 机器级 worktree 登记册：$XDG_STATE_HOME/natural-enforcement/worktree-registry/
 # （默认 ~/.local/state/…；DEVENV_REGISTRY_ROOT 测试覆盖）。engine 命令执行前
 # upsert 本 worktree 条目（DEVENV_WORKTREE_ID 注入时跳过——离线测试身份是
-# 合成的，不得污染真实登记册）；branch-cleanup --apply 删除 worktree 后尽力注销。
+# 合成的，不得污染真实登记册）。登记永不自动注销（评审裁决）：worktree
+# 被删除后 gitDir 消失，条目自然判定 dead——保留 dead 条目正是回收其镜像
+# 的依据；注销会使 suffix 落入「未登记=待确认」，镜像成为永久垃圾。
 #
 # 性能：扫描到的镜像可达千级（悬空产物累积），分类/报告用单个 awk 进程完成
 # （bash 每镜像多 fork 在 WSL2 下分钟级）；ISO 时间用纯 awk days-from-civil
@@ -22,6 +24,10 @@
 # ============================================================================
 
 RECLAIM_PROJECT_PREFIX="natural-enforcement/"
+
+# worktree suffix 派生（gitDir 路径 sha256 前 8 hex；与 stack.sh 身份口径一致——
+# printf '%s' 不带换行）。库内单一事实源，调用处不复制管道。
+reclaim_suffix_of() { printf '%s' "$1" | sha256sum | awk '{print $1}' | cut -c1-8; }
 
 # --- worktree 登记 ------------------------------------------------------------
 
@@ -49,18 +55,6 @@ worktree_register() {
       rm -f "$tmp" 2>/dev/null
       warn "worktree 登记写入失败：$root/$WT_SUFFIX.json（不影响本命令）"
     }
-  return 0
-}
-
-# 注销（branch-cleanup 成功删除 worktree 后；best-effort）。
-# 仅当登记条目仍指向被删除的 gitDir 时才移除（suffix 复用不误删新登记）。
-worktree_deregister() { # <suffix> <gitDir>
-  local root entry gl
-  root="$(reclaim_registry_root)"
-  entry="$root/$1.json"
-  [[ -f "$entry" ]] || return 0
-  gl="$(jq -r '.gitDir // empty' "$entry" 2>/dev/null)"
-  [[ "$gl" == "$2" ]] && rm -f "$entry" 2>/dev/null
   return 0
 }
 
@@ -148,7 +142,7 @@ reclaim_scan_worktrees() { # $1=输出文件
         [[ -d "$wt" ]] || continue
         wgd="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || continue
         [[ -n "$wgd" && -e "$wgd" ]] || continue
-        wsuffix="$(printf '%s' "$wgd" | sha256sum | awk '{print $1}' | cut -c1-8)"
+        wsuffix="$(reclaim_suffix_of "$wgd")"
         # 已在登记册条目中（任意状态）则跳过——登记册的原值优先
         if ! awk -v s="$wsuffix" '$1 == s {found=1} END {exit !found}' "$out"; then
           printf '%s\t%s\t%s\t%s\t%s\n' "$wsuffix" "live" "$wt" "$wgd" "git-list" >> "$out"

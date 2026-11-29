@@ -38,11 +38,15 @@
 engine 命令执行前自动登记本 worktree 到
 `~/.local/state/natural-enforcement/worktree-registry/<suffix>.json`（XDG state，
 持久；`DEVENV_WORKTREE_ID` 注入时跳过——离线测试身份不污染真实登记册）。
-`branch-cleanup --apply` 成功删除 worktree 后尽力注销。
+登记**永不自动注销**（评审裁决）：worktree 被 `git worktree remove` / branch-cleanup
+删除后 gitDir 消失，条目自然判定 dead——这正是回收其镜像的依据；注销会使
+suffix 落入「未登记=待确认」，镜像成为永久垃圾。
 
 回收时逐条只读核对：
 
-- gitDir 消失 = **dead**（git 层面确定死亡）——其 `wt-*` tag 不再钉住；
+- gitDir 消失 = **dead**（git 层面确定死亡：`git worktree remove` / branch-cleanup
+  必删 admin 目录）——其 `wt-*` tag 不再钉住。注意仅 `rm -rf <worktree-root>`
+  时 gitDir（主克隆 `.git/worktrees/` 内）仍在，落入下一条；
 - gitDir 在而 worktreeRoot 缺失 = **待确认**（移动窗口 / 损坏的删除，无法确定）——
   不自动清登记、不删除其镜像；
 - tag suffix 无登记 = 待确认（登记前时代 / 登记丢失，宁多留）。
@@ -54,7 +58,7 @@ engine 命令执行前自动登记本 worktree 到
 
 ```bash
 # 1. 审查（机器级 reclaim 锁互斥并发回收进程；扫描约 1–2 分钟/千级候选）
-./devenv/devenv reclaim-images | less       # 人读分类全清单（stderr）
+./devenv/devenv reclaim-images 2>&1 | less  # 人读分类全清单（输出走 stderr，管道须并入）
 ./devenv/devenv --json reclaim-images       # 机读 JSONL（CI/脚本消费）
 
 # 2. 执行

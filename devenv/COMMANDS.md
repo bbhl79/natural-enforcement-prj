@@ -494,8 +494,9 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 - **worktree 登记核对**：engine 命令执行前把本 worktree 登记到机器级登记册
   `~/.local/state/natural-enforcement/worktree-registry/`（XDG state；
   `DEVENV_REGISTRY_ROOT` 测试覆盖；`DEVENV_WORKTREE_ID` 注入时跳过——离线
-  合成身份不污染真实登记册）。`branch-cleanup --apply` 删除 worktree 后尽力
-  注销。回收时逐条核对：gitDir 消失 = dead（git 层面确定死亡）；gitDir 在而
+  合成身份不污染真实登记册）。登记**永不自动注销**（评审裁决：注销会使
+  suffix 落入未登记=待确认，镜像成为永久垃圾；gitDir 消失自然判 dead 才是
+  回收依据）。回收时逐条核对：gitDir 消失 = dead（git 层面确定死亡）；gitDir 在而
   worktreeRoot 缺失 = **待确认**（登记与目录不一致且无法确定——不自动清登记、
   不删除）；tag suffix 无登记 = 待确认。登记册不是唯一事实源：本克隆
   `git worktree list` 中的存活 worktree 即使未登记也按 live 钉住。

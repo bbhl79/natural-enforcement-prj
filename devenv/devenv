@@ -1111,16 +1111,17 @@ cmd_reclaim_images() {
   # ——并发消失即已被回收，不构成钉住证据缺口。输出 TSV：id/created/size/tags
   # （tags 空格分隔、已去 docker.io/ 前缀）。
   : > "$work/images.tsv"
-  reclaim_inspect_jq='.[0] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
-  reclaim_inspect_batch_jq='.[] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
+  local inspect_jq batch_jq
+  inspect_jq='.[0] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
+  batch_jq='.[] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
   local -a idarr=()
-  local iid ijson line chunk_out expected got
+  local iid ijson chunk_out expected got
   while IFS= read -r iid; do [[ -n "$iid" ]] && idarr+=("$iid"); done <<< "$ids"
   local total="${#idarr[@]}" idx=0 chunk_size=100 end
   while (( idx < total )); do
     end=$(( idx + chunk_size )); (( end > total )) && end=$total
     expected=$(( end - idx ))
-    chunk_out="$(reclaim_docker_timeout 60 docker image inspect "${idarr[@]:$idx:$expected}" 2>/dev/null | jq -r "$reclaim_inspect_batch_jq" 2>/dev/null)"
+    chunk_out="$(reclaim_docker_timeout 60 docker image inspect "${idarr[@]:$idx:$expected}" 2>/dev/null | jq -r "$batch_jq" 2>/dev/null)"
     got="$(printf '%s\n' "$chunk_out" | awk 'NF' | wc -l | tr -d ' ')"
     if [[ "$got" == "$expected" ]]; then
       printf '%s\n' "$chunk_out" | awk 'NF' >> "$work/images.tsv"
@@ -1128,7 +1129,7 @@ cmd_reclaim_images() {
       # 批量不完整/失败 → 本批降级逐镜像（失败的跳过）
       local sub=$(( idx ))
       while (( sub < end )); do
-        ijson="$(reclaim_docker_timeout 30 docker image inspect "${idarr[$sub]}" 2>/dev/null | jq -r "$reclaim_inspect_jq" 2>/dev/null)"
+        ijson="$(reclaim_docker_timeout 30 docker image inspect "${idarr[$sub]}" 2>/dev/null | jq -r "$inspect_jq" 2>/dev/null)"
         [[ -n "$ijson" ]] && printf '%s\n' "$ijson" >> "$work/images.tsv"
         sub=$(( sub + 1 ))
       done
@@ -1177,11 +1178,12 @@ cmd_reclaim_images() {
   # --- 应用：逐镜像复核后删除（无 -f；失败即保留并报告）---
   local n_deleted=0 n_failed=0 vid verdict reason aid aresult areason atags
   : > "$work/apply-results.tsv"
-  while IFS=$'\t' read -r vid verdict reason; do
-    [[ "$verdict" == "reclaim" ]] || continue
-    atags="$(awk -F'\t' -v i="$vid" '$1 == i {print $4; exit}' "$work/images.tsv")"
+  # 单次 awk 预生成 reclaim 清单（id+tags）——不在循环内逐镜像 fork awk
+  awk -F'\t' 'NR==FNR { if ($2 == "reclaim") want[$1]=1; next } want[$1] { print $1 "\t" $4 }'     "$work/verdicts.tsv" "$work/images.tsv" > "$work/reclaim-list.tsv"
+  while IFS=$'\t' read -r vid atags; do
+    [[ -n "$vid" ]] || continue
     reclaim_apply_one "$vid" "$atags" >> "$work/apply-results.tsv"
-  done < "$work/verdicts.tsv"
+  done < "$work/reclaim-list.tsv"
   while IFS=$'\t' read -r aid aresult areason; do
     case "$aresult" in
       deleted) n_deleted=$((n_deleted + 1)) ;;
@@ -1313,13 +1315,10 @@ cmd_branch_cleanup() {
   now_tip=$(git -C "$REPO_ROOT" rev-parse --verify "refs/heads/$branch" 2>/dev/null) || now_tip=""
   [[ "$now_tip" == "$BC_TIP" ]] || bc_fail_apply 4 "分支 $branch 在判定后被修改（tip ${now_tip:-?} ≠ 判定基准 $BC_TIP）——拒绝删除，请重新判定"
   if [[ -n "$BC_WORKTREE" ]]; then
-    # #75：移除前记下其 worktree 身份（git-dir 路径 + suffix）——移除后无法再从目录解析；
-    # 成功删除后尽力注销机器级登记（best-effort），使回收核对不再见到该登记。
-    local bc_gitdir="" bc_suffix=""
-    bc_gitdir="$(git -C "$BC_WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
-    [[ -n "$bc_gitdir" ]] && bc_suffix="$(printf '%s' "$bc_gitdir" | sha256sum | awk '{print $1}' | cut -c1-8)"
     git -C "$REPO_ROOT" worktree remove "$BC_WORKTREE" 1>&2 || bc_fail_apply 4 "worktree 移除失败：$BC_WORKTREE（判定已通过但删除失败，现场保留）"
-    [[ -n "$bc_suffix" && -n "$bc_gitdir" ]] && worktree_deregister "$bc_suffix" "$bc_gitdir"
+    # #75 评审裁决：不注销其机器级登记——gitDir 消失使登记自然判定 dead，
+    # 保留 dead 条目正是回收「正路删除的 worktree 镜像」的依据；注销会让
+    # suffix 落入「未登记=待确认」，其镜像成为永久垃圾（评审实测推论）。
   fi
   # 原子 compare-and-delete：仅当 ref 仍等于判定基准 BC_TIP 时删除（并发新增提交即失败，不强删）
   git -C "$REPO_ROOT" update-ref -d "refs/heads/$branch" "$BC_TIP" 1>&2 || bc_fail_apply 4 "分支删除失败：$branch（ref 已变动或删除失败，现场保留）"
