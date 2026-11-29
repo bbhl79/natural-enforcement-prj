@@ -360,6 +360,7 @@ ensure_tools_image() { # <tree>
   ev step.started target="tools base image"
   run_step_out "tools 镜像构建" \
     docker build -q -t "$TOOLS_IMAGE" \
+      --label "devenv.project=$DEVENV_PROJECT_ID" \
       --label "devenv.tools.input-hash=$h" \
       --build-arg "NODE_IMAGE=$node_image" \
       -f "$dir/devenv/tools.Dockerfile" "$dir"
@@ -406,6 +407,7 @@ build_workspace_from_snapshot() { # <tree> [已物化目录]
   ev step.started target="workspace image (snapshot build)"
   run_step_out "workspace 镜像构建" \
     docker build -q -t "$WS_IMAGE" \
+      --label "devenv.project=$DEVENV_PROJECT_ID" \
       --label "devenv.snapshot.hash=$s" \
       --label "devenv.snapshot.inputs=$(snapshot_inputs_manifest "$s")" \
       --label "devenv.base.image=$TOOLS_IMAGE_EFFECTIVE" \

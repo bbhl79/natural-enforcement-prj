@@ -49,6 +49,8 @@ source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
 source "$REPO_ROOT/devenv/lib/branch-protection.sh"
 # shellcheck source=lib/branch-cleanup.sh
 source "$REPO_ROOT/devenv/lib/branch-cleanup.sh"
+# shellcheck source=lib/reclaim.sh
+source "$REPO_ROOT/devenv/lib/reclaim.sh"
 
 trap 'e2e_cleanup_on_exit; gen_txn_rollback; lease_release_all; lock_release_all; snapshot_cleanup' EXIT
 
@@ -90,6 +92,12 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
   wait <svc> [--timeout N]  等待服务健康终态（db|redis|rustfs|api|worker|web；默认 60s）
   status                    人读总览（容器+锁+租约+镜像）
   images [--verify]         查看镜像锁与生效 DB 镜像（含覆盖来源）/ 校验运行态 digest 漂移
+  reclaim-images [--apply] [--min-age N]
+                            保守回收无主的项目构建产物镜像（#75）：仅 natural-enforcement/*
+                            tag 与带产物 label 的悬空镜像在范围；核对全部 worktree 登记 +
+                            容器引用（含已停止），任何引用存在都保留；默认 dry-run 只列不删，
+                            --apply 才执行（不用 -f，不动容器/卷/网络，非默认 prune）；
+                            --min-age N 宽限期分钟数（默认 1440，0=关闭）
   supply-chain [--container] 供应链门禁：catalog/allowBuilds/冷却期/锁文件漂移静态核对；
                             --container 再核对包内 agent skills/构建脚本待审批项（默认拒绝）
   e2e build                 构建 e2e 执行器镜像（官方 Playwright 基座 + 项目运行时；
@@ -126,7 +134,8 @@ GitHub App 认证入口（身份：GitHub App，非个人账号）：
   test:branch-cleanup       分支清理与归档保护受控验收 harness（真实 GitHub，App 身份；分阶段，
                             需与指挥者 UI 操作交错；记录提交哈希；详见 docs/agents/branch-cleanup.md）
   test:devenv               命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/
-                            供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排，mock docker）
+                            供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/
+                            镜像保守回收，mock docker）
 
 退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败 | 5 超时 | 6 锁冲突 | 20–23 认证入口
 EOF
@@ -268,7 +277,7 @@ cmd_doctor() {
     # #59 前共享项目 natural-enforcement 的遗留容器：不属于任何 worktree，
     # per-worktree down 不触碰；人工确认后清理，卷/镜像回收归 #75（宁多留勿误删）
     if docker ps -a --filter "label=com.docker.compose.project=natural-enforcement" --format '{{.Names}}' 2>/dev/null | grep -q .; then
-      chk legacy-project warn "发现 #59 前共享项目 natural-enforcement 的遗留容器（不被任何 worktree 管理，不影响隔离语义）；修复：人工确认后 docker rm，资源回收归 #75"
+      chk legacy-project warn "发现 #59 前共享项目 natural-enforcement 的遗留容器（不被任何 worktree 管理，不影响隔离语义）；修复：人工确认后 docker rm——容器引用解除后其镜像经 devenv reclaim-images（#75）回收"
     fi
   fi
 
@@ -1061,6 +1070,213 @@ cmd_images() {
 }
 
 # ---------------------------------------------------------------------------
+# 保守回收无主镜像（#75；Spec §10 + ADR 2026-11-29-01-30）
+# ---------------------------------------------------------------------------
+cmd_reclaim_images() {
+  local apply=0 min_age=1440
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --apply) apply=1; shift ;;
+      --min-age)
+        [[ -n "${2:-}" && "$2" =~ ^[0-9]+$ ]] || die 2 "--min-age 需要非负整数分钟数（0=关闭宽限期）"
+        min_age="$2"; shift 2 ;;
+      *) die 2 "未知参数：$1（用法：reclaim-images [--apply] [--min-age N]）" ;;
+    esac
+  done
+  # 机器级互斥：两个回收进程并发会用过期扫描清单互相干扰（镜像/tag 已被对方删除）
+  lock_acquire reclaim 120
+  ev reclaim.start apply="$apply" minAge="$min_age"
+  if (( apply )); then
+    note "reclaim-images：应用模式——扫描项目构建产物镜像后将删除确定无主者"
+  else
+    note "reclaim-images：dry-run——扫描项目构建产物镜像（只列不删；--apply 才执行）"
+  fi
+
+  # --- 扫描：候选镜像 / 容器引用 / worktree 登记 / 状态文件绑定（全部只读）---
+  local work
+  work="$(mktemp -d /tmp/ne-reclaim.XXXXXX)" || die 4 "无法创建回收工作目录"
+  SNAPSHOT_TMPDIRS+=("$work")  # 复用 EXIT 清理
+
+  docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+    || die 3 "引擎连接异常。排查：devenv doctor"
+  local ids idrc=0
+  ids="$(reclaim_scan_image_ids)" || idrc=$?
+  if (( idrc != 0 )); then
+    die 3 "候选镜像枚举失败（引擎异常/超时）——fail closed，不回收"
+  fi
+  if [[ -z "$ids" ]]; then
+    note "无可回收候选（范围内项目镜像为空）"
+    # action 如实反映本次模式：空候选时硬编码 dry-run 会让 --apply 被误报为
+    # 只读运行（复核实测：apply 全失败仍报 action=dry-run、exit 0）
+    if (( apply == 1 )); then
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=apply
+    else
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run
+    fi
+    return 0
+  fi
+  # inspect 批量化（单批一次引擎往返；千级候选下逐镜像 inspect 分钟级，实测批量
+  # 50 个 <1s）。批量失败（扫描窗口内镜像消失、单条损坏）降级逐镜像，再失败跳过
+  # ——并发消失即已被回收，不构成钉住证据缺口。输出 TSV：id/created/size/tags
+  # （tags 空格分隔、已去 docker.io/ 前缀）。
+  : > "$work/images.tsv"
+  local inspect_jq batch_jq
+  # 第 5 列：项目身份 label（devenv.project）——label 型候选（无 tag）须项目
+  # 身份相符才在范围（评审 Spec 2：通用 devenv.* label 不带项目身份时，别的
+  # 项目用同名 tooling 构建的镜像也会落进回收范围）
+  inspect_jq='.[0] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" ")), (.Config.Labels["devenv.project"] // "")] | @tsv'
+  batch_jq='.[] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" ")), (.Config.Labels["devenv.project"] // "")] | @tsv'
+  local -a idarr=()
+  local iid ijson chunk_out expected got
+  while IFS= read -r iid; do [[ -n "$iid" ]] && idarr+=("$iid"); done <<< "$ids"
+  local total="${#idarr[@]}" idx=0 chunk_size=100 end
+  while (( idx < total )); do
+    end=$(( idx + chunk_size )); (( end > total )) && end=$total
+    expected=$(( end - idx ))
+    # set -e 守卫（评审实测坑）：pipefail 下 docker 失败使管道非零，未守卫的
+    # 命令赋值直接终止进程——降级路径永远走不到。显式捕获 rc。
+    local crc=0
+    chunk_out="$(reclaim_docker_timeout 60 docker image inspect "${idarr[@]:$idx:$expected}" 2>/dev/null | jq -r "$batch_jq" 2>/dev/null)" || crc=$?
+    got="$(printf '%s\n' "$chunk_out" | awk 'NF' | wc -l | tr -d ' ')"
+    if [[ "$got" == "$expected" ]]; then
+      printf '%s\n' "$chunk_out" | awk 'NF' >> "$work/images.tsv"
+    else
+      # 批量不完整/失败 → 本批降级逐镜像（失败的跳过——跳过即不回收，
+      # 保守方向安全；下轮扫描自然再拾）
+      local sub=$(( idx )) ierr
+      while (( sub < end )); do
+        crc=0
+        ierr="$(mktemp /tmp/ne-reclaim-iinspect.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-iinspect.%s' "$$")"
+        ijson="$(reclaim_docker_timeout 30 docker image inspect "${idarr[$sub]}" 2>"$ierr" | jq -r "$inspect_jq" 2>/dev/null)" || crc=$?
+        if (( crc != 0 )); then
+          # 失败二分：确证「镜像已不存在」（扫描窗口内被并发回收）→ 跳过（无钉住
+          # 证据缺口）；引擎异常/超时 → fail closed 整轮不删（静默跳过 = 把
+          # 「无法确定」当成「无引用」，复核实测 T8F 即此路径）
+          if ! grep -qiE 'no such image|not known|failed to find image' "$ierr" 2>/dev/null; then
+            rm -f "$ierr"
+            die 3 "候选镜像 inspect 失败（引擎异常/超时）——fail closed，不回收"
+          fi
+        fi
+        rm -f "$ierr"
+        [[ -n "$ijson" ]] && printf '%s\n' "$ijson" >> "$work/images.tsv"
+        sub=$(( sub + 1 ))
+      done
+    fi
+    idx=$end
+  done
+  # 全部候选确证消失（并发清理）——action 同样如实反映模式（此前硬编码 dry-run，
+  # 显式 --apply 在该路径仍被误报为只读运行）
+  if [[ ! -s "$work/images.tsv" ]]; then
+    note "候选镜像已全部消失（并发清理）"
+    if (( apply == 1 )); then
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=apply
+    else
+      final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run
+    fi
+    return 0
+  fi
+
+  # 范围过滤（评审 Spec 2）：无 tag 的 label 型候选必须项目身份相符——
+  # 项目身份不符者不在本命令范围（既不列出也不删除）；无项目身份 label 的
+  # 历史产物按 legacy 接受（见文档「范围」节的诚实口径）。
+  local n_drop=0
+  n_drop="$(awk -F'\t' -v proj="$DEVENV_PROJECT_ID" '
+    NF && ($4 == "" && $5 != "" && $5 != proj) { n++ }
+    END { print n + 0 }' "$work/images.tsv")"
+  if (( n_drop > 0 )); then
+    note "范围过滤：排除 ${n_drop} 个外项目产物镜像（devenv.project ≠ $DEVENV_PROJECT_ID）"
+    awk -F'\t' -v proj="$DEVENV_PROJECT_ID" -v OFS='\t' '
+      NF && ($4 == "" && $5 != "" && $5 != proj) { next }
+      { print }' "$work/images.tsv" > "$work/images-filtered.tsv"
+    mv "$work/images-filtered.tsv" "$work/images.tsv"
+  fi
+
+  reclaim_scan_container_images > "$work/container-images.txt" || die 3 "容器引用扫描失败（引擎异常）——fail closed，不回收"
+  # 登记核对 / 状态绑定扫描失败 → fail closed（登记损坏或状态文件不可读时，
+  # 其对应 worktree 的镜像 pin 会丢失——「无法确定」不能变成「没有引用」）
+  local wtrc=0 pinrc=0
+  reclaim_scan_worktrees "$work/worktrees.tsv" || wtrc=$?
+  (( wtrc != 0 )) && die 3 "worktree 登记核对失败（登记损坏或读取异常）——fail closed，不回收"
+  reclaim_scan_state_pins "$work/worktrees.tsv" > "$work/pins.txt" || pinrc=$?
+  (( pinrc != 0 )) && die 3 "状态绑定扫描失败（状态文件不可读/损坏）——fail closed，不回收"
+
+  local candidates wt_live wt_dead wt_undet
+  candidates="$(wc -l < "$work/images.tsv" | tr -d ' ')"
+  wt_live="$(awk -F'\t' '$2 == "live"' "$work/worktrees.tsv" | wc -l | tr -d ' ')"
+  wt_dead="$(awk -F'\t' '$2 == "dead"' "$work/worktrees.tsv" | wc -l | tr -d ' ')"
+  wt_undet="$(awk -F'\t' '$2 == "undetermined"' "$work/worktrees.tsv" | wc -l | tr -d ' ')"
+  ev reclaim.scan candidates="$candidates" \
+    containers="$(wc -l < "$work/container-images.txt" | tr -d ' ')" \
+    worktreeLive="$wt_live" worktreeDead="$wt_dead" worktreeUndetermined="$wt_undet"
+  note "扫描：候选 ${candidates} 个镜像；worktree 登记 live=${wt_live} dead=${wt_dead} 待确认=${wt_undet}"
+
+  # --- 分类 + 报告（单 awk 进程；keep > confirm > young > reclaim；宁多留勿误删）---
+  # 分类器失败必须走约定错误出口：set -e 下未守卫的命令失败会直接终止进程
+  # （绕过 die 3 的 stderr 错误路径、退出码非约定值）——显式守卫。
+  local cls_rc=0
+  reclaim_classify "$work/images.tsv" "$work/pins.txt" "$work/worktrees.tsv" \
+    "$work/container-images.txt" "$(( min_age * 60 ))" "$min_age" "$(date +%s)" "$work" || cls_rc=$?
+  if (( cls_rc != 0 )) || [[ ! -f "$work/counts.env" ]]; then
+    die 3 "镜像分类失败（awk 执行异常）——fail closed，不回收"
+  fi
+  # counts.env 是本进程 awk 自写的 KEY=VALUE（非用户输入），source 加载安全
+  local n_reclaim=0 n_keep=0 n_confirm=0 n_young=0 total_reclaim_size=0
+  . "$work/counts.env"
+
+  # 报告（--json 事件流 / 非 --json 人读行，均为一次成型文件）
+  if (( JSON )); then
+    cat "$work/events.jsonl"
+  else
+    cat "$work/human.txt" >&2
+  fi
+
+  if (( apply == 0 )); then
+    note "dry-run：可回收 ${n_reclaim} 个（~$(( total_reclaim_size / 1024 / 1024 ))MiB 名义尺寸，共享层有重叠）；保留 ${n_keep} / 待确认 ${n_confirm} / 宽限期内 ${n_young}。加 --apply 执行回收。"
+    final ok 0 candidates="$candidates" \
+      reclaim="$n_reclaim" keep="$n_keep" confirm="$n_confirm" young="$n_young" \
+      deleted=0 action=dry-run reclaimBytes="$total_reclaim_size"
+    return 0
+  fi
+
+  # --- 应用：逐镜像复核后删除（无 -f；失败即保留并报告）---
+  # 删除前重扫容器引用快照（scan→apply 窗口内新建的容器也钉住；
+  # 重扫失败 fail-closed——宁可整轮不删）；之后的并发创建由引擎 in-use 兜底
+  if ! RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt" reclaim_scan_container_images > "$work/containers-apply.txt"; then
+    die 3 "删除前容器引用复核扫描失败（引擎异常）——fail closed，本轮不执行删除"
+  fi
+  export RECLAIM_APPLY_CONTAINERS="$work/containers-apply.txt"
+  local n_deleted=0 n_failed=0 vid verdict reason aid aresult areason atags
+  : > "$work/apply-results.tsv"
+  # 单次 awk 预生成 reclaim 清单（id+tags）——不在循环内逐镜像 fork awk
+  awk -F'\t' 'NR==FNR { if ($2 == "reclaim") want[$1]=1; next } want[$1] { print $1 "\t" $4 }'     "$work/verdicts.tsv" "$work/images.tsv" > "$work/reclaim-list.tsv"
+  while IFS=$'\t' read -r vid atags; do
+    [[ -n "$vid" ]] || continue
+    reclaim_apply_one "$vid" "$atags" >> "$work/apply-results.tsv"
+  done < "$work/reclaim-list.tsv"
+  local n_gone=0
+  while IFS=$'\t' read -r aid aresult areason; do
+    case "$aresult" in
+      deleted) n_deleted=$((n_deleted + 1)) ;;
+      gone) n_gone=$((n_gone + 1)) ;;  # 级联删除/并发清理已达成回收目标——按成功计
+      *) n_failed=$((n_failed + 1)) ;;
+    esac
+    ev reclaim.applied id="$aid" result="$aresult" reason="$areason"
+    (( JSON )) || printf '  [%s] %s %s\n' "$aresult" "${aid:7:12}" "$areason" >&2
+  done < "$work/apply-results.tsv"
+
+  if (( n_failed > 0 )); then
+    warn "回收部分完成：已删除 ${n_deleted}（另 ${n_gone} 个已消失），保留/失败 ${n_failed}（逐项原因见上；宁多留勿误删，可重跑）"
+    final failed 4 action=apply deleted="$n_deleted" gone="$n_gone" deleteFailed="$n_failed" \
+      reclaim="$n_reclaim" keep="$n_keep" confirm="$n_confirm" young="$n_young"
+    exit 4
+  fi
+  note "回收完成：已删除 ${n_deleted} 个无主镜像（另 ${n_gone} 个已消失；保留 ${n_keep} / 待确认 ${n_confirm} / 宽限期内 ${n_young}）"
+  final ok 0 action=apply deleted="$n_deleted" gone="$n_gone" deleteFailed=0 \
+    reclaim="$n_reclaim" keep="$n_keep" confirm="$n_confirm" young="$n_young"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # 分支保护两层规则集漂移核对（#73；不触引擎；只读 GitHub）
 # ---------------------------------------------------------------------------
 cmd_branch_protection() {
@@ -1171,6 +1387,9 @@ cmd_branch_cleanup() {
   [[ "$now_tip" == "$BC_TIP" ]] || bc_fail_apply 4 "分支 $branch 在判定后被修改（tip ${now_tip:-?} ≠ 判定基准 $BC_TIP）——拒绝删除，请重新判定"
   if [[ -n "$BC_WORKTREE" ]]; then
     git -C "$REPO_ROOT" worktree remove "$BC_WORKTREE" 1>&2 || bc_fail_apply 4 "worktree 移除失败：$BC_WORKTREE（判定已通过但删除失败，现场保留）"
+    # #75 评审裁决：不注销其机器级登记——gitDir 消失使登记自然判定 dead，
+    # 保留 dead 条目正是回收「正路删除的 worktree 镜像」的依据；注销会让
+    # suffix 落入「未登记=待确认」，其镜像成为永久垃圾（评审实测推论）。
   fi
   # 原子 compare-and-delete：仅当 ref 仍等于判定基准 BC_TIP 时删除（并发新增提交即失败，不强删）
   git -C "$REPO_ROOT" update-ref -d "refs/heads/$branch" "$BC_TIP" 1>&2 || bc_fail_apply 4 "分支删除失败：$branch（ref 已变动或删除失败，现场保留）"
@@ -1202,14 +1421,15 @@ case "$CMD" in
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
   test:branch-cleanup)    bash "$REPO_ROOT/devenv/test/branch-cleanup-acceptance.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;
   # doctor 自带软引擎检查（体检报告全部检查项，不在首个失败处退出）
-  doctor)                 cmd_doctor "$@" ;;
+  doctor)                 worktree_register; cmd_doctor "$@" ;;
   # 工程栈命令：先解析/校验/报告引擎端点（Spec：每条命令报告实际端点+引擎身份）
-  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|migrate|migrate:create|seed|wait|status|images|web|gen|e2e|explore)
+  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|migrate|migrate:create|seed|wait|status|images|reclaim-images|web|gen|e2e|explore)
+    worktree_register  # #75 机器级 worktree 登记（best-effort；回收核对的事实源之一）
     engine_init
     case "$CMD" in
       prefetch)       cmd_prefetch "$@";;
@@ -1232,6 +1452,7 @@ case "$CMD" in
       wait)           cmd_wait "$@";;
       status)         cmd_status "$@";;
       images)         cmd_images "$@";;
+      reclaim-images) cmd_reclaim_images "$@";;
       web)            cmd_web "$@";;
       gen)            cmd_gen "$@";;
       e2e)            cmd_e2e "$@";;

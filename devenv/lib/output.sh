@@ -1,4 +1,9 @@
 # shellcheck shell=bash
+
+# 项目身份标识（#75 评审 Spec 2：通用 devenv.* label 不带项目身份 → 别的项目
+# 用同名 tooling 构建的镜像也会落进回收范围）。构建侧写入 devenv.project label，
+# 扫描侧据此排除外项目产物（无该 label 的历史产物按 legacy 接受，见文档）。
+DEVENV_PROJECT_ID="${DEVENV_PROJECT_ID:-natural-enforcement}"
 # ============================================================================
 # devenv 输出协议库（被 devenv/devenv source，不直接执行）
 #

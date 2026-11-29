@@ -279,6 +279,7 @@ EOF
 export PATH="$SANDBOX/stubbin:$PATH"
 export MOCK_DOCKER_STATE
 export DEVENV_LOCK_ROOT="$SANDBOX/locks"
+export DEVENV_REGISTRY_ROOT="$SANDBOX/registry"  # #75：离线测试不污染真实 worktree 登记册
 export DOCKER_HOST="unix:///mock.sock"
 export MOCK_DOCKER_VERSION_JSON="$SANDBOX/version-podman.json"
 
