@@ -43,6 +43,13 @@ e2e_verify_lifecycle() { # → 0 全绿（注册表已重建）/ 7 违规 / 其�
   fi
   local endline
   endline="$(e2e_lifecycle_ops_end "$ops")"
+  # 缺 END 终值行 → 协议截断（fail-closed，review2 P13）：即便引擎 rc=0 也**不得**
+  # 判全绿——「引擎说成功但没给终值」不是成功，是协议异常（exit 4）。
+  if [[ -z "$endline" ]]; then
+    rm -f "$ops"
+    E2E_VERIFY_REFUSAL="生命周期校验引擎未输出 END 终值行（协议截断）——fail-closed，零落盘"
+    return 4
+  fi
   if [[ -n "$endline" ]]; then
     local _t status code msg
     IFS=$'\t' read -r _t status code msg <<<"$endline"
@@ -99,6 +106,41 @@ e2e_verify_removed_path() { # <被删路径> → 0 合法 / 1 违规（stderr �
   return 0
 }
 
+# --- 重命名解析（review2 P3）：R* 分支解析**新路径** --------------------------
+# 机械重排（renumber）= 记录文件改名 + 记录 id 同步改写（编号的锚是文件名，见
+# review2 P2）+ 用例文件改名 + specPath/签名同步改写。旧口径「R* 一律按旧路径
+# 删除处理」让**任何真实重排在 CI 必红**（本地 verify 绿、PR 基线 diff 级红），
+# 直接堵死 Spec §4「撞号由后合入方机械重排」。
+#
+# 放行条件（两条都须满足）：
+#   1) 新路径在 **HEAD 存在**，且落在白名单**规范形态**：
+#      defects/DEF-NNNN.json 或 tests/repro/def-NNNN.spec.ts（顶层）；
+#   2) 新路径**自洽**（P2 绑定）：缺陷记录的新文件名编号 == 记录内 id；
+#      用例文件的新文件名编号 == 文件头 defect 链接 id。
+# 任一不满足 → 回落按「旧路径删除」判定（删记录无条件红 / 删用例须伴随退役），
+# 即：把记录移出白名单、挪进嵌套目录、或改名却不同步改 id，都仍然红。
+e2e_verify_renamed_path() { # <旧路径> <新路径> → 0 判为改名放行 / 1 不放行
+  local old="$1" new="$2" fileid id
+  [[ -n "$new" ]] || return 1
+  case "$new" in
+    apps/e2e/defects/DEF-[0-9][0-9][0-9][0-9].json) fileid="$(basename "$new" .json)" ;;
+    apps/e2e/tests/repro/def-[0-9][0-9][0-9][0-9].spec.ts)
+      fileid="DEF-$(basename "$new" .spec.ts | sed 's/^def-//')" ;;
+    *) return 1 ;;
+  esac
+  # 新路径必须在 HEAD 存在（改名不是「删旧增新」的幻影）
+  git -C "$REPO_ROOT" cat-file -e "HEAD:$new" 2>/dev/null || return 1
+  if [[ "$new" == apps/e2e/defects/* ]]; then
+    id="$(git -C "$REPO_ROOT" show "HEAD:$new" 2>/dev/null | jq -r '.id // empty' 2>/dev/null)" || id=""
+  else
+    # 用例文件头：前 5 行内的 `defect: DEF-NNNN`（与索引层 headerDefectId 同口径）
+    id="$(git -C "$REPO_ROOT" show "HEAD:$new" 2>/dev/null | head -5 \
+      | sed -n 's/.*defect:[ \t]*\(DEF-[0-9][0-9][0-9][0-9]\).*/\1/p' | head -1)" || id=""
+  fi
+  [[ "$id" == "$fileid" ]] || return 1
+  return 0
+}
+
 e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不可解析 / 4 git 失败
   local base="$1" bad=0 status path rest
   # 基线不可解析 → 显式错误（绝不静默跳过；CI 必须带基线参数）
@@ -126,7 +168,11 @@ e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不
     [[ -z "${status:-}" ]] && continue
     case "$status" in
       D)  e2e_verify_removed_path "$path" || bad=1 ;;
-      R*) e2e_verify_removed_path "$path" || bad=1 ;;  # 重命名旧路径按删处理
+      R*)
+        # 重命名：先解析新路径（review2 P3）——机械重排放行；不放行则按旧路径删除判定
+        if ! e2e_verify_renamed_path "$path" "${rest:-}"; then
+          e2e_verify_removed_path "$path" || bad=1
+        fi ;;
     esac
   done <<<"$diff_out"
   if (( bad )); then
@@ -142,9 +188,9 @@ cmd_e2e_retire() { # e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]
   local id="" reason="" by="" issue=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --reason) reason="${2:?--reason 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
-      --issue) issue="${2:?--issue 需要值}"; shift 2 ;;
+      --reason) [[ $# -ge 2 ]] || die 2 "--reason 需要值"; reason="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
+      --issue) [[ $# -ge 2 ]] || die 2 "--issue 需要值"; issue="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]）" ;;
       *)
         [[ -z "$id" ]] || die 2 "多余参数：$1（用法：e2e retire <DEF-NNNN> --reason <r>）"
@@ -170,13 +216,13 @@ cmd_e2e_retire() { # e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]
   local at payload
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   payload="$(mktemp)" || die 4 "无法创建退役载荷临时文件"
-  if [[ -n "$issue" ]]; then
-    jq -cn --arg reason "$reason" --arg by "$by" --arg at "$at" --argjson issue "$issue" --arg recordSha "$record_sha" \
-      '{reason:$reason,by:$by,at:$at,issue:$issue,recordSha:$recordSha}' > "$payload"
-  else
-    jq -cn --arg reason "$reason" --arg by "$by" --arg at "$at" --arg recordSha "$record_sha" \
-      '{reason:$reason,by:$by,at:$at,recordSha:$recordSha}' > "$payload"
-  fi
+  # recordSha 可选：**记录文件缺失时省略该键**（review2 P11：旧口径传空串，撞 zod
+  # min(1) → exit 2「载荷形态不符」，而正确语义是 exit 10「缺陷不存在」）。
+  jq -cn --arg reason "$reason" --arg by "$by" --arg at "$at" \
+    --arg issue "$issue" --arg recordSha "$record_sha" \
+    '{reason:$reason,by:$by,at:$at}
+      + (if $issue == "" then {} else {issue:($issue|tonumber)} end)
+      + (if $recordSha == "" then {} else {recordSha:$recordSha} end)' > "$payload"
   local rc=0
   e2e_lifecycle_payload_cli "$payload" retire "$id" || rc=$?
   rm -f "$payload"
