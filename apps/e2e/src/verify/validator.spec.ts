@@ -360,3 +360,40 @@ describe('防降级校验器：门禁/复现面/状态（gate/replay/status）',
     expect(verifyTree(loadTree(root)).some((x) => x.rule === 'schema')).toBe(true)
   })
 })
+
+describe('防降级校验器：意外用例面（review 整改 R2——索引层不可被静默绕过）', () => {
+  it('非 def-NNNN 命名的 spec 文件 → index:unexpected 违规（CI 收集执行但索引看不见）', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    put(root, 'tests/repro/random.spec.ts', 'test("x", () => {})\n')
+    const vs = verifyTree(loadTree(root))
+    expect(vs.some((x) => x.rule === 'index:unexpected' && x.detail.includes('tests/repro/random.spec.ts'))).toBe(true)
+  })
+
+  it('嵌套子目录的 def-NNNN.spec.ts → index:unexpected 违规（顶层索引盲区）', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    put(root, 'tests/repro/sub/def-0002.spec.ts', '// defect: DEF-0002\ntest("x", () => {})\n')
+    const vs = verifyTree(loadTree(root))
+    expect(vs.some((x) => x.rule === 'index:unexpected' && x.detail.includes('tests/repro/sub/def-0002.spec.ts'))).toBe(true)
+  })
+
+  it('顶层正式用例 + _drafts 草稿 + 非 spec 辅助文件 → 无 unexpected 违规', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    put(root, 'tests/repro/_drafts/def-0002.draft.spec.ts', '// defect: DEF-0002\n')
+    put(root, 'tests/repro/helper.ts', 'export {}\n')
+    put(root, 'tests/repro/.gitkeep', '')
+    const vs = verifyTree(loadTree(root))
+    expect(vs.filter((x) => x.rule === 'index:unexpected')).toEqual([])
+  })
+
+  it('意外用例不影响合法树其余判定（违规逐条输出，互相独立）', () => {
+    const root = tempTree()
+    seedGraduated(root, 'DEF-0001')
+    put(root, 'tests/repro/extra.spec.ts', 'test("x", () => {})\n')
+    const vs = verifyTree(loadTree(root))
+    expect(vs).toHaveLength(1)
+    expect(vs[0]?.rule).toBe('index:unexpected')
+  })
+})

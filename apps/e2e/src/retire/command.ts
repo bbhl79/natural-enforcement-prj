@@ -9,22 +9,12 @@
 // 记录永久保留：graduation/fix 保留为历史（retired 是从任意状态的合法终态）。
 //
 // 退出码：0 成功 | 2 reason 缺失/载荷不符 | 8 已退役（终态）| 10 缺陷不存在/schema。
-import { createHash } from 'node:crypto'
 import type { DefectRecord } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
-import { defectJsonRel, loadTree, readIfExists, type DefectTree } from '../tree.js'
+import { defectJsonRel, loadTree, readIfExists } from '../tree.js'
+import { refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
-function refuseParseErrors(tree: DefectTree, sink: OpSink): number | null {
-  const first = tree.parseErrors[0]
-  if (!first) return null
-  return end(sink, 'error', 10, `${first.file}: ${first.error}`)
-}
 
 const RetirePayloadSchema = z.strictObject({
   reason: z.string().min(1),

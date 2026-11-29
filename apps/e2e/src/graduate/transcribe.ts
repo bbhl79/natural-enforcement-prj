@@ -18,6 +18,7 @@
 //
 // 本模块是**纯函数**：零基础设施、零副作用，落盘经 op 协议由 devenv 原子应用。
 import { CounterexampleSchema, MECHANICAL_ENGINES, type CounterexampleRequest, type DefectRecord } from '../defect/schema.js'
+import { normalizeSpecPath } from '../signature/rebase.js'
 
 export const FAIL_LINE_PREFIX = 'test.fail()'
 /** 占位断言（自毁式）：草稿补完前若被误收集必然失败；graduate 转正校验其已替换 */
@@ -232,7 +233,9 @@ export function headerDefectId(content: string): string | undefined {
  * 预期断言标识（复现轨道身份）：签名经 verify-run 产生后 rebased 到 repro 路径——
  * CI（#112）比对的是复现轨道真跑提取的签名，与入库 graduation.failureSignature 同一份。
  * 形态与 signature/extract.ts 的 Playwright 来源同构：file#测试标题#断言序号。
+ * 路径分量经 normalizeSpecPath 归一（与 rebaseSignatureToSpec 同一 canonical 形态，
+ * review 整改 R1）——两侧任一残留 `./` 前缀都会让断言标识不符而签名永不匹配。
  */
 export function expectedAssertionId(d: DefectRecord, specRel: string): string {
-  return `${specRel}#${d.id} ${d.title}#a1`
+  return `${normalizeSpecPath(specRel)}#${d.id} ${d.title}#a1`
 }

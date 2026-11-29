@@ -12,7 +12,6 @@
 // 且**执行回执在场**（断言真实行使被测路径，非空转）。判定不符 → 宿主 exit 9 零落盘。
 // 状态机：仅 graduated 可确认；reported/fixed/retired → 8；未知 ID/用例缺失 → 10。
 // 修复本体（应用代码 + 单测）不在本命令内——本命令只验证修复并摘注解（#117 项 8）。
-import { createHash } from 'node:crypto'
 import { FailureSignatureSchema, type DefectRecord } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
@@ -24,21 +23,8 @@ import {
   resolveTranscription,
   stripFailLine,
 } from '../graduate/transcribe.js'
+import { flat, refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
-
-function flat(s: string): string {
-  return s.replace(/[\t\r\n]+/g, ' ')
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
-function refuseParseErrors(tree: DefectTree, sink: OpSink): number | null {
-  const first = tree.parseErrors[0]
-  if (!first) return null
-  return end(sink, 'error', 10, `${first.file}: ${first.error}`)
-}
 
 /** 状态机预检：只有 graduated（预期失败在监控中）可确认修复 */
 function precheck(r: DefectRecord, sink: OpSink): number | null {

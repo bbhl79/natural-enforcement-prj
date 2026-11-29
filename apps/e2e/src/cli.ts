@@ -8,7 +8,6 @@
 //   9 毕业校验判定不符（#110/#112）| 10 缺陷不存在或 schema 不符。
 // 子命令面已齐（#106–#116）；未知子命令一律用法错误 2。
 import { readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
 import { minGateAttempts, type DefectRecord } from './defect/schema.js'
 import { nextDefectId, type NextDefectId } from './numbering.js'
 import { emit, end, human, type OpSink } from './ops.js'
@@ -28,6 +27,7 @@ import { FailureSignatureSchema, type FailureSignature } from './signature/model
 import { buildSessionSheet, renderSessionSheetMarkdown } from './session-sheet.js'
 import { linkTriageIssue, planNeedsInfo, planTriage } from './triage.js'
 import { loadTree, replayRel, defectJsonRel, type DefectTree } from './tree.js'
+import { flat, refuseParseErrors, sha256 } from './util.js'
 import { z } from 'zod'
 
 const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
@@ -77,13 +77,6 @@ function sortedRecords(tree: DefectTree): DefectRecord[] {
   return [...tree.defects.values()]
     .map((d) => d.record)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-}
-
-/** 事实源损坏即拒绝（exit 10）：不派生半成品，也不让查询静默跳过坏记录 */
-function refuseParseErrors(tree: DefectTree, sink: OpSink): number | null {
-  const first = tree.parseErrors[0]
-  if (!first) return null
-  return end(sink, 'error', 10, `${first.file}: ${first.error}`)
 }
 
 function showHuman(sink: OpSink, r: DefectRecord): void {
@@ -300,11 +293,6 @@ function cmdSignature(args: string[], sink: OpSink, readStdin: StdinReader): num
   return usage(sink)
 }
 
-/** 协议数据行压平（tab/换行会截断行协议；记录内保留原文，数据线只作宿主消费） */
-function flat(s: string): string {
-  return s.replace(/[\t\r\n]+/g, ' ')
-}
-
 /** report 载荷信封（plan 与 register 同一形态；register 另需 id + gate 实测证据） */
 interface ReportEnvelope {
   finding?: unknown
@@ -423,7 +411,7 @@ function cmdReport(args: string[], root: string, sink: OpSink, readStdin: StdinR
   const scriptSha256 = typeof gate?.scriptSha256 === 'string' && gate.scriptSha256 !== '' ? gate.scriptSha256 : undefined
   // 实测所用脚本必须与登记脚本是**同一份字节**（否则门禁证的不是入库的那份复现面）
   if (scriptSha256 !== undefined) {
-    const actual = createHash('sha256').update(f.reproducibility.replayScript, 'utf8').digest('hex')
+    const actual = sha256(f.reproducibility.replayScript)
     if (actual !== scriptSha256) {
       return end(sink, 'error', 8, `实测脚本与登记脚本字节不符（sha256 ${scriptSha256.slice(0, 12)}… ≠ ${actual.slice(0, 12)}…）——前置不符，零登记`)
     }

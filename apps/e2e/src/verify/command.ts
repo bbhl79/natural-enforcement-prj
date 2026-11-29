@@ -15,10 +15,12 @@ import { formatViolations, verifyTree, violationCategories } from './validator.j
 /**
  * verify：校验事实源树。违规 → 数据线逐条输出 + END error 7（零落盘）；
  * 全绿 → 始终重建注册表 + END ok 0。漂移仅 WARN，不作硬门禁。
+ * 无旗标——注册表**始终**重建（派生缓存语义固定）；曾接受的 `--write-registry`
+ * 是被静默忽略的死旗标（review 整改 R8 移除），传入即用法错误 2。
  */
 export function cmdVerify(args: string[], root: string, sink: OpSink): number {
-  for (const a of args) {
-    if (a !== '--write-registry') return end(sink, 'error', 2, `未知参数：${a}（用法：verify）`)
+  if (args.length > 0) {
+    return end(sink, 'error', 2, `未知参数：${args[0]}（用法：verify——注册表始终重建，无旗标）`)
   }
   const tree: DefectTree = loadTree(root)
   const vs = verifyTree(tree)

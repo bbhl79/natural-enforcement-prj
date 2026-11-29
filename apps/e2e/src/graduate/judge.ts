@@ -16,8 +16,10 @@
 // 是后者形态（同一份证据，同一判定器）。
 //
 // 本模块是**纯函数**：零基础设施、零副作用，消费 #108 同一提取原语。
-import { extractPlaywrightSignatures, type PlaywrightFailure } from '../signature/extract.js'
-import { canonicalizeSignature, type FailureSignature } from '../signature/model.js'
+import { extractPlaywrightSignatures } from '../signature/extract.js'
+import { type FailureSignature } from '../signature/model.js'
+import { rebaseSignatureToSpec } from '../signature/rebase.js'
+import { asRecord } from '../util.js'
 import { EXECUTION_RECEIPT_NAME } from './transcribe.js'
 import { z } from 'zod'
 
@@ -61,10 +63,6 @@ export interface VerifyVerdict {
   signature: FailureSignature | null // rebased 到 repro 身份；仅 expect=fail 且判定相符时非 null
   executed: boolean // 断言真实行使被测路径（回执核对）
   errorClass: string | null // 失败错误类别（诊断；通过/无失败为 null）
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 }
 
 interface CollectedTest {
@@ -128,16 +126,6 @@ function findReceipt(attachments: Record<string, unknown>[]): ExecutionReceipt |
   return null
 }
 
-/** 签名 rebased 到复现轨道身份：file 分量换成 specRel，保留标题路径与断言序号 */
-function rebaseSignature(f: PlaywrightFailure, specRel: string): FailureSignature {
-  const suffix = f.assertionId.split('#').pop() ?? 'a1'
-  return canonicalizeSignature({
-    errorClass: f.signature.errorClass,
-    assertionId: `${specRel}#${f.titlePath.join(' > ')}#${suffix}`,
-    semanticMarkers: f.signature.semanticMarkers,
-  })
-}
-
 function marker(sig: FailureSignature, key: string): string | null {
   return sig.semanticMarkers.find((m) => m.key === key)?.value ?? null
 }
@@ -188,7 +176,7 @@ export function judgeVerifyRun(input: VerifyJudgeInput): VerifyVerdict {
         f.signature.errorClass,
       )
     }
-    const rebased = rebaseSignature(f, specRel)
+    const rebased = rebaseSignatureToSpec(f, specRel)
     if (rebased.assertionId !== assertionId) {
       return bad('assertion-mismatch', `失败断言标识不符（${rebased.assertionId} ≠ ${assertionId}）：不在预期断言处失败`)
     }

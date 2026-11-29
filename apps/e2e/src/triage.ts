@@ -12,6 +12,7 @@ import {
   minGateAttempts,
   type DefectRecord,
 } from './defect/schema.js'
+import { flat as flatProtocol } from './util.js'
 import { z } from 'zod'
 
 export type TriagePlan =
@@ -41,8 +42,9 @@ function triagePrecondition(rec: DefectRecord): string | null {
   return null
 }
 
+/** issue 标题压平 + trim（共享 flat 之上补首尾空白收敛；行协议安全由 flat 保证） */
 function flat(s: string): string {
-  return s.replace(/[\t\r\n]+/g, ' ').trim()
+  return flatProtocol(s).trim()
 }
 
 /** needs-triage issue 计划（标题 = 缺陷标题；正文 = 记录回链 + 复现面 + 证据 URI） */
