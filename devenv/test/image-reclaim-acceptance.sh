@@ -79,6 +79,7 @@ SCRATCH_TAG_SUFFIX="dec0de75"   # scratch fixture 用的伪 dead suffix（8hex�
 
 cleanup() {
   # 尽力恢复：删 B 的登记、清 scratch/undetermined fixture 与 B worktree 残骸
+  [[ -n "${CREATED_MAP:-}" ]] && rm -f "$CREATED_MAP"
   rm -f "$REGISTRY_ROOT_REAL/$SCRATCH_TAG_SUFFIX.json" 2>/dev/null || true
   rm -f "$REGISTRY_ROOT_REAL/0bad75cc.json" 2>/dev/null || true
   rm -rf "/tmp/ne-75-undet-gitdir" 2>/dev/null || true
@@ -229,6 +230,18 @@ CONTAINER_IMAGES="$(docker ps -aq 2>/dev/null | while IFS= read -r c; do
   [[ -n "$c" ]] && docker inspect "$c" --format '{{.Image}}' 2>/dev/null
 done | awk 'NF' | sort -u)"
 ev_log "容器引用集已快照（$(printf '%s\n' "$CONTAINER_IMAGES" | grep -c .) 个镜像被引用）"
+# 候选的创建时间：批量 inspect 一次（逐候选 inspect 在慢引擎上是数百次往返——
+# 与产品代码同一策略：每批 100 个 ID 一次引擎往返）
+CREATED_MAP="$(mktemp /tmp/ne-75-created-map.XXXXXX 2>/dev/null || printf '/tmp/ne-75-created-map.%s' "$$")"
+: > "$CREATED_MAP"
+mapfile -t CAND_IDS < <(docker image ls -aq --no-trunc --filter 'label=devenv.snapshot.hash' 2>/dev/null | sort -u)
+if [[ "${#CAND_IDS[@]}" -gt 0 ]]; then
+  for (( bi = 0; bi < ${#CAND_IDS[@]}; bi += 100 )); do
+    batch=("${CAND_IDS[@]:bi:100}")
+    docker image inspect "${batch[@]}" --format '{{.Id}} {{.Created}}' 2>/dev/null >> "$CREATED_MAP" || true
+  done
+fi
+created_of() { awk -v id="$1" '$1 == id {print $2; exit}' "$CREATED_MAP" 2>/dev/null; }
 while IFS= read -r cand; do
   [[ -n "$cand" ]] || continue
   # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）。
@@ -237,7 +250,7 @@ while IFS= read -r cand; do
   # 性能：容器镜像集在循环外算一次（逐候选重扫 = 候选数×容器数 次 inspect，
   # 数百候选时不可行）。
   if printf '%s\n' "$CONTAINER_IMAGES" | grep -qxF "$cand"; then continue; fi
-  age_check="$(docker image inspect "$cand" --format '{{.Created}}' 2>/dev/null)"
+  age_check="$(created_of "$cand")"
   # 需超过 25h（宽限期 1440min + 余量）。ISO→epoch 用纯 awk days-from-civil
   # （GNU date -d 在 macOS BSD date 不存在——验收清单项 15 为〔W〕〔M〕双平台；
   # BSD awk 无 mktime，故 Howard Hinnant 公式手算）
