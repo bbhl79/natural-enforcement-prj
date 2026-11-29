@@ -135,7 +135,7 @@ cmd_ci() { # devenv ci [--run-id BASE]：起栈 → 只跑复现轨道 → 签�
   local base=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --run-id) base="${2:?--run-id 需要值}"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; base="$2"; shift 2 ;;
       *) die 2 "未知参数：$1（用法：ci [--run-id BASE]）" ;;
     esac
   done

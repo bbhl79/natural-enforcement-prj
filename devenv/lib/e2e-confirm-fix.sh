@@ -129,8 +129,8 @@ cmd_e2e_confirm_fix() { # e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]
   local id="" base="" by=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --run-id) base="${2:?--run-id 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; base="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]）" ;;
       *)
         [[ -z "$id" ]] || die 2 "多余参数：$1（用法：e2e confirm-fix <DEF-NNNN>）"

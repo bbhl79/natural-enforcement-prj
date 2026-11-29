@@ -204,7 +204,7 @@ cmd_charter_claim() { # <issue#> [--by WHO]
   local n="" by=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：charter claim <issue#> [--by WHO]）" ;;
       *)
         [[ -z "$n" ]] || die 2 "多余参数：$1（用法：charter claim <issue#> [--by WHO]）"
@@ -472,10 +472,10 @@ cmd_e2e_triage() { # e2e triage <DEF-NNNN> [--by WHO] | --needs-info --finding <
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --needs-info) needs_info=1; shift ;;
-      --finding) finding_file="${2:?--finding 需要值}"; shift 2 ;;
-      --missing) missing="${2:?--missing 需要值}"; shift 2 ;;
-      --owner) owner="${2:?--owner 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --finding) [[ $# -ge 2 ]] || die 2 "--finding 需要值"; finding_file="$2"; shift 2 ;;
+      --missing) [[ $# -ge 2 ]] || die 2 "--missing 需要值"; missing="$2"; shift 2 ;;
+      --owner) [[ $# -ge 2 ]] || die 2 "--owner 需要值"; owner="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e triage <DEF-NNNN> | --needs-info --finding <file.json> --missing \"<缺证描述>\"）" ;;
       *)
         [[ -z "$id" ]] || die 2 "多余参数：$1（用法：e2e triage <DEF-NNNN> | --needs-info …）"
