@@ -156,11 +156,17 @@ fi
 if (( SKIP_BUILD )); then :; else
   rc=0; (cd "$B_DIR" && ev_run 02-b-build ./devenv/devenv --json build) || rc=$?
   if (( rc != 0 )); then ev_log "B 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-B-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
-  # 采纳路径证据：新鲜度命中（workspace.fresh）而非重建（workspace.built）
+  # 说明（2026-11-29 验收实测澄清）：devenv build 本身不做新鲜度核对（始终走
+  # 快照构建）；B 与 A 同 image ID 的成立路径是**完整 cache-hit 复用同一镜像
+  # 对象**——层内容寻址的 cache 链不因悬空镜像删除而断（A 的 tag 镜像仍在，
+  # 其层即 cache 源），故首轮大规模回收后 B 的重建仍命中并得到同一 ID。
+  # 新鲜度命中采纳路径（ensure_fresh_workspace）由 up/test 等消费命令覆盖，
+  # 其语义「state 绑定 → 采纳 → wt tag 登记」已由 #59 验收，本 harness 的
+  # AC4 验证点是「另一 worktree 的 state 绑定钉住共享镜像」，不重复验证机制。
   if jq -e 'select(.event == "workspace.fresh")' "$EV_DIR/02-b-build.out" >/dev/null 2>&1; then
-    pass "B 新鲜度命中采纳既有镜像（workspace.fresh，未重建）"
+    ev_log "NOTE: B 新鲜度命中（workspace.fresh）"
   else
-    ev_log "NOTE: B 走了构建路径（cache 被首轮回收清理等）——共享验证依赖 image ID 一致性断言"
+    ev_log "NOTE: B 经构建路径得到同一 image ID（完整 cache-hit 复用镜像对象）"
   fi
 fi
 B_WS_ID=""
