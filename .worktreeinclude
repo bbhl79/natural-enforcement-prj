@@ -1,0 +1,30 @@
+# worktree 配置分类（项目约定，不是 Git 原生 include 文件）
+#
+# 权威说明：docs/agents/worktree-guide.md
+# 目的：防止把另一 worktree 的运行身份、凭据或证据复制进来。
+
+## 可复制
+
+- 随分支检出的受版本控制配置：`devenv/`、`.github/`、`docs/`、
+  `package.json`、`pnpm-workspace.yaml`、`pnpm-lock.yaml`、各 workspace manifest。
+- 非敏感身份声明 `devenv/github-app.json`：随分支检出，但必须与本机授权匹配。
+- 文档与测试夹具：可照分支内容检出；不得把运行产物混入源码。
+
+## 每 worktree 必须重新生成
+
+- `.devenv-state/db-credentials.env`：数据库随机口令；由首次 compose 调用生成。
+- `.devenv-state/storage-credentials.env`：对象存储随机凭据；由首次 compose 调用生成。
+- `.devenv-state/workspace-image.env`：当前源码快照与 workspace/tools 不可变镜像绑定。
+- `.devenv-state/e2e-image.env`：当前源码快照与 e2e 执行器镜像绑定。
+- `.devenv-state/e2e-runs/`：本 worktree 的 run 登记与取证环境坐标。
+- web 实际宿主端口：由 `devenv web` 运行期分配或显式指定，不写入可复制配置。
+- per-worktree 锁、栈使用租约与机器级 worktree 登记：由 devenv 按当前 gitDir 建立。
+
+## 不得复制
+
+- 整个 `.devenv-state/`、`.artifacts/`、`node_modules/`、构建输出与测试报告。
+- 任何数据库/对象存储凭据、`.env` 密钥、installation token 或私钥。
+- GitHub App 本机授权 `~/.config/github-apps/bbhl79-agent/` 与私钥：同机 worktree
+  只在原位置复用，不复制、不入库、不随分支迁移。
+- 容器、命名卷、网络、锁目录与租约槽：它们绑定 worktree 身份，不能搬移复用。
+- 机器级 worktree 登记册条目：由 devenv 为新 worktree 重新登记，不手工复制。
