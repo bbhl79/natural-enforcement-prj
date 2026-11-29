@@ -98,10 +98,31 @@ reclaim_scan_container_images() {
   # 三次均失败 → fail closed；空输出但命令成功是合法空集（确实无容器）
   (( ok )) || return 1
   [[ -n "$cids" ]] || return 0
+  # 逐容器 inspect（评审修复）：失败二分——确证容器已消失（no such container，
+  # 扫描窗口内被并发删除，其引用随之消失）才跳过；超时/引擎异常一律 return 1
+  # （fail closed：漏掉容器引用会把仍被引用的镜像误判无主——apply 的 ancestor
+  # 复核与引擎 in-use 是兜底，不替代扫描正确性；且 dry-run 分类也依赖此扫描）。
+  # 结构注意：不能 while … done <<< … | awk——管道使 while 进子 shell，
+  # return 1 只杀死子 shell，函数整体仍按 awk 的 0 返回（评审实测坑）。
+  # 先收集到变量（无管道），循环外再一次性过滤去重。
+  local rc=0 errf out=""
+  errf="$(mktemp /tmp/ne-reclaim-cinspect-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-cinspect-err.%s' "$$")"
   while IFS= read -r c; do
     [[ -n "$c" ]] || continue
-    reclaim_docker_timeout 30 docker inspect "$c" --format '{{.Image}}' 2>/dev/null
-  done <<< "$cids" | awk 'NF' | sed 's|^sha256:||' | awk 'NF {print "sha256:"$1}' | sort -u
+    rc=0
+    line="$(reclaim_docker_timeout 30 docker inspect "$c" --format '{{.Image}}' 2>"$errf")" || rc=$?
+    if (( rc != 0 )); then
+      if grep -qiE 'no such container|no such object' "$errf" 2>/dev/null; then
+        continue  # 扫描窗口内容器被并发删除——引用随之消失，跳过
+      fi
+      rm -f "$errf"
+      return 1  # 引擎异常/超时——fail closed
+    fi
+    [[ -n "$line" ]] && out+="${out:+$'\n'}$line"
+  done <<< "$cids"
+  rm -f "$errf"
+  [[ -n "$out" ]] || return 0
+  printf '%s\n' "$out" | sed 's|^sha256:||' | awk 'NF {print "sha256:"$1}' | sort -u
 }
 
 # --- 扫描：worktree 登记核对 + 存活判定 ----------------------------------------
@@ -292,10 +313,17 @@ reclaim_classify() {
 # docker rmi <ID>（无 -f；in-use 被引擎原子拒绝即保留）。
 # 输出 stdout 一行：imageId<TAB>deleted|kept<TAB>原因
 reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.io/）>
+  # set -Eeuo pipefail 调用路径注意（评审实测坑）：本函数在 apply 循环中是普通
+  # 简单命令——任何未守卫的命令赋值在子命令非零时直接终止整个进程，根本走不到
+  # 后续分类。所有引擎调用一律 `|| rc=$?` 显式捕获，失败语义落在保守侧。
   local id="$1" scan_tags="$2"
-  # 复核 1：容器引用（含已停止）
-  local holders
-  holders="$(reclaim_docker_timeout 30 docker ps -a --filter "ancestor=$id" -q 2>/dev/null | awk 'NF' | head -3)"
+  # 复核 1：容器引用（含已停止）；复核本身失败 → 无法核实 → 保守保留（不删）
+  local holders="" rc1=0
+  holders="$(reclaim_docker_timeout 30 docker ps -a --filter "ancestor=$id" -q 2>/dev/null | awk 'NF' | head -3)" || rc1=$?
+  if (( rc1 != 0 )); then
+    printf '%s\t%s\t%s\n' "$id" "kept" "容器引用复核失败（引擎异常/超时）——无法核实，保守保留"
+    return 0
+  fi
   if [[ -n "$holders" ]]; then
     printf '%s\t%s\t%s\n' "$id" "kept" "复核发现容器引用——保留"
     return 0
@@ -303,10 +331,9 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
   # 复核 2：tag 集未变（并发 build/tag 登记即放弃本次删除）。
   # inspect 失败二分（实测语义）：「镜像已不在」（podman 级联删除会连带清理无引用
   # 父镜像——本次回收期望的结果）按成功计入 gone；「引擎异常/超时」才保守保留。
-  local now_tags scan_sorted now_sorted inspect_err
+  local now_tags scan_sorted now_sorted inspect_err inspect_rc=0
   inspect_err="$(mktemp /tmp/ne-reclaim-inspect-err.XXXXXX 2>/dev/null || printf '/tmp/ne-reclaim-inspect-err.%s' "$$")"
-  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{range .RepoTags}}{{.}} {{end}}' 2>"$inspect_err")"
-  local inspect_rc=$?
+  now_tags="$(reclaim_docker_timeout 30 docker image inspect "$id" --format '{{range .RepoTags}}{{.}} {{end}}' 2>"$inspect_err")" || inspect_rc=$?
   if (( inspect_rc != 0 )); then
     if grep -qiE 'no such image|not known|failed to find image' "$inspect_err" 2>/dev/null; then
       rm -f "$inspect_err"

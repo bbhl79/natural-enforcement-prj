@@ -178,6 +178,24 @@ case "$cmd" in
       *) exit 0 ;;
     esac ;;
   inspect)  # 容器 inspect：.Image 是创建时固化的镜像 ID（fixture 单值）
+    # MOCK_INSPECT_FAIL_CONTAINER：模拟引擎异常（非「容器不存在」）——
+    # 扫描应按 fail-closed 处理，不得静默漏掉该容器的 pin
+    if [[ -n "${MOCK_INSPECT_FAIL_CONTAINER:-}" ]]; then
+      for c in "${refs[@]:-}"; do
+        if [[ "$c" == "$MOCK_INSPECT_FAIL_CONTAINER" ]]; then
+          echo "Error response from daemon: engine connection reset" >&2
+          exit 1
+        fi
+      done
+    fi
+    if [[ -n "${MOCK_INSPECT_GONE_CONTAINER:-}" ]]; then
+      for c in "${refs[@]:-}"; do
+        if [[ "$c" == "$MOCK_INSPECT_GONE_CONTAINER" ]]; then
+          echo "Error response from daemon: no such container: $c" >&2
+          exit 1
+        fi
+      done
+    fi
     rc=0
     for c in "${refs[@]:-}"; do
       [[ -n "$c" ]] || continue
@@ -426,7 +444,7 @@ else
   fail "T3 order" "rmi 序列：$seq_lines"
 fi
 # 无 -f
-if grep -q 'rmi -f\|rmi --force' <<< "$seq_lines"; then
+if grep -qE 'rmi -f|rmi --force' <<< "$seq_lines"; then
   fail "T3 no-force" "使用了强制删除"
 else
   pass "T3 全程无 -f/--force"
@@ -552,6 +570,7 @@ mkimg "$IMG_SURVIVOR" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
 # 单元粒度验证 reclaim_apply_one 的判定（GONE 预删模拟级联删除：复核时 inspect
 # 报 No such image → gone 按成功计；正常镜像 → deleted）
 OUT11="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail  # 与生产调用路径同口径（评审：非严格模式复现不了守卫缺失）
   REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
   rm -f "'"$MOCK_DOCKER_STATE"'/images/sha256:'"$IMG_GONE"'"
   reclaim_apply_one "sha256:'"$IMG_GONE"'" "natural-enforcement/tools:wt-deadbeef"
@@ -560,12 +579,47 @@ printf '%s' "$OUT11" | grep -q "$(printf '\t')gone$(printf '\t')" \
   && pass "T11 复核时镜像已消失 → gone（级联删除不误报失败）" \
   || fail "T11" "out=$OUT11"
 OUT11B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
+  set -Eeuo pipefail
   REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
   reclaim_apply_one "sha256:'"$IMG_SURVIVOR"'" "natural-enforcement/tools:wt-deadbeef"
 ' _ "$MINI" 2>/dev/null)"
 printf '%s' "$OUT11B" | grep -q "$(printf '\t')deleted$(printf '\t')" \
   && pass "T11 对照：正常镜像 → deleted" \
   || fail "T11b" "out=$OUT11B"
+
+
+# ---------------------------------------------------------------------------
+# T12 容器 pin 扫描 fail-closed：中间容器引擎异常 → 扫描失败（不得静默漏 pin）；
+#     确证消失（no such container）才跳过（评审发现的静默漏 pin 回归）
+# ---------------------------------------------------------------------------
+mkcontainer cid-scanpin-1 "sha256:$(h64 scanpin1-img)"
+mkcontainer cid-scanpin-2 "sha256:$(h64 scanpin2-img)"
+mkcontainer cid-scanpin-3 "sha256:$(h64 scanpin3-img)"
+# 中间容器（cid-scanpin-2）引擎异常 → reclaim_scan_container_images 必须 return 1
+OUT12="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT_FAIL_CONTAINER=cid-scanpin-2 bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  if reclaim_scan_container_images >/dev/null 2>&1; then echo "scan-returned-0"; else echo "scan-failed-rc1"; fi
+' _ "$MINI" 2>/dev/null)"
+[[ "$OUT12" == scan-failed-rc1 ]] \
+  && pass "T12 中间容器 inspect 引擎异常 → 扫描 fail-closed（return 1）" \
+  || fail "T12" "out=$OUT12（期望 scan-failed-rc1——漏 pin 会把引用中镜像误判无主）"
+# 对照：确证消失（no such container）→ 跳过，其余 pin 保留
+OUT12B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT_GONE_CONTAINER=cid-scanpin-2 bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_scan_container_images 2>/dev/null
+' _ "$MINI" 2>/dev/null)"
+if [[ "$(printf '%s' "$OUT12B" | grep -c sha256)" == 2 ]] \
+   && printf '%s' "$OUT12B" | grep -qF "$(h64 scanpin1-img | sed 's/^/sha256:/' 2>/dev/null || true)" 2>/dev/null; then :; fi
+if printf '%s' "$OUT12B" | grep -q "sha256:$(h64 scanpin1-img)" \
+   && printf '%s' "$OUT12B" | grep -q "sha256:$(h64 scanpin3-img)" \
+   && ! printf '%s' "$OUT12B" | grep -q "sha256:$(h64 scanpin2-img)"; then
+  pass "T12 确证消失容器跳过、其余 pin 保留"
+else
+  fail "T12b" "out=$OUT12B"
+fi
+rmcontainers
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

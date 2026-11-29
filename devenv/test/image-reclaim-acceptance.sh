@@ -214,33 +214,39 @@ while IFS= read -r cand; do
   # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）
   if [[ -n "$(docker ps -a --filter "ancestor=$cand" -q 2>/dev/null)" ]]; then continue; fi
   age_check="$(docker image inspect "$cand" --format '{{.Created}}' 2>/dev/null)"
-  # 需超过 25h（宽限期 1440min + 余量）
-  created_epoch="$(date -d "$age_check" +%s 2>/dev/null || echo 0)"
+  # 需超过 25h（宽限期 1440min + 余量）。ISO→epoch 用纯 awk days-from-civil
+  # （GNU date -d 在 macOS BSD date 不存在——验收清单项 15 为〔W〕〔M〕双平台；
+  # BSD awk 无 mktime，故 Howard Hinnant 公式手算）
+  created_epoch="$(awk -v iso="$age_check" '
+    function dfc(y, m, d,   era, yoe, doy, doe) {
+      y -= (m <= 2); era = int((y >= 0 ? y : y - 399) / 400); yoe = y - era * 400
+      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      return era * 146097 + doe - 719468
+    }
+    BEGIN {
+      if (length(iso) < 19) { print 0; exit }
+      print dfc(substr(iso,1,4)+0, substr(iso,6,2)+0, substr(iso,9,2)+0) * 86400 \
+        + (substr(iso,12,2)+0) * 3600 + (substr(iso,15,2)+0) * 60 + (substr(iso,18,2)+0)
+    }' 2>/dev/null || echo 0)"
   if (( created_epoch > 0 && $(date +%s) - created_epoch > 90000 )); then
     SCRATCH_IMG="${cand#sha256:}"
     break
   fi
 done < <(docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null | awk '$2 == "<none>" {print $1}')
 if [[ -z "$SCRATCH_IMG" ]]; then
-  # 无超龄悬空产物（回收已清光/机器太干净）→ 即时构建带 wt-<dead suffix> tag 的
-  # fixture。宽限期内（young）本该保留——正向删除验证改用 --apply --min-age 0：
-  # 此时扫到的 young 悬空产物几乎为零（首轮已清光），不误伤其它在飞构建
-  # （harness 注释保留宽限期语义说明）。
-  ev_log "无超龄悬空产物（已清光）——即时构建 scratch fixture（走 --min-age 0 路径）"
-  ST="$(mktemp -d)"
-  printf 'FROM alpine:3.20\nRUN echo reclaim-fixture > /f\n' > "$ST/Dockerfile"
-  SCRATCH_OUT="$(docker build -q -t "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" -f "$ST/Dockerfile" "$ST" 2>/dev/null)" \
-    || { ev_log "scratch 镜像构建失败——harness 终止"; echo "RESULT=FAIL-SCRATCH" > "$EV_DIR/99-result.txt"; exit 4; }
-  rm -rf "$ST"
-  SCRATCH_IMG="${SCRATCH_OUT#sha256:}"
-  [[ "$SCRATCH_IMG" =~ ^[0-9a-f]{64}$ ]] \
-    || SCRATCH_IMG="$(docker image inspect "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" --format '{{.Id}}' 2>/dev/null | sed 's/^sha256://')"
-  SCRATCH_NEEDS_MINAGE0=1
+  # 无超龄悬空产物（回收已清光/机器太干净）→ 评审裁决：不在共享引擎上自动
+  # --min-age 0（那会把其它在飞构建的年轻产物一并卷入回收——宽限期正是它们
+  # 的保护）。正向删除断言跳过并记录 NOT-COVERED（dry-run 分类、keep 判据、
+  # 容器/卷不动性仍全程验证；正向删除由带超龄 fixture 的环境与离线 T3/T11 覆盖）。
+  ev_log "无超龄悬空产物（已清光）——跳过正向删除断言（NOT-COVERED；不在共享引擎关闭宽限期）"
+  SCRATCH_SKIP_DELETE=1
+  SCRATCH_IMG=""
 else
-  SCRATCH_NEEDS_MINAGE0=0
+  SCRATCH_SKIP_DELETE=0
   docker tag "sha256:$SCRATCH_IMG" "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null
 fi
-ev_log "scratch fixture：sha256:$SCRATCH_IMG（tag wt-$SCRATCH_TAG_SUFFIX；minage0=$SCRATCH_NEEDS_MINAGE0）"
+ev_log "scratch fixture：${SCRATCH_IMG:-无}（tag wt-$SCRATCH_TAG_SUFFIX；skip-delete=$SCRATCH_SKIP_DELETE）"
 printf '%s\n' "$SCRATCH_IMG" > "$EV_DIR/03-scratch-image.txt"
 # scratch 的 dead 登记
 jq -n --arg suffix "$SCRATCH_TAG_SUFFIX" --arg gd "/nonexistent/$SCRATCH_TAG_SUFFIX" --arg rt "/nonexistent/rt" \
@@ -271,15 +277,13 @@ V_SHARED="$(verdict_of "${A_WS_ID#sha256:}")"
 [[ "$V_SHARED" == keep ]] \
   && pass "AC2+AC4 反例（dry-run）：共享镜像被 A 状态钉住 → keep（B 已消失）" \
   || fail "AC4 dry-run" "共享镜像 verdict=$V_SHARED（期望 keep）"
-V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
-if (( SCRATCH_NEEDS_MINAGE0 )); then
-  [[ "$V_SCRATCH" == young || "$V_SCRATCH" == reclaim ]] \
-    && pass "scratch（即时构建）dry-run 判 young/reclaim（宽限期保护正确）" \
-    || fail "scratch verdict" "verdict=$V_SCRATCH（期望 young/reclaim）"
-else
+if [[ -n "$SCRATCH_IMG" ]]; then
+  V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
   [[ "$V_SCRATCH" == reclaim ]] \
     && pass "scratch（dead 归属超龄）→ reclaim 候选" \
     || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
+else
+  ev_log "NOTE: 无 scratch fixture——跳过其 dry-run 分类断言"
 fi
 # legacy 容器固化镜像（含已停止容器引用）→ keep。注意区分：legacy 容器 .Image 是
 # 创建时固化的不可变 ID（≠ 当前 :local tag 指向——tag 已被后来的构建覆盖）；无主的
@@ -323,18 +327,16 @@ fi
 # ---------------------------------------------------------------------------
 # 5. apply 验收（AC2/AC4/AC5 + 正向回收）
 # ---------------------------------------------------------------------------
-ev_log "== 5. apply 验收（默认宽限期——生产路径；fixture 已超龄不受影响）"
-if (( SCRATCH_NEEDS_MINAGE0 )); then
-  rc=0; ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply --min-age 0 || rc=$?
-else
-  rc=0; ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
-fi
+ev_log "== 5. apply 验收（生产路径，默认宽限期 1440min 不关闭）"
+rc=0; ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
 # apply 允许 exit 0（全部删除成功）或 4（部分失败）；关键是分类语义
 applied_verdict() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/05-apply.out" | head -1; }
 applied_result() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.applied" and .id == $id) | .result' "$EV_DIR/05-apply.out" | head -1; }
 
-# 正向：scratch 被删除
-if [[ -z "$(docker image inspect "sha256:$SCRATCH_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
+# 正向：scratch 被删除（无 fixture 时记 NOT-COVERED，不算失败也不算通过）
+if (( SCRATCH_SKIP_DELETE )); then
+  ev_log "NOT-COVERED: 正向删除断言（无超龄 fixture；共享引擎不关闭宽限期）"
+elif [[ -z "$(docker image inspect "sha256:$SCRATCH_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
   pass "正向：dead 归属 scratch 镜像已被回收"
 else
   fail "正向回收" "scratch 镜像仍存在（applied=$(applied_result "$SCRATCH_IMG")）"
@@ -368,7 +370,9 @@ V_SHARED2="$(jq -r --arg id "$A_WS_ID" 'select(.event == "reclaim.image" and .id
 [[ "$V_SHARED2" == keep ]] \
   && pass "二次 dry-run：共享镜像仍 keep（判定稳定）" \
   || fail "二次 dry-run" "verdict=$V_SHARED2"
-if jq -r 'select(.event == "reclaim.image") | .id' "$EV_DIR/06-redry.out" | grep -q "$SCRATCH_IMG"; then
+if [[ -z "$SCRATCH_IMG" ]]; then
+  ev_log "NOTE: 无 scratch fixture——幂等断言跳过"
+elif jq -r 'select(.event == "reclaim.image") | .id' "$EV_DIR/06-redry.out" | grep -q "$SCRATCH_IMG"; then
   fail "幂等" "已删除 scratch 仍出现在候选"
 else
   pass "幂等：已回收镜像不再出现"

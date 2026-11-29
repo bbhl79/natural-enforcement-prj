@@ -80,5 +80,5 @@ _Avoid_: 备份（泛指）、环境快照（归档不承诺环境可重建）
 _Avoid_: 垃圾镜像（泛指）、悬空镜像（那只是无 tag，不等于无主——可能仍被容器/状态文件钉住）
 
 **worktree 登记**:
-机器级登记册（`~/.local/state/natural-enforcement/worktree-registry/`）中 worktree 身份（gitDir 哈希后缀）与目录的映射；engine 命令执行前自动 upsert，`branch-cleanup --apply` 删除 worktree 后尽力注销。回收核对时逐条只读比对：gitDir 消失 = 确定死亡（dead）；gitDir 在而目录缺失 = 待确认（不自动清登记、不删除）。登记册不是唯一事实源——本克隆 `git worktree list` 的存活 worktree 未登记也按 live 钉住。
+机器级登记册（`~/.local/state/natural-enforcement/worktree-registry/`）中 worktree 身份（gitDir 哈希后缀）与目录的映射；engine 命令执行前自动 upsert；**永不自动注销**（gitDir 消失自然判 dead，dead 条目正是回收其镜像的依据；注销会使 suffix 落入「未登记=待确认」、镜像成为永久垃圾）。回收核对时逐条只读比对：gitDir 消失 = 确定死亡（dead）；gitDir 在而目录缺失 = 待确认（不自动清登记、不删除）。登记册不是唯一事实源——本克隆 `git worktree list` 的存活 worktree 未登记也按 live 钉住。
 _Avoid_: worktree 管理（登记只读核对，不创建/切换/管理工作树）
