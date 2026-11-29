@@ -462,7 +462,7 @@ else
     # 真缺陷（tag 集变化 / 复核引擎异常 / 非引用类 rmi 失败）当成保守保留。
     # 产品侧已把原因分级（引擎拒绝（镜像被引用） vs 非引用类失败（超时/引擎错误等））。
     SCRATCH_REASON="$(jq -r --arg id "sha256:$SCRATCH_IMG" 'select(.event == "reclaim.applied" and .id == $id) | .reason' "$EV_DIR/05-apply.out" 2>/dev/null | head -1)"
-    if [[ "$SCRATCH_REASON" == *"引擎拒绝（镜像被引用）"* ]]; then
+    if [[ "$SCRATCH_REASON" == *"引擎拒绝：镜像被引用"* ]]; then
       cover_missed "正向删除实机实证（引擎良性 in-use 拒绝删除该候选）"
       ev_log "NOT-COVERED: 引擎良性 in-use 拒绝（reason=$SCRATCH_REASON）——保守保留，非缺陷"
     else

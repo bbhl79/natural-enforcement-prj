@@ -466,9 +466,9 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
         if ! reclaim_docker_timeout 60 docker rmi "$t" >/dev/null 2>"$untag_err"; then
           fail_untag="$t"
           if grep -qiE 'is in use|used by|in use by' "$untag_err" 2>/dev/null; then
-            untag_kind="引擎拒绝（镜像被引用）"
+            untag_kind="引擎拒绝：镜像被引用"
           else
-            untag_kind="非引用类失败（超时/引擎错误等）"
+            untag_kind="非引用类失败：超时/引擎错误等"
           fi
         fi
         rm -f "$untag_err"
@@ -505,9 +505,9 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
     printf '%s\t%s\t%s\n' "$id" "deleted" "已回收"
   else
     if grep -qiE 'is in use|used by|in use by' "$rmi_err" 2>/dev/null; then
-      rmi_kind="引擎拒绝（镜像被引用）"
+      rmi_kind="引擎拒绝：镜像被引用"
     else
-      rmi_kind="非引用类失败（超时/引擎错误等）"
+      rmi_kind="非引用类失败：超时/引擎错误等"
     fi
     rm -f "$rmi_err"
     printf '%s\t%s\t%s\n' "$id" "kept" "rmi 失败（${rmi_kind}）——保留"
