@@ -24,6 +24,11 @@
 # ============================================================================
 
 RECLAIM_PROJECT_PREFIX="natural-enforcement/"
+# 共享时间解析（ISO→epoch，跨平台单一实现；见 lib/timeutil.sh）
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/timeutil.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$(dirname "${BASH_SOURCE[0]}")/timeutil.sh"
+fi
 
 # worktree suffix 派生（gitDir 路径 sha256 前 8 hex；与 stack.sh 身份口径一致——
 # printf '%s' 不带换行）。库内单一事实源，调用处不复制管道。

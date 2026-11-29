@@ -38,6 +38,8 @@
 set -Eeuo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/timeutil.sh"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"
 # shellcheck source=lib-evidence.sh
 source "$TEST_DIR/lib-evidence.sh"
@@ -239,18 +241,10 @@ while IFS= read -r cand; do
   # 需超过 25h（宽限期 1440min + 余量）。ISO→epoch 用纯 awk days-from-civil
   # （GNU date -d 在 macOS BSD date 不存在——验收清单项 15 为〔W〕〔M〕双平台；
   # BSD awk 无 mktime，故 Howard Hinnant 公式手算）
-  created_epoch="$(awk -v iso="$age_check" '
-    function dfc(y, m, d,   era, yoe, doy, doe) {
-      y -= (m <= 2); era = int((y >= 0 ? y : y - 399) / 400); yoe = y - era * 400
-      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
-      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
-      return era * 146097 + doe - 719468
-    }
-    BEGIN {
-      if (length(iso) < 19) { print 0; exit }
-      print dfc(substr(iso,1,4)+0, substr(iso,6,2)+0, substr(iso,9,2)+0) * 86400 \
-        + (substr(iso,12,2)+0) * 3600 + (substr(iso,15,2)+0) * 60 + (substr(iso,18,2)+0)
-    }' 2>/dev/null || echo 0)"
+  # 共享 ISO→epoch 实现（lib/timeutil.sh）——此前 harness 与 reclaim.sh 各
+  # 维护一份算法，易随平台语义漂移（评审 Standards 4）
+  created_epoch="$(reclaim_iso_epoch "$age_check")"
+  [[ -n "$created_epoch" ]] || created_epoch=0
   if (( created_epoch > 0 && $(date +%s) - created_epoch > 90000 )); then
     SCRATCH_IMG="${cand#sha256:}"
     break

@@ -32,6 +32,8 @@
 | live / 待确认 suffix 的 `wt-*` tag | 归属可辨且不属确定无主 |
 | 非项目形态 tag | 人工存档（`ne-archive:*`、非 `wt/imm/local` 形态）→ 待确认 |
 | 仅 `imm-<ID>` 内容寻址别名、无 `wt-*` 归属标记 | 别名只表达内容等价、不表达归属 → 待确认（无从判定所有者） |
+| 外项目产物（无 tag，`devenv.project` ≠ 本项目） | 不在范围（既不列出也不删除）——通用 `devenv.*` label 不带项目身份时的过宽范围收敛 |
+| 登记/状态无法核实（登记损坏、状态文件不可读、gitDir 消失但 root 尚存） | fail closed：扫描整体失败 exit 3，或判待确认——绝不转成「没有引用」 |
 | 宽限期 | 默认 **1440 分钟**——近期悬空镜像是其它 worktree 构建的层缓存，删了等于逼人全量重建 |
 
 ## worktree 登记（机器级）
@@ -83,7 +85,7 @@ suffix 落入「未登记=待确认」，镜像成为永久垃圾。
 
 ## 验收证据
 
-- 离线反例（逻辑全维度）：`devenv/test/reclaim-offline.test.sh`（42 项，
+- 离线反例（逻辑全维度）：`devenv/test/reclaim-offline.test.sh`（66 项，
   `devenv test:devenv` 组成部分）。
 - 真实引擎受控验收：`devenv/test/image-reclaim-acceptance.sh`——两 worktree
   共享镜像反例（AC4）、dry-run/--apply 前后容器与卷清单逐字节不变（AC5）、

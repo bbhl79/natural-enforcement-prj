@@ -76,7 +76,7 @@ _Avoid_: 删分支（泛指）、worktree 管理（那是被明确排除的通�
 _Avoid_: 备份（泛指）、环境快照（归档不承诺环境可重建）
 
 **无主镜像**:
-经 `devenv reclaim-images` 全套核对后确定无任何存活引用的项目构建产物镜像：无容器引用（含已停止）、无 live worktree 状态文件/活动 run 绑定、tag 全属确定死亡（gitDir 消失）的 worktree 或归属中性的 imm 别名（或无 tag）、超出宽限期。只有确定无主的镜像才被回收；存活判据无法确定（待确认）一律保留——宁多留勿误删。回收的最坏代价是一次重建（ensure_fresh_workspace 未命中即重构），不是正确性损坏。
+经 `devenv reclaim-images` 全套核对后确定无任何存活引用的项目构建产物镜像：无容器引用（含已停止）、无 live worktree 状态文件/活动 run 绑定、tag 全属确定死亡（gitDir 消失且 worktreeRoot 亦消失）的 worktree，或带 `wt-` 归属标记的 imm 别名（仅存 imm 别名而无归属标记 → 待确认），或无 tag 且项目身份相符（`devenv.project` 缺失的历史产物按 legacy 接受），且超出宽限期。只有确定无主的镜像才被回收；存活判据无法确定（待确认）一律保留——宁多留勿误删。回收的最坏代价是一次重建（ensure_fresh_workspace 未命中即重构），不是正确性损坏。
 _Avoid_: 垃圾镜像（泛指）、悬空镜像（那只是无 tag，不等于无主——可能仍被容器/状态文件钉住）
 
 **worktree 登记**:

@@ -77,6 +77,12 @@ mkimg_labeled() { # mkimg_labeled <id64hex> <createdISO> <size>——无 tag 带
     '{Id:$id, Created:$created, Size:$size, RepoTags:[], Config:{Labels:{"devenv.snapshot.hash":"abc"}}}' \
     > "$MOCK_DOCKER_STATE/images/sha256:$id"
 }
+mkimg_labeled_project() { # <id64hex> <createdISO> <size> <project-id>
+  local id="$1" created="$2" size="$3" proj="$4"
+  jq -n --arg id "sha256:$id" --arg created "$created" --argjson size "$size" --arg proj "$proj" \
+    '{Id:$id, Created:$created, Size:$size, RepoTags:[], Config:{Labels:{"devenv.snapshot.hash":"abc","devenv.project":$proj}}}' \
+    > "$MOCK_DOCKER_STATE/images/sha256:$id"
+}
 rmimg_all() { rm -f "$MOCK_DOCKER_STATE/images"/* 2>/dev/null || true; }
 h64() { printf '%s' "$1" | sha256sum | awk '{print $1}'; }  # 生成确定性的 64hex fixture id
 
@@ -894,6 +900,50 @@ chmod 644 "$ROOT_UNREAD/.devenv-state/workspace-image.env"
 [[ "$RC20" == 3 ]] \
   && pass "T20 live 状态文件不可读 → exit 3 fail closed（不丢 pin）" \
   || fail "T20" "rc=$RC20（期望 3）"
+
+
+# ---------------------------------------------------------------------------
+# T21 仅「删除本体」失败（摘 tag 成功）→ 保留（不强删）
+#     （此前 T4 的 MOCK_RMI_FAIL=1 在摘 tag 阶段即失败，覆盖不到本路径）
+# ---------------------------------------------------------------------------
+IMG_T21="$(h64 t21-idfail)"
+# 带一个非项目 tag（ne-archive）→ 摘除项目 tag 后本体仍在 → 触发「删除本体」
+# 这一步的失败路径（MOCK_RMI_FAIL=id 只让 rmi <ID> 失败）
+mkimg "$IMG_T21" "$OLD_ISO" 1100 "natural-enforcement/tools:wt-deadf00d" "ne-archive:keepme"
+: > "$SANDBOX/apply-containers-t21.txt"
+OUT21="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPLY_CONTAINERS="$SANDBOX/apply-containers-t21.txt" MOCK_RMI_FAIL=id bash -c '
+  set -Eeuo pipefail
+  REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
+  reclaim_apply_one "sha256:'"$IMG_T21"'" "natural-enforcement/tools:wt-deadf00d"
+' _ "$MINI" 2>/dev/null)"
+if printf '%s' "$OUT21" | grep -q "kept"; then
+  pass "T21 仅 ID 删除失败 → kept（tag 已摘、本体保留，绝不强删）"
+else
+  fail "T21" "out=$OUT21（期望 kept）"
+fi
+
+
+# ---------------------------------------------------------------------------
+# T22 范围：label 型候选（无 tag）须项目身份相符——外项目产物不在范围
+#      （评审 Spec 2：通用 devenv.* label 无项目身份 → 范围过宽）
+# ---------------------------------------------------------------------------
+IMG_T22_OTHER="$(h64 t22-other-proj)"
+IMG_T22_OURS="$(h64 t22-our-proj)"
+mkimg_labeled_project "$IMG_T22_OTHER" "$OLD_ISO" 8000 "other-project"
+mkimg_labeled_project "$IMG_T22_OURS" "$OLD_ISO" 8000 "natural-enforcement"
+rc=0; run t22 "$DEVENV" --json reclaim-images || rc=$?
+OUT22="$(cat "$SANDBOX/t22.out" 2>/dev/null)"
+if grep -qF "$IMG_T22_OTHER" <<< "$OUT22"; then
+  fail "T22" "外项目产物镜像出现在候选中（应在范围外）"
+else
+  pass "T22 外项目产物（devenv.project≠本项目）不在候选范围"
+fi
+if grep -qF "$IMG_T22_OURS" <<< "$OUT22"; then
+  pass "T22 本项目产物（devenv.project=本项目）在候选范围内"
+else
+  fail "T22b" "本项目产物镜像未进入候选（应在范围）"
+fi
+rmimg_all
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

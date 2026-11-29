@@ -1121,8 +1121,11 @@ cmd_reclaim_images() {
   # （tags 空格分隔、已去 docker.io/ 前缀）。
   : > "$work/images.tsv"
   local inspect_jq batch_jq
-  inspect_jq='.[0] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
-  batch_jq='.[] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" "))] | @tsv'
+  # 第 5 列：项目身份 label（devenv.project）——label 型候选（无 tag）须项目
+  # 身份相符才在范围（评审 Spec 2：通用 devenv.* label 不带项目身份时，别的
+  # 项目用同名 tooling 构建的镜像也会落进回收范围）
+  inspect_jq='.[0] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" ")), (.Config.Labels["devenv.project"] // "")] | @tsv'
+  batch_jq='.[] | [.Id, (.Created // ""), ((.Size // 0) | tostring), ((.RepoTags // []) | map(ltrimstr("docker.io/")) | join(" ")), (.Config.Labels["devenv.project"] // "")] | @tsv'
   local -a idarr=()
   local iid ijson chunk_out expected got
   while IFS= read -r iid; do [[ -n "$iid" ]] && idarr+=("$iid"); done <<< "$ids"
@@ -1162,6 +1165,21 @@ cmd_reclaim_images() {
     idx=$end
   done
   [[ -s "$work/images.tsv" ]] || { note "候选镜像已全部消失（并发清理）"; final ok 0 candidates=0 reclaim=0 keep=0 confirm=0 young=0 deleted=0 action=dry-run; return 0; }
+
+  # 范围过滤（评审 Spec 2）：无 tag 的 label 型候选必须项目身份相符——
+  # 项目身份不符者不在本命令范围（既不列出也不删除）；无项目身份 label 的
+  # 历史产物按 legacy 接受（见文档「范围」节的诚实口径）。
+  local n_drop=0
+  n_drop="$(awk -F'\t' -v proj="$DEVENV_PROJECT_ID" '
+    NF && ($4 == "" && $5 != "" && $5 != proj) { n++ }
+    END { print n + 0 }' "$work/images.tsv")"
+  if (( n_drop > 0 )); then
+    note "范围过滤：排除 ${n_drop} 个外项目产物镜像（devenv.project ≠ $DEVENV_PROJECT_ID）"
+    awk -F'\t' -v proj="$DEVENV_PROJECT_ID" -v OFS='\t' '
+      NF && ($4 == "" && $5 != "" && $5 != proj) { next }
+      { print }' "$work/images.tsv" > "$work/images-filtered.tsv"
+    mv "$work/images-filtered.tsv" "$work/images.tsv"
+  fi
 
   reclaim_scan_container_images > "$work/container-images.txt" || die 3 "容器引用扫描失败（引擎异常）——fail closed，不回收"
   # 登记核对 / 状态绑定扫描失败 → fail closed（登记损坏或状态文件不可读时，
