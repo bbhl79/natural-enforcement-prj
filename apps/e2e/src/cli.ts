@@ -3,10 +3,10 @@
 //   - 查询数据走协议通道（容器 stdout，宿主转发给调用者）；
 //   - 写盘/删文件/校验运行以 op 行协议输出（W/D/V），由 devenv 宿主侧原子应用；
 //   - 每次调用恰一行 END 终值（最后输出），退出码与 END 的 code 一致。
-// 退出码：0 成功 | 2 用法/输入契约 | 8 门禁未过或前置不符（#109 report）|
-//   10 缺陷不存在或 schema 不符（7/9 由 #116 校验器 / #110 毕业校验判定）。
-// 后续票（#112 ci judge·confirm-fix / #116 retire·renumber·verify）在本骨架上追加子命令；
-// 未知子命令一律用法错误 2。
+// 退出码：0 成功 | 2 用法/输入契约 | 7 生命周期校验失败（#116 verify）|
+//   8 状态转移/前置不符（#109 report / #110 graduate / #111 confirm / #116 retire）|
+//   9 毕业校验判定不符（#110/#112）| 10 缺陷不存在或 schema 不符。
+// 子命令面已齐（#106–#116）；未知子命令一律用法错误 2。
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { minGateAttempts, type DefectRecord } from './defect/schema.js'
@@ -17,6 +17,9 @@ import { extractPropertyFinding, normalizeReportFinding } from './report/finding
 import { cmdGraduate } from './graduate/command.js'
 import { cmdCi } from './judger/command.js'
 import { cmdConfirmFix } from './confirmfix/command.js'
+import { cmdVerify } from './verify/command.js'
+import { cmdRetire } from './retire/command.js'
+import { cmdRenumber } from './renumber/command.js'
 import { judgeGate, GateRoundInputSchema } from './report/gate.js'
 import { buildReportRecord, resolveReplayCommand } from './report/record.js'
 import { compareSignatureSet } from './signature/compare.js'
@@ -57,7 +60,13 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
                               #114：回答「被检验的规则是否被违反」；SHEET/SHEET_MD 数据线）
   triage plan <DEF-NNNN>      needs-triage issue 计划（过门禁 reported 缺陷；TITLE/BODY_B64 数据线）
   triage link <DEF-NNNN>      issue 回链（stdin {issue}；写锁临界区内重核前置；W 记录 + 缓存）
-  triage needs-info-plan      证据不全 issue 计划（stdin {title,summary,missing,owner?,…}；零登记）`
+  triage needs-info-plan      证据不全 issue 计划（stdin {title,summary,missing,owner?,…}；零登记）
+  verify                      防降级校验（索引/注解/编号/门禁/状态；违规 → VIOLATION 数据线 + END 7；
+                              全绿 → 始终重建注册表；漂移仅 WARN；#116 本地与 CI 同一校验器）
+  retire <DEF-NNNN>           退役（stdin {reason,by,at,issue?,recordSha?}；reason 必填；同事务删
+                              用例 + 记录 status=retired 永久留档 + 缓存；#116 Spec-e2e §9）
+  renumber                    编号机械重排（撞号/断号收敛为 DEF-0001..n；连带 spec/draft/replay
+                              改名改引用 + 记录 id 同步 + 缓存；后合入方执行；#116）`
 
 function usage(sink: OpSink): number {
   human(sink, USAGE)
@@ -577,6 +586,12 @@ export function runCli(argv: string[], sink: OpSink, readStdin: StdinReader = re
       return cmdCharter(args.slice(1), sink, readStdin)
     case 'triage':
       return cmdTriage(args.slice(1), root, sink, readStdin)
+    case 'verify':
+      return cmdVerify(args.slice(1), root, sink)
+    case 'retire':
+      return cmdRetire(args.slice(1), root, sink, readStdin)
+    case 'renumber':
+      return cmdRenumber(args.slice(1), root, sink)
     default:
       return usage(sink)
   }
