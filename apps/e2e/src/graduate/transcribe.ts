@@ -25,6 +25,12 @@ export const FAIL_LINE_PREFIX = 'test.fail()'
 export const PLACEHOLDER_ASSERT = `expect(true, '占位断言：补完前不可转正').toBe(false)`
 /** 草稿内注释态的 expected-fail 锚行，转正时启用（final）或删除（verify） */
 export const DRAFT_FAIL_MARKER = '// test.fail()'
+/** 草稿 track 行前缀（repro-draft 形态；转正时改写为 repro 形态——与机械直通同轨） */
+export const DRAFT_TRACK_PREFIX = '// track: repro-draft — '
+/** 草稿 track 行尾（模板固定措辞；缺失/被改 → 拒绝转正，与锚行同纪律） */
+export const DRAFT_TRACK_SUFFIX = '；补完断言后重跑 graduate 转正）'
+/** 转正后 track 行尾（草稿转正——缺陷仍未修复，业务决策锚在 tracker 回链） */
+export const PROMOTED_TRACK_SUFFIX = '；草稿转正）'
 /** 执行回执附件名（毕业真跑核对断言真实执行的证据通道） */
 export const EXECUTION_RECEIPT_NAME = 'execution-receipt'
 
@@ -173,7 +179,7 @@ export function transcribeMechanical(d: DefectRecord, withFailLine: boolean): st
 export function transcribeDraft(d: DefectRecord): string {
   return [
     `// defect: ${d.id}`,
-    `// track: repro-draft — devenv e2e graduate 生成（${d.engine} 无机械转写；补完断言后重跑 graduate 转正）`,
+    `${DRAFT_TRACK_PREFIX}devenv e2e graduate 生成（${d.engine} 无机械转写${DRAFT_TRACK_SUFFIX}`,
     `// replay: ${d.reproducibility.replayCommand}`,
     `import { expect, test } from '@playwright/test'`,
     ``,
@@ -190,7 +196,12 @@ export function transcribeDraft(d: DefectRecord): string {
 
 export type DraftActivation = { ok: true; content: string } | { ok: false; error: string }
 
-/** 草稿转正：占位断言必须已替换；注释态锚行启用（final）或删除（verify） */
+/**
+ * 草稿转正：占位断言必须已替换；注释态锚行启用（final）或删除（verify）；
+ * track 行改写为 repro 形态（草稿转正）——转正用例不得再自称 repro-draft
+ * （review-round3：两路径分叉修复）。改写是草稿内容的确定函数：verify/final
+ * 两形态与正式位占用字节比对（幂等重毕业）均从同一份草稿派生，语义不破。
+ */
 export function activateDraft(content: string, withFailLine: boolean): DraftActivation {
   if (content.includes(PLACEHOLDER_ASSERT)) {
     return { ok: false, error: '草稿仍含占位断言（补完真实断言后重跑 graduate）' }
@@ -198,9 +209,17 @@ export function activateDraft(content: string, withFailLine: boolean): DraftActi
   if (!content.includes(DRAFT_FAIL_MARKER)) {
     return { ok: false, error: `草稿缺 ${DRAFT_FAIL_MARKER} 转正锚行（不要改动模板标记）` }
   }
+  const lines = content.split('\n')
+  const trackIdx = lines.findIndex((l) => l.startsWith(DRAFT_TRACK_PREFIX) && l.endsWith(DRAFT_TRACK_SUFFIX))
+  if (trackIdx < 0) {
+    return { ok: false, error: `草稿缺 ${DRAFT_TRACK_PREFIX}… track 行（模板标记与锚行同纪律，不得改动）` }
+  }
+  const track = lines[trackIdx] ?? ''
+  lines[trackIdx] = `// track: repro — ${track.slice(DRAFT_TRACK_PREFIX.length, track.length - DRAFT_TRACK_SUFFIX.length)}${PROMOTED_TRACK_SUFFIX}`
+  const rewritten = lines.join('\n')
   const out = withFailLine
-    ? content.replace(DRAFT_FAIL_MARKER, FAIL_LINE_PREFIX)
-    : content
+    ? rewritten.replace(DRAFT_FAIL_MARKER, FAIL_LINE_PREFIX)
+    : rewritten
         .split('\n')
         .filter((l) => !l.includes(DRAFT_FAIL_MARKER))
         .join('\n')

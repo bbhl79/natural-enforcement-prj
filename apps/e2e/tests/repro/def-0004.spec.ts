@@ -1,5 +1,5 @@
 // defect: DEF-0004
-// track: repro-draft — devenv e2e graduate 生成（agent-session 无机械转写；补完断言后重跑 graduate 转正）
+// track: repro — devenv e2e graduate 生成（agent-session 无机械转写；草稿转正）
 // replay: node apps/e2e/replay/DEF-0004.mjs
 import { expect, test } from '@playwright/test'
 
