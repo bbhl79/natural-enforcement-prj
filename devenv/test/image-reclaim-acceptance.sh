@@ -466,15 +466,23 @@ else
     fail "正向回收" "scratch 镜像仍存在（applied=$SCRATCH_APPLIED）"
   fi
 fi
+# apply 后的镜像存活断言只在 apply 真跑时有效——未跑时它们会「空跑即真」
+# （假通过路径，正是评审指出的 harness 缺陷）
+if (( ! APPLY_RAN )); then
+  ev_log "NOT-COVERED: apply 后镜像存活断言（apply 未执行——空跑不构成证据）"
+  cover_missed "AC4/AC3 apply 后镜像存活断言（apply 未执行）"
+  cover_missed "AC5 apply 前后容器/卷清单比对（apply 未执行）"
 # AC4：共享镜像仍在
-if [[ -n "$(docker image inspect "$A_WS_ID" --format '{{.Id}}' 2>/dev/null)" ]]; then
+elif [[ -n "$(docker image inspect "$A_WS_ID" --format '{{.Id}}' 2>/dev/null)" ]]; then
   cover_ok "AC4 共享镜像在 apply 后未被回收"
   pass "AC4 Windows 反例实证：B 消失后共享镜像未被回收（A 仍需要）"
 else
   fail "AC4 反例" "共享镜像 $A_WS_ID 被误删！"
 fi
 # AC3 镜像级：apply 后 undetermined-tag 镜像仍在（未被回收）
-if [[ -n "$UNDET_IMG" ]]; then
+if (( ! APPLY_RAN )); then
+  :
+elif [[ -n "$UNDET_IMG" ]]; then
   if [[ -n "$(docker image inspect "sha256:$UNDET_IMG" --format '{{.Id}}' 2>/dev/null)" ]]; then
     cover_ok "AC3 undetermined-tag 镜像 apply 后仍在"
     pass "AC3：undetermined-tag 镜像 apply 后仍在（未被回收）"
@@ -482,7 +490,8 @@ if [[ -n "$UNDET_IMG" ]]; then
     fail "AC3 survived" "undetermined-tag 镜像被回收（应判待确认保留）"
   fi
 fi
-# AC5：容器/卷清单逐字节不变（不动容器/卷/数据）
+# AC5：容器/卷清单逐字节不变（不动容器/卷/数据）——仅在 apply 真跑时有意义
+if (( APPLY_RAN )); then
 docker ps -aq | sort > "$EV_DIR/05-containers-after.txt"
 docker volume ls -q | sort > "$EV_DIR/05-volumes-after.txt"
 if diff -q "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" >/dev/null \
@@ -492,10 +501,13 @@ if diff -q "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" 
 else
   fail "AC5" "容器/卷变化：$(diff "$EV_DIR/04-containers-before.txt" "$EV_DIR/05-containers-after.txt" | head -2) $(diff "$EV_DIR/04-volumes-before.txt" "$EV_DIR/05-volumes-after.txt" | head -2)"
 fi
+fi
 # 非 fixture 的 reclaimable 镜像也被删除是预期行为（它们确定无主）——记录但不判失败
-n_deleted="$(jq -r 'select(.command == "reclaim-images") | .deleted' "$EV_DIR/05-apply.out" | tail -1)"
-n_failed="$(jq -r 'select(.command == "reclaim-images") | .deleteFailed' "$EV_DIR/05-apply.out" | tail -1)"
-ev_log "apply 汇总：deleted=${n_deleted:-?} deleteFailed=${n_failed:-?}（exit=$rc）"
+if (( APPLY_RAN )); then
+  n_deleted="$(jq -r 'select(.command == "reclaim-images") | .deleted' "$EV_DIR/05-apply.out" | tail -1)"
+  n_failed="$(jq -r 'select(.command == "reclaim-images") | .deleteFailed' "$EV_DIR/05-apply.out" | tail -1)"
+  ev_log "apply 汇总：deleted=${n_deleted:-?} deleteFailed=${n_failed:-?}（exit=$rc）"
+fi
 
 # ---------------------------------------------------------------------------
 # 6. 幂等复核：二次 dry-run 无 fixture 残留；B 镜像仍 keep
