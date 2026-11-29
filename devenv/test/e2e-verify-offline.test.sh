@@ -110,6 +110,76 @@ rc=0
 e2e_verify_diff_against "$WASH_BASE" || rc=$?
 if (( rc == 7 )); then pass "T7 洗白路径：生命周期可绿但 diff 级删记录无条件红 → 7"; else fail "T7 洗白路径" "期望 7 实际 $rc"; fi
 
+# ---------------------------------------------------------------------------
+# T8/T9（review 整改 R2）：diff 级 glob 与索引层「递归收集」同口径——
+# tests/repro/ 下**任意深度**的 spec 文件删除都过退役伴随判定
+# ---------------------------------------------------------------------------
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+mkdir -p "$MINI/apps/e2e/tests/repro/sub"
+cp "$MINI/apps/e2e/tests/repro/def-0001.spec.ts" "$MINI/apps/e2e/tests/repro/sub/def-0001.spec.ts"
+git -C "$MINI" rm -q apps/e2e/tests/repro/def-0001.spec.ts
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "move case into nested subdir (laundering)"
+REPO_ROOT="$MINI"
+rc=0
+e2e_verify_diff_against "$BASE_SHA" || rc=$?
+if (( rc == 7 )); then pass "T8 diff 级：嵌套位移出（重命名旧路径）→ 红（glob 任意深度）"; else fail "T8 diff 级嵌套移出" "期望 7 实际 $rc"; fi
+
+# T8b：嵌套位 def-NNNN.spec.ts 在场于基线、HEAD 删除 → 红（须伴随退役）
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+mkdir -p "$MINI/apps/e2e/tests/repro/sub"
+printf '// defect: DEF-0001\n' > "$MINI/apps/e2e/tests/repro/sub/def-0001.spec.ts"
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "baseline2: nested spec present"
+BASE2_SHA="$(git -C "$MINI" rev-parse HEAD)"
+git -C "$MINI" rm -q apps/e2e/tests/repro/sub/def-0001.spec.ts
+git -C "$MINI" commit -qm "delete nested spec"
+rc=0
+e2e_verify_diff_against "$BASE2_SHA" || rc=$?
+if (( rc == 7 )); then pass "T8b diff 级：嵌套位 def-NNNN.spec.ts 删除未退役 → 红"; else fail "T8b diff 级嵌套删除" "期望 7 实际 $rc"; fi
+
+# T8c：非 def 命名的意外 spec 文件删除 → 不红（那是清理 index:unexpected 对象，不是降级）
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+printf 'test("x", () => {})\n' > "$MINI/apps/e2e/tests/repro/stray.spec.ts"
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "baseline3: stray spec present"
+BASE3_SHA="$(git -C "$MINI" rev-parse HEAD)"
+git -C "$MINI" rm -q apps/e2e/tests/repro/stray.spec.ts
+git -C "$MINI" commit -qm "delete stray spec (cleanup)"
+rc=0
+e2e_verify_diff_against "$BASE3_SHA" || rc=$?
+if (( rc == 0 )); then pass "T8c diff 级：意外 spec 文件（非 def-NNNN）删除 → 绿（清理非降级）"; else fail "T8c diff 级清理" "期望 0 实际 $rc"; fi
+
+# ---------------------------------------------------------------------------
+# T10（review 整改 R6）：git diff 失败 → fail-closed exit 4（原 `|| true` 会把
+# 扫描零路径伪装成全绿，防降级闸形同虚设）
+# ---------------------------------------------------------------------------
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+SHIM_DIR="$SANDBOX/git-shim"
+mkdir -p "$SHIM_DIR"
+REAL_GIT="$(command -v git)"
+cat > "$SHIM_DIR/git" <<SHIMEOF
+#!/usr/bin/env bash
+# 测试 shim：git diff 一律失败（模拟磁盘/对象库故障），其余透传真实 git
+for a in "\$@"; do
+  if [[ "\$a" == "diff" ]]; then
+    printf 'fatal: simulated diff failure\n' >&2
+    exit 128
+  fi
+done
+exec "$REAL_GIT" "\$@"
+SHIMEOF
+chmod +x "$SHIM_DIR/git"
+rc=0
+( PATH="$SHIM_DIR:$PATH" e2e_verify_diff_against "$BASE_SHA" ) 2>"$SANDBOX/t10.err" || rc=$?
+if (( rc == 4 )); then pass "T10 diff 级：git diff 失败 → exit 4（fail-closed，绝不静默放行）"; else fail "T10 diff 级 fail-closed" "期望 4 实际 $rc"; fi
+grep -q 'fail-closed' "$SANDBOX/t10.err" \
+  && pass "T10 失败原因透出（fail-closed 明示）" || fail "T10msg" "stderr 缺原因：$(cat "$SANDBOX/t10.err")"
+# 对照：同一基线无 shim 时绿（证明失败来自 git diff 而非夹具）
+rc=0
+e2e_verify_diff_against "$BASE_SHA" || rc=$?
+if (( rc == 0 )); then pass "T10 对照：shim 移除后同一基线扫描正常 → 绿"; else fail "T10ctl" "对照应绿，实际 $rc"; fi
+
 REPO_ROOT="$ORIG_REPO_ROOT"
 
 # ---------------------------------------------------------------------------

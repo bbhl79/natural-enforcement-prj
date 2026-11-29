@@ -143,6 +143,17 @@ export function verifyTree(tree: DefectTree): Violation[] {
     if (!known.has(id)) push('index', `${rels.join(',')}: 无 ${id} 缺陷记录（毕业是唯一合法写入路径）`)
   }
 
+  // 意外用例面（review 整改 R2）：tests/repro/ 下非顶层 def-NNNN.spec.ts 的 spec
+  // 文件——repro 配置递归收集执行它们，而索引层（reproSpecs 只扫顶层）看不见：
+  // 索引一致性/注解纪律/退役同事务删除全部被静默绕过。无豁免（`_drafts/` 已除外）。
+  for (const rel of tree.unexpectedSpecFiles) {
+    push(
+      'index:unexpected',
+      `${rel}: 意外用例文件——repro 配置会收集执行，但索引一致性/注解纪律看不见它（静默绕过毕业与退役）；` +
+        '须以 devenv e2e graduate 产出顶层 def-NNNN.spec.ts，或删除/移出 tests/repro/（含嵌套子目录）',
+    )
+  }
+
   return v
 }
 

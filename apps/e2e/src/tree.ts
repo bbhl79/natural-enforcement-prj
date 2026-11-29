@@ -20,6 +20,14 @@ export interface DefectTree {
   replayScripts: Set<string> // replay/DEF-NNNN.mjs 文件名
   reproSpecs: Map<string, string[]> // tests/repro/def-NNNN.spec.ts（相对 root）
   draftSpecs: Map<string, string[]> // tests/repro/_drafts/def-NNNN.draft.spec.ts
+  /**
+   * 意外用例面（review 整改 R2）：tests/repro/ 下（任意深度、`_drafts/` 豁免）
+   * 所有 Playwright testMatch 形态（*.{spec,test}.?(c|m)[jt]s?(x)）但**不是**顶层
+   * `def-NNNN.spec.ts` 的文件——repro 配置递归收集执行它们，而索引层（reproSpecs
+   * 只扫顶层）看不见：绕过毕业/退役/注解纪律的静默通道，校验器按违规收口。
+   * 非 spec 文件（.ts/.tsx 辅助模块、.gitkeep、README 等）不在此列——CI 不收集它们。
+   */
+  unexpectedSpecFiles: string[]
   parseErrors: { file: string; error: string }[]
 }
 
@@ -28,6 +36,28 @@ function listFiles(dir: string, suffix: string): string[] {
   return readdirSync(dir)
     .filter((f) => f.endsWith(suffix))
     .sort()
+}
+
+/** Playwright 默认 testMatch `**\/*.@(spec|test).?(c|m)[jt]s?(x)` 的文件名形态 */
+const SPEC_FILE_RE = /\.(?:spec|test)\.(?:c|m)?[jt]sx?$/
+
+/** 顶层正式用例的合法形态（毕业唯一合法写入路径的产物） */
+const EXPECTED_SPEC_RE = /^tests\/repro\/def-\d{4}\.spec\.ts$/
+
+/** 递归收集 tests/repro/ 下的 spec 文件（任意深度 `_drafts/` 豁免——CI testIgnore 同口径） */
+function collectSpecFiles(dir: string, relBase: string, out: string[]): void {
+  if (!existsSync(dir)) return
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  )
+  for (const entry of entries) {
+    const rel = `${relBase}/${entry.name}`
+    if (entry.isDirectory()) {
+      if (entry.name !== '_drafts') collectSpecFiles(join(dir, entry.name), rel, out)
+      continue
+    }
+    if (entry.isFile() && SPEC_FILE_RE.test(entry.name)) out.push(rel)
+  }
 }
 
 export function loadTree(root: string): DefectTree {
@@ -68,7 +98,13 @@ export function loadTree(root: string): DefectTree {
     draftSpecs.set(id, list)
   }
 
-  return { root, defects, defectFiles, replayScripts, reproSpecs, draftSpecs, parseErrors }
+  // 意外用例面（R2）：递归收集全部 spec 文件（`_drafts/` 豁免），凡不是顶层
+  // `def-NNNN.spec.ts` 的都是盲区——CI 递归收集执行，索引层看不见。
+  const allSpecs: string[] = []
+  collectSpecFiles(join(root, 'tests/repro'), 'tests/repro', allSpecs)
+  const unexpectedSpecFiles = allSpecs.filter((rel) => !EXPECTED_SPEC_RE.test(rel)).sort()
+
+  return { root, defects, defectFiles, replayScripts, reproSpecs, draftSpecs, unexpectedSpecFiles, parseErrors }
 }
 
 export function readIfExists(tree: DefectTree, relPath: string): string | undefined {

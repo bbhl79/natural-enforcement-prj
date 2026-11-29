@@ -12,6 +12,7 @@
 // 纯函数、零基础设施：输入是宿主装配的载荷（charter 标识 + run 坐标 +
 // results.json），输出 JSON sheet 与 markdown 渲染（落盘由 devenv 宿主侧执行）。
 import { PropertyFindingSchema } from './report/finding.js'
+import { isRecord } from './util.js'
 import { classifyErrorMessage } from './signature/extract.js'
 import { z } from 'zod'
 
@@ -82,30 +83,26 @@ interface TestEntry {
   errorMessage: string
 }
 
-function isObj(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
 /** 递归遍历 suites（对嵌套层级不敏感），收集 specs→tests→results 终态 */
 function collectEntries(node: unknown, file: string, out: TestEntry[]): void {
   if (Array.isArray(node)) {
     for (const n of node) collectEntries(n, file, out)
     return
   }
-  if (!isObj(node)) return
+  if (!isRecord(node)) return
   const f = typeof node['file'] === 'string' ? node['file'] : file
   if (Array.isArray(node['specs'])) {
     for (const spec of node['specs']) {
-      if (!isObj(spec)) continue
+      if (!isRecord(spec)) continue
       const title = typeof spec['title'] === 'string' ? spec['title'] : '(未命名用例)'
       const tests = Array.isArray(spec['tests']) ? spec['tests'] : []
       for (const t of tests) {
-        if (!isObj(t)) continue
+        if (!isRecord(t)) continue
         const results = Array.isArray(t['results']) ? t['results'] : []
         const last = results.length > 0 ? results[results.length - 1] : undefined
-        if (!isObj(last)) continue
+        if (!isRecord(last)) continue
         const attachments = Array.isArray(last['attachments']) ? (last['attachments'] as { name?: unknown; body?: unknown }[]) : []
-        const err = isObj(last['error']) && typeof last['error']['message'] === 'string' ? last['error']['message'] : ''
+        const err = isRecord(last['error']) && typeof last['error']['message'] === 'string' ? last['error']['message'] : ''
         out.push({
           file: f,
           title,

@@ -16,6 +16,8 @@
 import { compareSignatures, type SignatureDifference } from '../signature/compare.js'
 import { extractPlaywrightSignatures, type PlaywrightFailure } from '../signature/extract.js'
 import type { FailureErrorClass, FailureSignature } from '../signature/model.js'
+import { normalizeSpecPath, rebaseSignatureToSpec } from '../signature/rebase.js'
+import { asRecord, str } from '../util.js'
 import type { DefectStatus } from '../defect/schema.js'
 
 /** 判定分支（机器可消费；绿两支 + 红各支，证据不足档单列） */
@@ -96,14 +98,6 @@ export interface ReproVerdict {
   errors: string[]
 }
 
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : ''
-}
-
 interface CollectedCase {
   file: string
   titlePath: string[]
@@ -156,20 +150,16 @@ function collectCases(results: unknown): CollectedCase[] {
   return out
 }
 
-function normalizePath(p: string): string {
-  return p.replace(/^\.\//, '')
-}
-
 /** 用例 → 缺陷记录：specPath 全路径权威，其次 basename（结果 JSON 的 file 分量可能
  *  相对 testDir 只报 basename——真跑实证），最后文件命名约定 def-NNNN.spec.ts */
 function findDefect(file: string, defects: JudgerDefectInput[]): JudgerDefectInput | null {
-  const f = normalizePath(file)
+  const f = normalizeSpecPath(file)
   for (const d of defects) {
-    if (d.specPath !== null && normalizePath(d.specPath) === f) return d
+    if (d.specPath !== null && normalizeSpecPath(d.specPath) === f) return d
   }
   const base = f.split('/').pop() ?? f
   for (const d of defects) {
-    if (d.specPath !== null && (normalizePath(d.specPath).split('/').pop() ?? '') === base) return d
+    if (d.specPath !== null && (normalizeSpecPath(d.specPath).split('/').pop() ?? '') === base) return d
   }
   const m = /(?:^|\/)def-(\d{4})\.spec\.ts$/.exec(f)
   if (m?.[1] !== undefined) {
@@ -179,19 +169,8 @@ function findDefect(file: string, defects: JudgerDefectInput[]): JudgerDefectInp
   return null
 }
 
-/** 签名归一到复现轨道身份：file 分量换成记录的 specPath（与 #110 rebaseSignature 同口径）
- *  ——结果 JSON 的 file 相对 testDir，入库签名是仓库相对路径，二者须归一后才可比。 */
-function rebaseSignature(f: PlaywrightFailure, specPath: string): FailureSignature {
-  const suffix = f.assertionId.split('#').pop() ?? 'a1'
-  return {
-    errorClass: f.signature.errorClass,
-    assertionId: `${normalizePath(specPath)}#${f.titlePath.join(' > ')}#${suffix}`,
-    semanticMarkers: f.signature.semanticMarkers,
-  }
-}
-
 function caseKey(file: string, titlePath: string[]): string {
-  return `${normalizePath(file)}#${titlePath.join(' > ')}`
+  return `${normalizeSpecPath(file)}#${titlePath.join(' > ')}`
 }
 
 /**
@@ -223,11 +202,11 @@ export function judgeReproRun(input: JudgerInput): ReproVerdict {
     const d = findDefect(c.file, input.defects)
     if (d === null) orphanCases.push(c.file)
     // 归一到复现轨道身份（记录 specPath 权威）：结果 JSON 的 file 分量可能只是 basename
-    const canonicalFile = d?.specPath != null ? normalizePath(d.specPath) : normalizePath(c.file)
+    const canonicalFile = d?.specPath != null ? normalizeSpecPath(d.specPath) : normalizeSpecPath(c.file)
     seenFiles.push(canonicalFile)
     const failures = (failuresByCase.get(caseKey(c.file, c.titlePath)) ?? []).map((f) => ({
       ...f,
-      signature: rebaseSignature(f, canonicalFile),
+      signature: rebaseSignatureToSpec(f, canonicalFile),
     }))
     const expectedFail = c.expectedStatus === 'failed'
     const observed = failures[0]?.signature ?? null
@@ -400,7 +379,7 @@ export function judgeReproRun(input: JudgerInput): ReproVerdict {
   const seen = new Set(seenFiles)
   const missingCases: MissingCase[] = []
   for (const d of input.defects) {
-    if ((d.status === 'graduated' || d.status === 'fixed') && d.specPath !== null && !seen.has(normalizePath(d.specPath))) {
+    if ((d.status === 'graduated' || d.status === 'fixed') && d.specPath !== null && !seen.has(normalizeSpecPath(d.specPath))) {
       missingCases.push({ defectId: d.id, specPath: d.specPath, status: d.status })
     }
   }

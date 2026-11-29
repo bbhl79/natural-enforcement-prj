@@ -43,39 +43,14 @@ E2E_REPORT_PRECOND_ESTABLISHED='空库（DROP DATABASE WITH FORCE + CREATE）→
 
 # --- 引擎桥：树 tar + 载荷**同一 stdin 通道**（report 既需事实源又需发现载荷）---
 # #108 签名桥只送载荷（无状态）；report 的取号/编号占用核对/缓存重建都需事实源树，
-# 故把载荷作为 tar 成员 `.report-payload.json` 与树同批只读进容器，容器内解包后
-# 以该成员为 stdin  exec 引擎（--root 指向解包目录）。无 bind 架构的读取通道不变。
+# 故把载荷作为 tar 成员 `.report-payload.json` 与树同批只读进容器（共享桥实现见
+# lib/e2e-lifecycle.sh `e2e_lifecycle_payload_bridge`，review 整改 R4 统一）。
+# 无 bind 架构的读取通道不变。
 E2E_REPORT_OPS=""
 
 e2e_report_cli() { # <payload-file> <args...> → 引擎退出码（协议输出入 $E2E_REPORT_OPS）
   local payload="$1"; shift
-  [[ -n "${WS_IMAGE_EFFECTIVE:-}" ]] || die 3 "report 引擎需要 workspace 镜像（先 ensure_fresh_workspace）"
-  local tarfile stagedir p
-  tarfile="$(mktemp)" || die 4 "无法创建 report 树 tar 临时文件"
-  stagedir="$(mktemp -d)" || { rm -f "$tarfile"; die 4 "无法创建 report 载荷暂存目录"; }
-  if ! cp "$payload" "$stagedir/.report-payload.json"; then
-    rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "report 载荷暂存失败：$payload"
-  fi
-  local -a tar_paths=()
-  for p in defects replay tests "$E2E_LIFECYCLE_REGISTRY"; do
-    if [[ -e "$E2E_LIFECYCLE_DIR/$p" ]]; then tar_paths+=("$p"); fi
-  done
-  if (( ${#tar_paths[@]} > 0 )); then
-    (cd "$E2E_LIFECYCLE_DIR" && tar -cf "$tarfile" "${tar_paths[@]}") \
-      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "report 事实源树打包失败"; }
-  else
-    tar -cf "$tarfile" -T /dev/null \
-      || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "report 空树打包失败"; }
-  fi
-  (cd "$stagedir" && tar -rf "$tarfile" .report-payload.json) \
-    || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "report 载荷入 tar 失败"; }
-  rm -rf "$stagedir"
-  E2E_REPORT_OPS="$(mktemp)"
-  local inner='mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in "$@" < /tmp/in/.report-payload.json'
-  local rc=0
-  compose run --rm -T tools bash -c "$inner" _ "$@" < "$tarfile" > "$E2E_REPORT_OPS" || rc=$?
-  rm -f "$tarfile"
-  return "$rc"
+  e2e_lifecycle_payload_bridge "$payload" .report-payload.json E2E_REPORT_OPS "$@"
 }
 
 # 查询收口（先捕获 rc 再判协议，set -e 不吞 END 诊断）：数据入 E2E_REPORT_DATA

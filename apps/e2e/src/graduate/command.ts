@@ -15,7 +15,6 @@
 // 两段式（#111）：第一段 transcribe→真跑→judge 产证据摘要 + 确认令牌（六元组），**不落账**；
 // 第二段 confirm 在生命周期写锁单一临界区内逐元重验令牌（树哈希/证据/无更新运行/登记册一致）
 // 并重转写 + 重判定后落账，确认记录（确认者/时间/证据快照/六元组）写入 graduation.confirmation。
-import { createHash } from 'node:crypto'
 import {
   FailureSignatureSchema,
   type DefectRecord,
@@ -45,21 +44,8 @@ import {
   transcribeDraft,
   transcribeMechanical,
 } from './transcribe.js'
+import { flat, refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
-
-function flat(s: string): string {
-  return s.replace(/[\t\r\n]+/g, ' ')
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
-function refuseParseErrors(tree: DefectTree, sink: OpSink): number | null {
-  const first = tree.parseErrors[0]
-  if (!first) return null
-  return end(sink, 'error', 10, `${first.file}: ${first.error}`)
-}
 
 /** 状态机预检：只有 reported 可毕业；replay 脚本必须在场（前置不符 → 8） */
 function precheck(r: DefectRecord, tree: DefectTree, sink: OpSink): number | null {

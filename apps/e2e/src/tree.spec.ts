@@ -122,3 +122,55 @@ describe('生命周期树装载（只读）', () => {
     expect(readdirSync(join(root, 'defects'))).toEqual(['DEF-0001.json'])
   })
 })
+
+describe('意外用例面（review 整改 R2：索引层不可被静默绕过）', () => {
+  it('非 def-NNNN 命名的 spec 文件进 unexpectedSpecFiles（repro 配置会收集它，索引却看不见）', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/random.spec.ts', 'test("x", () => {})\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual(['tests/repro/random.spec.ts'])
+  })
+
+  it('嵌套子目录内的 spec 文件同样收集（CI 递归收集，索引只扫顶层）', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/sub/def-0001.spec.ts', '// defect: DEF-0001\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual(['tests/repro/sub/def-0001.spec.ts'])
+    expect(tree.reproSpecs.size).toBe(0) // 顶层索引看不见它——正是盲区
+  })
+
+  it('顶层正式用例 def-NNNN.spec.ts 不算意外（合法写入路径产物）', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/def-0001.spec.ts', '// defect: DEF-0001\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual([])
+    expect(tree.reproSpecs.get('DEF-0001')).toEqual(['tests/repro/def-0001.spec.ts'])
+  })
+
+  it('.test.ts / .spec.tsx / .test.mts 等 Playwright testMatch 形态同样识别', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/evil.test.ts', 'test("x", () => {})\n')
+    put(root, 'tests/repro/evil.spec.tsx', 'test("x", () => {})\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual(['tests/repro/evil.spec.tsx', 'tests/repro/evil.test.ts'])
+  })
+
+  it('_drafts/ 豁免（CI 不收集）；非 spec 文件不算（CI 不收集 .ts 辅助文件）', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/_drafts/def-0001.draft.spec.ts', '// defect: DEF-0001\n')
+    put(root, 'tests/repro/_drafts/anything.spec.ts', 'test("x", () => {})\n')
+    put(root, 'tests/repro/helper.ts', 'export {}\n')
+    put(root, 'tests/repro/.gitkeep', '')
+    put(root, 'tests/repro/README.md', '# repro\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual([])
+  })
+
+  it('非 spec 扩展名的近似文件不误报（def-0001.spec.ts.bak / spec.js 无 x/t 后缀边界）', () => {
+    const root = tempTree()
+    put(root, 'tests/repro/def-0001.spec.ts.bak', '// backup\n')
+    put(root, 'tests/repro/random.spec.jsx', 'test("x", () => {})\n')
+    const tree = loadTree(root)
+    expect(tree.unexpectedSpecFiles).toEqual(['tests/repro/random.spec.jsx'])
+  })
+})

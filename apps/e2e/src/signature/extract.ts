@@ -11,6 +11,7 @@ import {
   canonicalizeSignature,
   type FailureSignature,
 } from './model.js'
+import { asRecord, str } from '../util.js'
 
 /**
  * replay 脚本失败输出约定的哨兵前缀：脚本在 stdout 打**一行**
@@ -212,14 +213,6 @@ export function classifyErrorMessage(rawMessage: string): Classified {
   const name = ERROR_NAME_RE.exec(message)
   markers.push({ key: 'error.name', value: name?.[1] ?? 'Error' })
   return { errorClass: 'unknown', markers }
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : ''
 }
 
 /**

@@ -48,6 +48,7 @@ export type GateReason =
   | 'no-rounds'
   | 'insufficient-rounds'
   | 'missing-precondition'
+  | 'missing-keyspace'
   | 'keyspace-not-independent'
   | 'infrastructure-error'
   | 'unknown-error-class'
@@ -86,6 +87,20 @@ function keySpacesIndependent(rounds: GateRoundInput[]): boolean {
     if (vals.size !== rounds.length) return false
   }
   return true
+}
+
+/**
+ * external-state 轮次**必须**携带键空间坐标（review 整改 R7；Spec-e2e §5 机器判定
+ * 必须能举证每轮的明确前置状态——同库重复重放撞唯一约束会伪装成未复现，坐标缺席时
+ * 「只比 run id」的回落无法证明键空间独立，机器判决不得建立在其上）。
+ * pure 路径可无外部状态，坐标缺席不违规（host 实测恒提供，严格路径是免费的）。
+ */
+function missingKeySpaceRound(kind: ReproducibilityKind, rounds: GateRoundInput[]): GateRoundInput | null {
+  if (kind !== 'external-state') return null
+  for (const r of rounds) {
+    if (r.keySpace === undefined) return r
+  }
+  return null
 }
 
 /**
@@ -155,6 +170,14 @@ export function judgeGate(
   }
   if (precondition === undefined || precondition.trim() === '') {
     return fail('missing-precondition', '缺明确前置状态声明：每轮须从同一明确前置状态开始（Spec-e2e §5）')
+  }
+  const missingKs = missingKeySpaceRound(kind, rounds)
+  if (missingKs !== null) {
+    return fail(
+      'missing-keyspace',
+      `第 ${missingKs.attempt} 轮（run=${missingKs.runId}）缺键空间坐标：external-state 门禁必须逐轮举证独立库/bucket/队列——` +
+        '同库重复重放会撞唯一约束伪装成未复现，坐标缺席的机器判决不得通过（Spec-e2e §5）',
+    )
   }
   if (!keySpacesIndependent(rounds)) {
     return fail(

@@ -70,16 +70,20 @@ e2e_verify_lifecycle() { # → 0 全绿（注册表已重建）/ 7 违规 / 其�
 # --- diff 级防降级（纯 git，宿主侧；原型逻辑原样搬，bash 3.2 / BSD 兼容）---------
 # 路径白名单：只扫 apps/e2e/defects + apps/e2e/tests/repro。
 # D 与 R*（重命名=删+增，旧路径按删处理）都过 e2e_verify_removed_path。
+# 用例删除判定（review 整改 R2 对齐）：tests/repro/ 下**任意深度的任何 spec 文件**
+# （bash glob * 跨 `/`——与索引层「递归收集」同口径）；编号从 basename 提取
+# （合法位置是顶层 def-NNNN.spec.ts，嵌套位本就是 index:unexpected 违规对象，
+# 其删除仍按 spec 用例对待——是清理不是降级，故无 id 时不红）。
 e2e_verify_removed_path() { # <被删路径> → 0 合法 / 1 违规（stderr 输出原因）
   local path="$1" id st
   if [[ "$path" == apps/e2e/defects/DEF-*.json ]]; then
     printf '[devenv] ERROR: [diff] 缺陷记录被删除：%s（无条件红——缺陷记录永不删除，退役仍留档）\n' "$path" >&2
     return 1
   fi
-  if [[ "$path" == apps/e2e/tests/repro/def-*.spec.ts ]]; then
-    # bash 3.2 正则提取编号（不用 grep -P，BSD grep 无 -P）
-    if [[ "$path" =~ def-([0-9]{4})\.spec\.ts$ ]]; then
-      id="DEF-${BASH_REMATCH[1]}"
+  if [[ "$path" == apps/e2e/tests/repro/*.spec.ts ]]; then
+    # bash 3.2 正则提取编号（basename；不用 grep -P，BSD grep 无 -P）
+    if [[ "$path" =~ (^|/)def-([0-9]{4})\.spec\.ts$ ]]; then
+      id="DEF-${BASH_REMATCH[2]}"
     else
       id=""
     fi
@@ -95,7 +99,7 @@ e2e_verify_removed_path() { # <被删路径> → 0 合法 / 1 违规（stderr �
   return 0
 }
 
-e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不可解析
+e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不可解析 / 4 git 失败
   local base="$1" bad=0 status path rest
   # 基线不可解析 → 显式错误（绝不静默跳过；CI 必须带基线参数）
   if ! git -C "$REPO_ROOT" rev-parse --verify -q "${base}^{commit}" >/dev/null 2>&1; then
@@ -105,13 +109,26 @@ e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不
   mb="$(git -C "$REPO_ROOT" merge-base HEAD "$base" 2>/dev/null)" || {
     die 2 "diff 基线与 HEAD 无共同祖先：$base（不相关的历史？）"
   }
+  # fail-closed（review 整改 R6）：git diff 失败必须先显式收口——进程替换里的
+  # `|| true` 会把「扫描零路径」伪装成全绿（fail-open），防降级闸形同虚设。
+  # stderr 独立捕获（不混入 name-status 行解析）。
+  local diff_out diff_err diff_rc=0
+  diff_err="$(mktemp)" || die 4 "无法创建 diff 级错误捕获临时文件"
+  diff_out="$(git -C "$REPO_ROOT" diff --name-status "$mb" HEAD -- apps/e2e/defects apps/e2e/tests/repro 2>"$diff_err")" || diff_rc=$?
+  if (( diff_rc != 0 )); then
+    E2E_VERIFY_REFUSAL="diff 级扫描失败（git diff exit ${diff_rc}）——fail-closed，绝不静默跳过防降级：$(cat "$diff_err")"
+    printf '[devenv] ERROR: %s\n' "$E2E_VERIFY_REFUSAL" >&2
+    rm -f "$diff_err"
+    return 4
+  fi
+  rm -f "$diff_err"
   while IFS=$'\t' read -r status path rest; do
     [[ -z "${status:-}" ]] && continue
     case "$status" in
       D)  e2e_verify_removed_path "$path" || bad=1 ;;
       R*) e2e_verify_removed_path "$path" || bad=1 ;;  # 重命名旧路径按删处理
     esac
-  done < <(git -C "$REPO_ROOT" diff --name-status "$mb" HEAD -- apps/e2e/defects apps/e2e/tests/repro 2>/dev/null || true)
+  done <<<"$diff_out"
   if (( bad )); then
     E2E_VERIFY_REFUSAL="diff 级防降级检查失败（删记录无条件红/删用例须伴随退役）"
     E2E_VERIFY_CATEGORIES="diff"

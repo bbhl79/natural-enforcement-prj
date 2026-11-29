@@ -6,7 +6,9 @@
 #   1. `devenv e2e defect list|show`：--json 终值可解析；未知 ID / 非法记录 exit 10
 #   2. 宿主树经 stdin tar 只读进容器（查询命令零落盘）
 #   3. op 行协议（W/D/V/END）宿主侧原子应用：多项 W/D 全应用；
-#      V 判定不符 → exit 9 零落盘；END error → 透传码零落盘；拒绝原因透出
+#      V 行出现在落账流 = 协议异常 → exit 4 零落盘（review 整改 R5：V 载荷只属
+#      只读计划命令输出，宿主编排直接驱动真跑，不经 op 应用；原一段式弱判定死代码已删）；
+#      END error → 透传码零落盘；拒绝原因透出
 #   4. 原型坑收口：set -e 不吞 END 诊断（先捕获 rc 再判协议）；无 END 的崩溃 → 4
 #   5. 注册表 = 派生缓存：始终重建、漂移仅 WARN 不硬门禁、不入库（gitignore）
 #   6. 取号：本地 max+1；远端叠读 best-effort（失败回退本地 + WARN）
@@ -178,13 +180,9 @@ case "$sub" in
     printf 'D\ttests/repro/.gitkeep\n'
     printf 'END\tok\t0\t三项文件操作\n'
     exit 0 ;;
-  fixture-v-mismatch)
+  fixture-v-in-commit)
+    # R5：V 行混入落账流 = 协议异常（真跑由编排层驱动，不经 op 应用；原一段式弱判定死代码已删）
     printf 'V\t0001\tfail\t%s\n' "$(b64 'test("x", () => { expect(1).toBe(1) })')"
-    printf 'W\tdefects/DEF-0001.json\t%s\n' "$(b64 '{"id":"DEF-0001","status":"graduated"}')"
-    printf 'END\tok\t0\t毕业落账\n'
-    exit 0 ;;
-  fixture-v-match)
-    printf 'V\t0001\tfail\t%s\n' "$(b64 'test("x", () => { expect(1).toBe(2) })')"
     printf 'W\tdefects/DEF-0001.json\t%s\n' "$(b64 '{"id":"DEF-0001","status":"graduated"}')"
     printf 'END\tok\t0\t毕业落账\n'
     exit 0 ;;
@@ -825,12 +823,6 @@ lifecycle_write() { # <name> <cli args...>
     source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
     source "$REPO_ROOT/devenv/lib/e2e-lifecycle.sh"
     JSON=1; CMD="e2e"
-    if [[ "${LIFECYCLE_VERIFY_RUN:-}" == "1" ]]; then
-      # V 载荷需要 per-run 隔离栈（mock：标记 up + 绑定执行器镜像）
-      e2e_derive_names "ver-a1" "verify"
-      E2E_IMAGE_EFFECTIVE="sha256:$(printf 'mock-executor' | sha256sum | awk '{print $1}')"
-      : > "$STATE/e2e-up-$E2E_PROJECT"
-    fi
     e2e_lifecycle_write "$@"
   ) > "$SANDBOX/$name.out" 2> "$SANDBOX/$name.err"
   RC=$?
@@ -952,40 +944,23 @@ rm -f "$E2E_DIR/defects/DEF-0003.json"
 git -C "$MINI" checkout -- apps/e2e/replay/DEF-0001.mjs apps/e2e/tests/repro/.gitkeep
 
 # ---------------------------------------------------------------------------
-# L8 V 校验不符 → exit 9 零落盘（同批 W 绝不应用）
+# L8 V 行混入落账流 = 协议异常 → exit 4 零落盘（review 整改 R5 fail-closed；
+#    V 载荷只属只读计划命令输出，宿主编排直接驱动真跑——原 op 应用内一段式弱判定
+#    （空转可伪过）是死代码，已删除；协议异常不得静默放行同批 W）
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
-export MOCK_VERIFY_RC=0 LIFECYCLE_VERIFY_RUN=1
-lifecycle_write l8 fixture-v-mismatch
-unset LIFECYCLE_VERIFY_RUN
-[[ "$RC" == 9 ]] && pass "L8 V expect=fail 却通过 → exit 9" || fail "L8" "rc=$RC（期望 9）err=$(tail -4 "$SANDBOX/l8.err")"
+lifecycle_write l8 fixture-v-in-commit
+[[ "$RC" == 4 ]] && pass "L8 落账流含 V 行 → exit 4（协议异常 fail-closed）" || fail "L8" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l8.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] \
-  && pass "L8 判定不符零落盘（同批 W 未应用）" || fail "L8" "判定不符仍写盘"
-grep -q '判定不符' "$SANDBOX/l8.err" \
-  && pass "L8 拒绝原因透出（expect 与实际判定）" || fail "L8" "stderr 缺原因：$(tail -3 "$SANDBOX/l8.err")"
-last_json "$SANDBOX/l8.out" '.status == "failed" and .exitCode == 9' \
-  && pass "L8 --json 终值 failed/9" || fail "L8" "终值不符：$(tail -1 "$SANDBOX/l8.out")"
-has_event "$SANDBOX/l8.out" "step.completed" ' and .verdict == "did-not-fail"' \
-  && pass "L8 verdict 事件留痕（did-not-fail）" || fail "L8" "缺 verdict 事件：$(tail -3 "$SANDBOX/l8.out")"
-[[ -f "$STATE/verify-in-1/def-0001.verify.spec.ts" ]] \
-  && pass "L8 V 载荷经 tar 注入执行器（宿主 .verify-run 生成）" || fail "L8" "载荷未注入：$(find "$STATE" -maxdepth 2 -name 'verify-in-*')"
+  && pass "L8 协议异常零落盘（同批 W 未应用）" || fail "L8" "协议异常仍写盘"
+grep -q 'V 校验载荷出现在落账流' "$SANDBOX/l8.err" \
+  && pass "L8 拒绝原因透出（V 行只属只读计划命令）" || fail "L8" "stderr 缺原因：$(tail -3 "$SANDBOX/l8.err")"
+last_json "$SANDBOX/l8.out" '.status == "failed" and .exitCode == 4' \
+  && pass "L8 --json 终值 failed/4" || fail "L8" "终值不符：$(tail -1 "$SANDBOX/l8.out")"
+[[ ! -d "$STATE/verify-in-1" ]] \
+  && pass "L8 V 行不再驱动真跑（无 verify-in 注入——死路径已删）" || fail "L8" "死路径仍在执行：$(ls "$STATE"/verify-in-* 2>/dev/null)"
 [[ ! -d "$E2E_DIR/.verify-run" ]] \
-  && pass "L8 校验运行后宿主临时目录清理" || fail "L8" ".verify-run 残留"
-
-# ---------------------------------------------------------------------------
-# L8b V 判定相符 → 落账（expect=fail 且真失败）
-# ---------------------------------------------------------------------------
-export MOCK_VERIFY_RC=1 LIFECYCLE_VERIFY_RUN=1
-lifecycle_write l8b fixture-v-match
-unset MOCK_VERIFY_RC LIFECYCLE_VERIFY_RUN
-if [[ "$RC" == 0 ]] && jq -e '.status == "graduated"' "$E2E_DIR/defects/DEF-0001.json" >/dev/null 2>&1; then
-  pass "L8b V 判定相符 → W 落账（真跑后才应用）"
-else
-  fail "L8b" "rc=$RC err=$(tail -4 "$SANDBOX/l8b.err")"
-fi
-has_event "$SANDBOX/l8b.out" "step.completed" ' and .verdict == "reproduced"' \
-  && pass "L8b verdict=reproduced 留痕" || fail "L8b" "缺 verdict 事件"
-git -C "$MINI" checkout -- apps/e2e/defects/DEF-0001.json
+  && pass "L8 无 .verify-run 残留（编排层外不产生校验运行临时目录）" || fail "L8" ".verify-run 残留"
 
 # ---------------------------------------------------------------------------
 # L9 END error → 透传退出码 + 零落盘 + 原因透出
