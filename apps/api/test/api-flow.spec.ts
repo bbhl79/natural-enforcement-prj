@@ -94,6 +94,40 @@ describe('执法点位 HTTP 端点（契约校验走 zod 管道）', () => {
     expect(err.issues?.some((i) => i.path === 'name')).toBe(true)
   })
 
+  it('纯空白/首尾空白名称 → 400 + ValidationErrorSchema（#117 修复 DEF-0001 / 同根因收口 DEF-0002）', async () => {
+    // DEF-0001 反例（fast-check 收缩后最小）：纯空白单个空格
+    const ws = await jfetch('/enforcement-points', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: ' ', lat: 23.13, lng: 113.265 }),
+    })
+    expect(ws.status).toBe(400)
+    const wsErr = ValidationErrorSchema.parse(await ws.json())
+    expect(wsErr.issues?.some((i) => i.path === 'name')).toBe(true)
+
+    // DEF-0002 反例：首尾空白填充绕过查重（尾随空格/全角空格前缀均拒）
+    const padded = await jfetch('/enforcement-points', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `${PREFIX}pad `, lat: 23.13, lng: 113.265 }),
+    })
+    expect(padded.status).toBe(400)
+    const fullwidth = await jfetch('/enforcement-points', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '\u3000' + PREFIX + 'fw', lat: 23.13, lng: 113.265 }),
+    })
+    expect(fullwidth.status).toBe(400)
+
+    // 合法名称不受影响：内部空白照常接受（输入卫生只管首尾/NUL）
+    const inner = await jfetch('/enforcement-points', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `${PREFIX}珠江 新城`, lat: 23.13, lng: 113.265 }),
+    })
+    expect(inner.status).toBe(201)
+  })
+
   it('非法 body → 400 + ValidationErrorSchema；非法 query → 400 + ValidationErrorSchema', async () => {
     const badBody = await jfetch('/enforcement-points', {
       method: 'POST',
@@ -113,7 +147,7 @@ describe('执法点位 HTTP 端点（契约校验走 zod 管道）', () => {
   it('自清理：按统一前缀删除本 run 全部点位，断言零残留', async () => {
     const repo = new EnforcementPointRepo(ctx.app!.get(PrismaService))
     const deleted = await repo.deleteByNamePrefix(PREFIX)
-    expect(deleted).toBe(1) // main 点位
+    expect(deleted).toBe(2) // main 点位 + 内部空白合法点位
     expect(await repo.countByNamePrefix(PREFIX)).toBe(0)
   })
 })

@@ -3,7 +3,7 @@
   "id": "DEF-0001",
   "title": "点位名称纯空白被接受入库（契约 nonblank 规则缺席）",
   "summary": "POST /enforcement-points 接受 name=\" \"（纯空白，#107 收缩后最小反例）并入库，返回 201 + 数字 id。契约 nameSchema 只有 min(1)/max(200)/regex 排除 U+0000，无 trim/nonblank；对照证据展示名 validateOriginalName 有纯空白拒绝——两模块口径不一致。原型 lineage：PROTO/apps/e2e/defects/DEF-0002.json 同类 spec 债务（原型内 status=retired，reason 记「是否收紧留 SPEC 决策」），dev 至今未收紧，本记录是该缺陷在 dev 的首条入库事实源。发现由 #107 缺口探针 GAP-PT-NAME-01（E2E_CHARTER_GAPS=1）产出结构化反例，#109 report 实测门禁（external-state，3 轮独立键空间）登记。是否收紧契约属业务决策，不在 e2e 票顺手改。",
-  "status": "graduated",
+  "status": "fixed",
   "layer": "api",
   "discoveredAt": "2026-11-28T16:01:50Z",
   "discoveredBy": "hulei815-agent",
@@ -44,6 +44,49 @@
       "uri": ".artifacts/e2e/rpt109-c1eed7bc-ws-a3/logs/api.log"
     }
   ],
+  "graduation": {
+    "at": "2026-11-28T19:42:28Z",
+    "by": "hulei815-agent",
+    "specPath": "tests/repro/def-0001.spec.ts",
+    "mode": "expected-fail",
+    "verifiedRun": {
+      "expect": "fail",
+      "outcome": "fail",
+      "at": "2026-11-28T19:13:25Z",
+      "runId": "grad111-retro2"
+    },
+    "failureSignature": {
+      "errorClass": "assertion",
+      "assertionId": "tests/repro/def-0001.spec.ts#DEF-0001 点位名称纯空白被接受入库（契约 nonblank 规则缺席）#a1",
+      "semanticMarkers": [
+        {
+          "key": "actual",
+          "value": "201"
+        },
+        {
+          "key": "expected",
+          "value": "400"
+        },
+        {
+          "key": "matcher",
+          "value": "toBe"
+        }
+      ]
+    },
+    "confirmation": {
+      "at": "2026-11-28T19:42:28Z",
+      "by": "hulei815-agent",
+      "evidenceSnapshot": ".artifacts/e2e/grad111-retro2/verify-results.json",
+      "token": {
+        "verifyRunId": "grad111-retro2",
+        "evidenceHash": "sha256:fe93be9d404b4b6605b874cfc56ed8b2c28a0b21b907ed6ae6d3bf0abb8c6a08",
+        "sourceTreeHash": "a5a7cc28575d15e8858f0b5959455c58f3bb71b1",
+        "appImageDigest": "sha256:1821925d57d120f22172576d740671b6c2a02bb778dd2bdbf5a8a525bbdd1e9a",
+        "executorImageDigest": "sha256:7d71851a5a2b7ca3d74c9711f16d480fb04d169dca0fff39a9150f7ed7283c02",
+        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
+      }
+    }
+  },
   "sanitized": true,
   "engine": "fast-check",
   "reproducibility": {
@@ -207,47 +250,8 @@
       "scriptSha256": "00d78624b77b01ea73ae99ed61158fcbcc5f69c291180fa0d17d2b7abd1628eb"
     }
   },
-  "graduation": {
-    "at": "2026-11-28T19:42:28Z",
-    "by": "hulei815-agent",
-    "specPath": "tests/repro/def-0001.spec.ts",
-    "mode": "expected-fail",
-    "verifiedRun": {
-      "expect": "fail",
-      "outcome": "fail",
-      "at": "2026-11-28T19:13:25Z",
-      "runId": "grad111-retro2"
-    },
-    "failureSignature": {
-      "errorClass": "assertion",
-      "assertionId": "tests/repro/def-0001.spec.ts#DEF-0001 点位名称纯空白被接受入库（契约 nonblank 规则缺席）#a1",
-      "semanticMarkers": [
-        {
-          "key": "actual",
-          "value": "201"
-        },
-        {
-          "key": "expected",
-          "value": "400"
-        },
-        {
-          "key": "matcher",
-          "value": "toBe"
-        }
-      ]
-    },
-    "confirmation": {
-      "at": "2026-11-28T19:42:28Z",
-      "by": "hulei815-agent",
-      "evidenceSnapshot": ".artifacts/e2e/grad111-retro2/verify-results.json",
-      "token": {
-        "verifyRunId": "grad111-retro2",
-        "evidenceHash": "sha256:fe93be9d404b4b6605b874cfc56ed8b2c28a0b21b907ed6ae6d3bf0abb8c6a08",
-        "sourceTreeHash": "a5a7cc28575d15e8858f0b5959455c58f3bb71b1",
-        "appImageDigest": "sha256:1821925d57d120f22172576d740671b6c2a02bb778dd2bdbf5a8a525bbdd1e9a",
-        "executorImageDigest": "sha256:7d71851a5a2b7ca3d74c9711f16d480fb04d169dca0fff39a9150f7ed7283c02",
-        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
-      }
-    }
+  "fix": {
+    "at": "2026-11-29T02:35:29Z",
+    "by": "hulei815-agent"
   }
 }

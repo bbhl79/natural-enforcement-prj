@@ -177,9 +177,11 @@ export function transcribeDraft(d: DefectRecord): string {
     `import { expect, test } from '@playwright/test'`,
     ``,
     `test(${JSON.stringify(`${d.id} ${d.title}`)}, async ({ request, page }, testInfo) => {`,
-    `  // TODO(agent/human)：按缺陷报告补完复现步骤与断言；证据见 defect 记录 evidence 字段`,
-    `  ${PLACEHOLDER_ASSERT}`,
     `  ${DRAFT_FAIL_MARKER} // expected-fail：${d.id} 未修复；graduate 转正时启用此行`,
+    `  // TODO(agent/human)：按缺陷报告补完复现步骤与断言；证据见 defect 记录 evidence 字段`,
+    `  // 锚行必须在断言之前（test.fail() 调用时生效——断言先抛错则标记永不执行，`,
+    `  // 转正用例失去预期失败豁免；#117 ci117-final regression-fail 实证）。`,
+    `  ${PLACEHOLDER_ASSERT}`,
     `})`,
     ``,
   ].join('\n')

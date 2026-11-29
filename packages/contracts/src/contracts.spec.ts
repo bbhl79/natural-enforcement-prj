@@ -32,6 +32,27 @@ describe('CreateEnforcementPointSchema', () => {
       CreateEnforcementPointSchema.safeParse({ name: 'a\u0000b', lat: 0, lng: 0 }).success,
     ).toBe(false)
   })
+
+  it('拒绝纯空白与首尾空白名称（#117 修复 DEF-0001 / 同根因收口 DEF-0002 输入卫生）', () => {
+    // DEF-0001 反例：纯空白（单个空格 U+0020，fast-check 收缩后最小反例）
+    expect(CreateEnforcementPointSchema.safeParse({ name: ' ', lat: 0, lng: 0 }).success).toBe(false)
+    expect(CreateEnforcementPointSchema.safeParse({ name: '   ', lat: 0, lng: 0 }).success).toBe(false)
+    // DEF-0002 反例：首尾空白填充绕过查重（基准名 + 尾随空格）
+    expect(
+      CreateEnforcementPointSchema.safeParse({ name: '点位查重-000000 ', lat: 0, lng: 0 }).success,
+    ).toBe(false)
+    expect(
+      CreateEnforcementPointSchema.safeParse({ name: ' 珠江新城执法点', lat: 0, lng: 0 }).success,
+    ).toBe(false)
+    // 空白族全谱首尾均拒（空格/制表/换行/全角空格 U+3000）
+    expect(CreateEnforcementPointSchema.safeParse({ name: '\t', lat: 0, lng: 0 }).success).toBe(false)
+    expect(CreateEnforcementPointSchema.safeParse({ name: 'x\n', lat: 0, lng: 0 }).success).toBe(false)
+    expect(CreateEnforcementPointSchema.safeParse({ name: '\u3000x', lat: 0, lng: 0 }).success).toBe(false)
+    // 合法名称不受影响：内部空白与非空白控制字符不属本规则（控制字符归 DEF-0003，未修复）
+    expect(CreateEnforcementPointSchema.safeParse({ name: '珠江 新城执法点', lat: 0, lng: 0 }).success).toBe(true)
+    expect(CreateEnforcementPointSchema.safeParse({ name: 'a', lat: 0, lng: 0 }).success).toBe(true)
+    expect(CreateEnforcementPointSchema.safeParse({ name: 'a\u0001b', lat: 0, lng: 0 }).success).toBe(true)
+  })
 })
 
 describe('CreateEnforcementPointResultSchema（create 类 {id} 响应契约）', () => {

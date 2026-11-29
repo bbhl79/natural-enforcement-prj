@@ -99,3 +99,49 @@ test('GAP-PT-NAME-02 点位名称查重应规范化首尾空白（缺席——�
     },
   )
 })
+
+const REF_CTRL = {
+  property: 'P0/GAP-PT-NAME-03/point-name-control-chars',
+  rule: 'GAP-PT-NAME-03',
+  charter: 'point-input-safety',
+} as const
+
+// GAP-PT-NAME-03（#117 charter #130）：点位名称应排除控制字符（输入卫生）。
+//   现状：nameSchema 正则只排除 NUL（#66 先例）；其余 C0/C1 控制字符（响铃/转义/删除符/
+//   制表/换行等）201 入库。对照：证据展示名 validateOriginalName 显式拒绝
+//   C0/C1 控制符 + 行段分隔符 + 双向控制符——同一系统两个人读名称字段口径不一致。
+//   注意边界：NUL 已被 #66 拒绝（400），探针域显式不含 NUL，不得以已拦字符冒充新发现。
+// 域只取**非空白**控制字符：\t\n\r\x0b\x0c 属空白族（与 DEF-0001/0002 的 trim 修复纠缠，
+//   缺陷独立性不保）；NUL（\x00）#66 已拦。非空白 C0/C1 在 item 8 trim 修复后仍稳定复现。
+const CTRL_CHARS = ['\x01', '\x07', '\x0e', '\x1b', '\x1f', '\x7f', '\u0080', '\u0085'] as const
+
+test('GAP-PT-NAME-03 点位名称应排除控制字符（缺席——输入卫生缺口，charter #130）', async ({ request }, testInfo) => {
+  test.skip(process.env.E2E_CHARTER_GAPS !== '1', '非默认缺口探针：仅 charter 会话启用（E2E_CHARTER_GAPS=1）')
+  await runProperty(
+    testInfo,
+    REF_CTRL,
+    fc.asyncProperty(
+      // 控制字符变体（不含 NUL——#66 已拦）× 位置形态（内嵌/独占）；基准名含唯一后缀防跨收缩轮撞名
+      fc.constantFrom(...CTRL_CHARS),
+      fc.integer({ min: 0, max: 0xffffff }).map((n) => n.toString(16).padStart(6, '0')),
+      fc.constantFrom('inner', 'only'),
+      async (ctrl, suffix, shape) => {
+        const name = shape === 'only' ? ctrl : `点位卫生-${suffix.slice(0, 4)}${ctrl}${suffix.slice(4)}`
+        const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
+          data: { name, lat: GZ.lat, lng: GZ.lng },
+        })
+        // 409 = 撞名（先前收缩轮同字节已建）——不是「被接受」的证据，跳过该输入
+        if (res.status() === 409) return
+        expect(res.status(), '控制字符名称应被契约拒绝（400）——规则缺席：当前 201 入库，输入卫生口径不一致').toBe(400)
+      },
+    ),
+    {
+      numRuns: 12,
+      requestOf: (counterexample) => {
+        const [ctrl, suffix, shape] = counterexample as [string, string, string]
+        const name = shape === 'only' ? ctrl : `点位卫生-${suffix.slice(0, 4)}${ctrl}${suffix.slice(4)}`
+        return { method: 'post', path: ENFORCEMENT_POINT_ROUTES.base, body: { name, lat: GZ.lat, lng: GZ.lng } }
+      },
+    },
+  )
+})

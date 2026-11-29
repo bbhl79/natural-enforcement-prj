@@ -5,7 +5,6 @@
 import { expect, test } from '@playwright/test'
 
 test("DEF-0001 点位名称纯空白被接受入库（契约 nonblank 规则缺席）", async ({ request }, testInfo) => {
-  test.fail() // expected-fail：DEF-0001 未修复；修复确认走 devenv e2e confirm-fix（摘除此行）
   const resp = await request.post("/enforcement-points", { data: {"name":" ","lat":23.1291,"lng":113.2644} })
   await testInfo.attach("execution-receipt", { body: JSON.stringify({ schemaVersion: 1, requestSent: true, method: "POST", path: "/enforcement-points", status: resp.status() }), contentType: 'application/json' })
   expect(resp.status(), "P0/GAP-PT-NAME-01/point-name-nonblank").toBe(400)
