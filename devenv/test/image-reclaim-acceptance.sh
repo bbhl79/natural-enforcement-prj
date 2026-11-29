@@ -207,12 +207,18 @@ ev_log "B dead 登记：$REGISTRY_ROOT_REAL/$B_SUFFIX.json"
 # 无引用），回收它与回收 fixture 等价——验证的是同一条删除路径。
 ev_log "== 3b. 构造 scratch 回收 fixture（复用超龄悬空镜像）"
 SCRATCH_IMG=""
+CONTAINER_IMAGES="$(docker ps -aq 2>/dev/null | while IFS= read -r c; do
+  [[ -n "$c" ]] && docker inspect "$c" --format '{{.Image}}' 2>/dev/null
+done | awk 'NF' | sort -u)"
+ev_log "容器引用集已快照（$(printf '%s\n' "$CONTAINER_IMAGES" | grep -c .) 个镜像被引用）"
 while IFS= read -r cand; do
   [[ -n "$cand" ]] || continue
   # 跳过被容器引用的（container 钉住会改判 keep，fixture 失效）。
   # 实测坑：podman ancestor 过滤器对全长度 sha256 ID 不匹配（短 hex 才命中）——
-  # 用容器 .Image 全量扫描比对，不用过滤器
-  if docker ps -aq 2>/dev/null | while IFS= read -r c; do docker inspect "$c" --format '{{.Image}}' 2>/dev/null; done | grep -qxF "$cand"; then continue; fi
+  # 用容器 .Image 全量扫描比对，不用过滤器。
+  # 性能：容器镜像集在循环外算一次（逐候选重扫 = 候选数×容器数 次 inspect，
+  # 数百候选时不可行）。
+  if printf '%s\n' "$CONTAINER_IMAGES" | grep -qxF "$cand"; then continue; fi
   age_check="$(docker image inspect "$cand" --format '{{.Created}}' 2>/dev/null)"
   # 需超过 25h（宽限期 1440min + 余量）。ISO→epoch 用纯 awk days-from-civil
   # （GNU date -d 在 macOS BSD date 不存在——验收清单项 15 为〔W〕〔M〕双平台；
