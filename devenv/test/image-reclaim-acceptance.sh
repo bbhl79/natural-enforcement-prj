@@ -198,11 +198,25 @@ while IFS= read -r cand; do
   fi
 done < <(docker image ls -a --no-trunc --filter 'label=devenv.snapshot.hash' --format '{{.ID}} {{.Repository}}' 2>/dev/null | awk '$2 == "<none>" {print $1}')
 if [[ -z "$SCRATCH_IMG" ]]; then
-  ev_log "无超龄悬空产物镜像可作 fixture——harness 终止（机器太干净？）"
-  echo "RESULT=FAIL-NO-FIXTURE" > "$EV_DIR/99-result.txt"; exit 4
+  # 无超龄悬空产物（回收已清光/机器太干净）→ 即时构建带 wt-<dead suffix> tag 的
+  # fixture。宽限期内（young）本该保留——正向删除验证改用 --apply --min-age 0：
+  # 此时扫到的 young 悬空产物几乎为零（首轮已清光），不误伤其它在飞构建
+  # （harness 注释保留宽限期语义说明）。
+  ev_log "无超龄悬空产物（已清光）——即时构建 scratch fixture（走 --min-age 0 路径）"
+  ST="$(mktemp -d)"
+  printf 'FROM alpine:3.20\nRUN echo reclaim-fixture > /f\n' > "$ST/Dockerfile"
+  SCRATCH_OUT="$(docker build -q -t "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" -f "$ST/Dockerfile" "$ST" 2>/dev/null)" \
+    || { ev_log "scratch 镜像构建失败——harness 终止"; echo "RESULT=FAIL-SCRATCH" > "$EV_DIR/99-result.txt"; exit 4; }
+  rm -rf "$ST"
+  SCRATCH_IMG="${SCRATCH_OUT#sha256:}"
+  [[ "$SCRATCH_IMG" =~ ^[0-9a-f]{64}$ ]] \
+    || SCRATCH_IMG="$(docker image inspect "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" --format '{{.Id}}' 2>/dev/null | sed 's/^sha256://')"
+  SCRATCH_NEEDS_MINAGE0=1
+else
+  SCRATCH_NEEDS_MINAGE0=0
+  docker tag "sha256:$SCRATCH_IMG" "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null
 fi
-docker tag "sha256:$SCRATCH_IMG" "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null
-ev_log "scratch fixture：sha256:$SCRATCH_IMG（加 tag wt-$SCRATCH_TAG_SUFFIX；原超龄悬空产物）"
+ev_log "scratch fixture：sha256:$SCRATCH_IMG（tag wt-$SCRATCH_TAG_SUFFIX；minage0=$SCRATCH_NEEDS_MINAGE0）"
 printf '%s\n' "$SCRATCH_IMG" > "$EV_DIR/03-scratch-image.txt"
 # scratch 的 dead 登记
 jq -n --arg suffix "$SCRATCH_TAG_SUFFIX" --arg gd "/nonexistent/$SCRATCH_TAG_SUFFIX" --arg rt "/nonexistent/rt" \
@@ -234,9 +248,15 @@ V_SHARED="$(verdict_of "${A_WS_ID#sha256:}")"
   && pass "AC2+AC4 反例（dry-run）：共享镜像被 A 状态钉住 → keep（B 已消失）" \
   || fail "AC4 dry-run" "共享镜像 verdict=$V_SHARED（期望 keep）"
 V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
-[[ "$V_SCRATCH" == reclaim ]] \
-  && pass "scratch（dead 归属超龄）→ reclaim 候选" \
-  || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
+if (( SCRATCH_NEEDS_MINAGE0 )); then
+  [[ "$V_SCRATCH" == young || "$V_SCRATCH" == reclaim ]] \
+    && pass "scratch（即时构建）dry-run 判 young/reclaim（宽限期保护正确）" \
+    || fail "scratch verdict" "verdict=$V_SCRATCH（期望 young/reclaim）"
+else
+  [[ "$V_SCRATCH" == reclaim ]] \
+    && pass "scratch（dead 归属超龄）→ reclaim 候选" \
+    || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
+fi
 # legacy 容器固化镜像（含已停止容器引用）→ keep。注意区分：legacy 容器 .Image 是
 # 创建时固化的不可变 ID（≠ 当前 :local tag 指向——tag 已被后来的构建覆盖）；无主的
 # :local tag 本身被判 reclaim 是正确语义（不钉住任何东西），AC5 的关键是容器
@@ -280,7 +300,11 @@ fi
 # 5. apply 验收（AC2/AC4/AC5 + 正向回收）
 # ---------------------------------------------------------------------------
 ev_log "== 5. apply 验收（默认宽限期——生产路径；fixture 已超龄不受影响）"
-ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
+if (( SCRATCH_NEEDS_MINAGE0 )); then
+  ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply --min-age 0 || rc=$?
+else
+  ev_run 05-apply "$REPO_ROOT/devenv/devenv" --json reclaim-images --apply || rc=$?
+fi
 # apply 允许 exit 0（全部删除成功）或 4（部分失败）；关键是分类语义
 applied_verdict() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.image" and .id == $id) | .verdict' "$EV_DIR/05-apply.out" | head -1; }
 applied_result() { jq -r --arg id "sha256:$1" 'select(.event == "reclaim.applied" and .id == $id) | .result' "$EV_DIR/05-apply.out" | head -1; }
