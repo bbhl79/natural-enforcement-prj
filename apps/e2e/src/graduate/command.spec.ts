@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runCli } from '../cli.js'
 import type { OpSink } from '../ops.js'
-import { PLACEHOLDER_ASSERT, DRAFT_FAIL_MARKER, countFailLines, transcribeMechanical } from './transcribe.js'
+import { PLACEHOLDER_ASSERT, DRAFT_FAIL_MARKER, DRAFT_TRACK_PREFIX, DRAFT_TRACK_SUFFIX, countFailLines, transcribeMechanical } from './transcribe.js'
 
 const temps: string[] = []
 function tempTree(): string {
@@ -150,7 +150,7 @@ describe('graduate transcribe — 转写产物', () => {
     const root = tempTree()
     put(root, 'defects/DEF-0002.json', agentRecord('DEF-0002'))
     put(root, 'replay/DEF-0002.mjs', 'process.exit(0)\n')
-    put(root, 'tests/repro/_drafts/def-0002.draft.spec.ts', `// defect: DEF-0002\nimport { expect, test } from '@playwright/test'\ntest("x", async ({ request }, testInfo) => {\n  expect(1).toBe(2)\n  ${DRAFT_FAIL_MARKER}\n})\n`)
+    put(root, 'tests/repro/_drafts/def-0002.draft.spec.ts', `// defect: DEF-0002\n${DRAFT_TRACK_PREFIX}devenv e2e graduate 生成（agent-session 无机械转写${DRAFT_TRACK_SUFFIX}\nimport { expect, test } from '@playwright/test'\ntest("x", async ({ request }, testInfo) => {\n  expect(1).toBe(2)\n  ${DRAFT_FAIL_MARKER}\n})\n`)
     const r = run(root, ['graduate', 'transcribe', 'DEF-0002'])
     expect(r.code).toBe(0)
     expect(r.data.get('MODE')).toBe('promote')

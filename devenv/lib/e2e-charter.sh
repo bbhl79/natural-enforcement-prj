@@ -22,7 +22,8 @@
 #     charter 标识入 run 登记册与 run.json，执行器注入 E2E_CHARTER=#<n>（#107
 #     harness 预留位机械回填），会话产出结构化 session sheet（决策引擎
 #     charter session-sheet，回答「被检验的规则是否被违反」）。
-#   - triage 衔接（e2e triage）：过门禁缺陷（reported + gate 实测通过）→ 经
+#   - triage 衔接（e2e triage）：过门禁缺陷（reported + gate 实测通过；graduated
+#     存量补登同路——fixed/retired 豁免）→ 经
 #     devenv gh 以 App 身份创建 needs-triage issue + 缺陷 JSON issue 字段回链
 #     （op 协议宿主侧原子应用，生命周期写锁临界区）；证据不全的发现 →
 #     needs-info issue（补证责任明确，零缺陷登记）。
@@ -413,7 +414,8 @@ e2e_charter_session_sheet() {
 }
 
 # --- triage 衔接（#114；Spec-e2e §16）-----------------------------------------
-# needs-triage：过门禁缺陷（reported + gate 实测通过）→ App 身份创建 issue +
+# needs-triage：过门禁缺陷（reported + gate 实测通过；graduated 存量补登同路，
+#   fixed/retired 豁免）→ App 身份创建 issue +
 #   缺陷 JSON issue 字段回链（op 协议原子应用，生命周期写锁临界区）。
 # needs-info：证据不全的发现 → App 身份创建 issue（补证责任明确），零缺陷登记。
 E2E_TRIAGE_TITLE=""

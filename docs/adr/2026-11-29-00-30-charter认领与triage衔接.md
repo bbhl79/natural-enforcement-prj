@@ -52,6 +52,10 @@ session-sheet.json/.md。`verdict` ∈ violated（有 property-finding 附件）
 - 过门禁缺陷（reported + gate 实测通过 + 未回链）→ `devenv gh` 以 App 身份创建
   needs-triage issue → `triage link` 在生命周期写锁临界区重核前置 → 缺陷 JSON issue
   字段回链 + 缓存同事务原子应用。门禁未过/状态不符/已回链 → exit 8 零写入。
+- **review-round3 放宽（2026-11-29，PR #121 评审整改）**：状态前置由「仅 reported」
+  放宽为「reported + graduated」——DEF-0003/DEF-0004 毕业先于回链，存量缺口经
+  `e2e triage` 补登（缺陷未修复，业务决策锚点不可缺席）；**fixed/retired 豁免**
+  （DEF-0001 已修复，无待裁决业务决策，不回链）。
 - 证据不全的发现 → `e2e triage --needs-info --finding … --missing …` → needs-info issue
   （补证责任人 + 缺失证据明确），**零缺陷登记**。不要求完整 report 契约（缺证正是其本质）。
 

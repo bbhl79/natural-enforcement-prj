@@ -216,6 +216,43 @@ describe('草稿区与转正', () => {
     expect(verify.ok).toBe(true)
     if (verify.ok) expect(countFailLines(verify.content)).toBe(0)
   })
+  it('转正改写 track 行：repro-draft → repro（草稿转正）——转正用例不再自称草稿（review-round3）', () => {
+    const draft = transcribeDraft(agentSession).replace(PLACEHOLDER_ASSERT, 'expect(1).toBe(2)')
+    const final = activateDraft(draft, true)
+    expect(final.ok).toBe(true)
+    if (!final.ok) return
+    expect(final.content).toContain('// track: repro — devenv e2e graduate 生成（agent-session 无机械转写；草稿转正）')
+    expect(final.content).not.toContain('repro-draft')
+    // verify 形态同一份草稿派生，track 行同样改写（两形态不分叉）
+    const verify = activateDraft(draft, false)
+    expect(verify.ok).toBe(true)
+    if (!verify.ok) return
+    expect(verify.content).toContain('// track: repro — devenv e2e graduate 生成（agent-session 无机械转写；草稿转正）')
+    expect(verify.content).not.toContain('repro-draft')
+  })
+  it('重跑转正幂等：同一草稿重复 activateDraft 字节一致（正式位占用字节比对语义不破）', () => {
+    const draft = transcribeDraft(agentSession).replace(PLACEHOLDER_ASSERT, 'expect(1).toBe(2)')
+    const first = activateDraft(draft, true)
+    const second = activateDraft(draft, true)
+    expect(first.ok && second.ok).toBe(true)
+    if (first.ok && second.ok) expect(second.content).toBe(first.content)
+  })
+  it('缺 repro-draft track 行 → 拒绝转正（模板标记与锚行同纪律，不得静默放行）', () => {
+    const draft = transcribeDraft(agentSession)
+      .replace(PLACEHOLDER_ASSERT, 'expect(1).toBe(2)')
+      .split('\n')
+      .filter((l) => !l.startsWith('// track: repro-draft — '))
+      .join('\n')
+    const r = activateDraft(draft, true)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('track')
+  })
+  it('机械直通路径 track 行不变（repro — 机械转写（模板 v1），与转正路径同源不同形）', () => {
+    const spec = transcribeMechanical(mechanical, true)
+    expect(spec).toContain('// track: repro — devenv e2e graduate 自 fast-check 反例机械转写（模板 v1）')
+    expect(spec).not.toContain('repro-draft')
+    expect(spec).not.toContain('草稿转正')
+  })
 })
 
 describe('stripFailLine（confirm-fix 摘注解，#111 消费）', () => {

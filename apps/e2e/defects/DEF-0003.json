@@ -48,6 +48,49 @@
       "uri": ".artifacts/e2e/rpt117-ctrl-a3/logs/api.log"
     }
   ],
+  "graduation": {
+    "at": "2026-11-29T02:17:43Z",
+    "by": "hulei815-agent-B",
+    "specPath": "tests/repro/def-0003.spec.ts",
+    "mode": "expected-fail",
+    "verifiedRun": {
+      "expect": "fail",
+      "outcome": "fail",
+      "at": "2026-11-29T02:14:27Z",
+      "runId": "grad117-def3"
+    },
+    "failureSignature": {
+      "errorClass": "assertion",
+      "assertionId": "tests/repro/def-0003.spec.ts#DEF-0003 点位名称非空白控制字符被接受入库（契约输入卫生规则缺席）#a1",
+      "semanticMarkers": [
+        {
+          "key": "actual",
+          "value": "201"
+        },
+        {
+          "key": "expected",
+          "value": "400"
+        },
+        {
+          "key": "matcher",
+          "value": "toBe"
+        }
+      ]
+    },
+    "confirmation": {
+      "at": "2026-11-29T02:17:43Z",
+      "by": "hulei815-agent-B",
+      "evidenceSnapshot": ".artifacts/e2e/grad117-def3/verify-results.json",
+      "token": {
+        "verifyRunId": "grad117-def3",
+        "evidenceHash": "sha256:ea6b53563f5ef5d583277f1cf81318c408fa3408aad65860f2ac1c20ec3e0699",
+        "sourceTreeHash": "a02060658acb6c506dfb5263e078d8c65fc3dd31",
+        "appImageDigest": "sha256:3902dfd18f329b8e52517362be046ae5fb59d69e4f6e8aa28f74127b941f3098",
+        "executorImageDigest": "sha256:e1826c5a77e27c7837f9bd7b17c621dc8023f22b301ed06d801d4dff8fbe18fa",
+        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
+      }
+    }
+  },
   "sanitized": true,
   "engine": "fast-check",
   "reproducibility": {
@@ -213,47 +256,5 @@
       "scriptSha256": "c03fd14fa22a6d37d7c9278fd39a227dcd5d7e112f22cc3d157c24fe79185eb3"
     }
   },
-  "graduation": {
-    "at": "2026-11-29T02:17:43Z",
-    "by": "hulei815-agent-B",
-    "specPath": "tests/repro/def-0003.spec.ts",
-    "mode": "expected-fail",
-    "verifiedRun": {
-      "expect": "fail",
-      "outcome": "fail",
-      "at": "2026-11-29T02:14:27Z",
-      "runId": "grad117-def3"
-    },
-    "failureSignature": {
-      "errorClass": "assertion",
-      "assertionId": "tests/repro/def-0003.spec.ts#DEF-0003 点位名称非空白控制字符被接受入库（契约输入卫生规则缺席）#a1",
-      "semanticMarkers": [
-        {
-          "key": "actual",
-          "value": "201"
-        },
-        {
-          "key": "expected",
-          "value": "400"
-        },
-        {
-          "key": "matcher",
-          "value": "toBe"
-        }
-      ]
-    },
-    "confirmation": {
-      "at": "2026-11-29T02:17:43Z",
-      "by": "hulei815-agent-B",
-      "evidenceSnapshot": ".artifacts/e2e/grad117-def3/verify-results.json",
-      "token": {
-        "verifyRunId": "grad117-def3",
-        "evidenceHash": "sha256:ea6b53563f5ef5d583277f1cf81318c408fa3408aad65860f2ac1c20ec3e0699",
-        "sourceTreeHash": "a02060658acb6c506dfb5263e078d8c65fc3dd31",
-        "appImageDigest": "sha256:3902dfd18f329b8e52517362be046ae5fb59d69e4f6e8aa28f74127b941f3098",
-        "executorImageDigest": "sha256:e1826c5a77e27c7837f9bd7b17c621dc8023f22b301ed06d801d4dff8fbe18fa",
-        "migrationVersion": "sha256:c2d5dbd83718e0e8d71aaa711572fd7de4a0c63df03c85c771f5e0bf247e6e45"
-      }
-    }
-  }
+  "issue": 134
 }

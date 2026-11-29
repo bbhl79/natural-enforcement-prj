@@ -58,7 +58,7 @@ const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
                               六元组 + 重转写/重判定 + 落账，确认记录写入缺陷 JSON；#111）
   charter session-sheet       会话记录（stdin {charter,runId,artifactsDir,rulesUnderTest?,results}；
                               #114：回答「被检验的规则是否被违反」；SHEET/SHEET_MD 数据线）
-  triage plan <DEF-NNNN>      needs-triage issue 计划（过门禁 reported 缺陷；TITLE/BODY_B64 数据线）
+  triage plan <DEF-NNNN>      needs-triage issue 计划（过门禁 reported/graduated 缺陷；TITLE/BODY_B64 数据线）
   triage link <DEF-NNNN>      issue 回链（stdin {issue}；写锁临界区内重核前置；W 记录 + 缓存）
   triage needs-info-plan      证据不全 issue 计划（stdin {title,summary,missing,owner?,…}；零登记）
   verify                      防降级校验（索引/注解/编号/门禁/状态；违规 → VIOLATION 数据线 + END 7；
@@ -482,8 +482,9 @@ function cmdCharter(args: string[], sink: OpSink, readStdin: StdinReader): numbe
 
 /**
  * triage 衔接（#114；Spec-e2e §16）：
- *   plan            只读事实源 → 过门禁 reported 缺陷的 needs-triage issue 文案
- *                   （门禁未过/状态不符/已回链 → 8；缺陷不存在/非法 → 10）。
+ *   plan            只读事实源 → 过门禁 reported/graduated 缺陷的 needs-triage issue 文案
+ *                   （graduated = 毕业未回链的存量补登；fixed/retired 豁免。
+ *                   门禁未过/状态不符/已回链 → 8；缺陷不存在/非法 → 10）。
  *   link            stdin {issue} → 写锁临界区内重核前置 → W 记录（issue 回链）
  *                   + 派生缓存同事务重建。gh 创建 issue 在宿主（App 身份）。
  *   needs-info-plan stdin 载荷 → 证据不全 issue 文案（补证责任明确；零缺陷登记）。
