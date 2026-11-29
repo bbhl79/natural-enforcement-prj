@@ -68,6 +68,26 @@ function record(id: string, status = 'reported'): Record<string, unknown> {
   }
 }
 
+/** 合法 graduated 记录（带 specPath + 失败签名 + 确认记录——两段式唯一毕业路径） */
+function graduatedRecord(id: string, num: string): Record<string, unknown> {
+  return {
+    ...record(id, 'graduated'),
+    graduation: {
+      at: '2026-11-29T00:00:00Z', by: 'human', specPath: `tests/repro/def-${num}.spec.ts`, mode: 'expected-fail',
+      verifiedRun: { expect: 'fail', outcome: 'fail', at: '2026-11-29T00:00:00Z', runId: 'grad-test' },
+      failureSignature: {
+        errorClass: 'assertion',
+        assertionId: `tests/repro/def-${num}.spec.ts#${id} 缺陷 ${id}#a1`,
+        semanticMarkers: [{ key: 'actual', value: '201' }],
+      },
+      confirmation: {
+        at: '2026-11-29T00:00:00Z', by: 'human', evidenceSnapshot: 'x',
+        token: { verifyRunId: 'g', evidenceHash: 'a', sourceTreeHash: 'b', appImageDigest: 'c', executorImageDigest: 'd', migrationVersion: 'e' },
+      },
+    },
+  }
+}
+
 describe('renumber：断号收敛', () => {
   it('DEF-0001 + DEF-0003（缺 0002）→ 收敛为 0001 + 0002；连带 replay/spec 改名改引用', () => {
     const root = tempTree()
@@ -158,5 +178,43 @@ describe('renumber：拒绝路径', () => {
     const r = run(root, ['renumber'])
     expect(r.code).toBe(10)
     expect(ops(r.protocol)).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// review2 P3/P4：真引擎 renumber → verify 跨闸（重排产物必须自身合规）
+// ---------------------------------------------------------------------------
+describe('renumber：小写用例路径引用改写（review2 P4）', () => {
+  it('重排改写 graduation.specPath 与失败签名的 file 分量（不残留旧名）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', JSON.stringify(record('DEF-0001')))
+    put(root, 'defects/DEF-0003.json', JSON.stringify(graduatedRecord('DEF-0003', '0003')))
+    put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
+    put(root, 'replay/DEF-0003.mjs', 'process.exit(0)\n')
+    put(root, 'tests/repro/def-0003.spec.ts', '// defect: DEF-0003\ntest.fail() // expected-fail\ntest("x", () => {})\n')
+    const r = run(root, ['renumber'])
+    expect(r.code).toBe(0)
+    applyOps(root, r.protocol)
+    const rec2 = JSON.parse(readFileSync(join(root, 'defects/DEF-0002.json'), 'utf8')) as Record<string, unknown>
+    const g = rec2.graduation as Record<string, unknown>
+    expect(g.specPath).toBe('tests/repro/def-0002.spec.ts')
+    const sig = g.failureSignature as Record<string, unknown>
+    expect(String(sig.assertionId).startsWith('tests/repro/def-0002.spec.ts#')).toBe(true)
+    expect(String(sig.assertionId)).not.toContain('def-0003')
+  })
+
+  it('重排产物在引擎 verify 下全绿（真引擎 renumber → verify；编号/绑定/specPath 均无违规）', () => {
+    const root = tempTree()
+    put(root, 'defects/DEF-0001.json', JSON.stringify(record('DEF-0001')))
+    put(root, 'defects/DEF-0003.json', JSON.stringify(graduatedRecord('DEF-0003', '0003')))
+    put(root, 'replay/DEF-0001.mjs', 'process.exit(0)\n')
+    put(root, 'replay/DEF-0003.mjs', 'process.exit(0)\n')
+    put(root, 'tests/repro/def-0003.spec.ts', '// defect: DEF-0003\ntest.fail() // expected-fail\ntest("x", () => {})\n')
+    const r = run(root, ['renumber'])
+    expect(r.code).toBe(0)
+    applyOps(root, r.protocol)
+    const v = run(root, ['verify'])
+    expect(v.protocol.filter((l) => l.startsWith('VIOLATION'))).toEqual([])
+    expect(v.code).toBe(0)
   })
 })

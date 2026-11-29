@@ -202,6 +202,27 @@ case "$sub" in
     printf 'W\treplay/DEF-0001.mjs/child.json\t%s\n' "$(b64 'x')"
     printf 'END\tok\t0\t两项\n'
     exit 0 ;;
+  fixture-no-end)
+    # review2 P1：截断流——只有 W、没有 END（即便 rc=0）
+    printf 'W\tdefects/DEF-0003.json\t%s\n' "$(b64 '{"id":"DEF-0003"}')"
+    exit 0 ;;
+  fixture-early-end)
+    # review2 P1：END 之后仍有数据行（END 必须是最后一条有效行）
+    printf 'W\tdefects/DEF-0003.json\t%s\n' "$(b64 '{"id":"DEF-0003"}')"
+    printf 'END\tok\t0\t提前终值\n'
+    printf 'W\treplay/DEF-0001.mjs\t%s\n' "$(b64 'process.exit(0)')"
+    exit 0 ;;
+  fixture-multi-end)
+    # review2 P1：两行 END（必须恰有一行）
+    printf 'W\tdefects/DEF-0003.json\t%s\n' "$(b64 '{"id":"DEF-0003"}')"
+    printf 'END\tok\t0\t第一行终值\n'
+    printf 'END\tok\t0\t第二行终值\n'
+    exit 0 ;;
+  fixture-glob-path)
+    # review2 P12：路径含通配符——分量守卫不得在「另一个路径」上生效
+    printf 'W\tdefects/*.json\t%s\n' "$(b64 '{"id":"DEF-0003"}')"
+    printf 'END\tok\t0\t通配符路径\n'
+    exit 0 ;;
   replay-plan)
     # #108：重放计划（真实引擎由 apps/e2e vitest 覆盖；此处复刻协议字节格式）
     id="${args[1]:-}"
@@ -767,6 +788,12 @@ case "$cmd" in
   create) printf 'cid-artifacts\n' ;;
   cp)
     dest="${!#}"
+    # review2 P8：可注入「第 N 次产物导出失败」（登记前置必须因此失败）
+    cp_n="$(cat "$STATE/cp-count" 2>/dev/null || echo 0)"; cp_n=$((cp_n + 1)); printf '%s' "$cp_n" > "$STATE/cp-count"
+    if [[ -n "${MOCK_EXPORT_FAIL_AT:-}" ]] && (( cp_n == MOCK_EXPORT_FAIL_AT )); then
+      printf 'mock docker cp: simulated export failure (#%s)\n' "$cp_n" >&2
+      exit 1
+    fi
     mkdir -p "$dest"
     printf 'mock artifacts\n' > "$dest/exported.txt"
     # #110：毕业真跑产物 verify-results.json（judge 消费；可由 MOCK_VERIFY_RESULTS 注入）
@@ -1002,6 +1029,111 @@ lifecycle_write l12 fixture-apply-fail
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] \
   && pass "L12 失败后工作区全量还原（先写的 DEF-0009 已回滚）" \
   || fail "L12" "残留半成品：$(cd "$E2E_DIR" && find . -type f | sort)"
+
+# ---------------------------------------------------------------------------
+# L17（review2 P1）：op 协议严格化——END 恰一行、END 是最后一条有效行。
+#     缺 END（截断流，即便引擎 rc=0）/ END 之后仍有数据 / 两行 END
+#     → 一律 exit 4 且**零落盘**（协议异常不得被当作成功落账）。
+# ---------------------------------------------------------------------------
+BEFORE_FP="$(tree_fingerprint)"
+lifecycle_write l17 fixture-no-end
+[[ "$RC" == 4 ]] && pass "L17 截断流（无 END，rc=0）→ exit 4" || fail "L17" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l17.err")"
+[[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L17 截断流零落盘" || fail "L17" "截断流仍写盘"
+grep -q '缺 END 终值行' "$SANDBOX/l17.err" \
+  && pass "L17 拒绝原因透出（缺 END）" || fail "L17" "stderr 缺原因：$(tail -3 "$SANDBOX/l17.err")"
+
+BEFORE_FP="$(tree_fingerprint)"
+lifecycle_write l18 fixture-early-end
+[[ "$RC" == 4 ]] && pass "L18 END 之后仍有数据行 → exit 4" || fail "L18" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l18.err")"
+[[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L18 END 后数据行零落盘" || fail "L18" "仍写盘"
+grep -q 'END 必须是最后一条有效行' "$SANDBOX/l18.err" \
+  && pass "L18 拒绝原因透出（END 非末行）" || fail "L18" "stderr 缺原因：$(tail -3 "$SANDBOX/l18.err")"
+
+BEFORE_FP="$(tree_fingerprint)"
+lifecycle_write l19 fixture-multi-end
+[[ "$RC" == 4 ]] && pass "L19 多行 END → exit 4" || fail "L19" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l19.err")"
+[[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L19 多 END 零落盘" || fail "L19" "仍写盘"
+grep -q 'END 终值' "$SANDBOX/l19.err" \
+  && pass "L19 拒绝原因透出（多 END）" || fail "L19" "stderr 缺原因：$(tail -3 "$SANDBOX/l19.err")"
+
+# ---------------------------------------------------------------------------
+# L20（review2 P12）：op 路径含通配符 → 拒绝（分量/符号链接守卫不得在别的路径上生效）
+# ---------------------------------------------------------------------------
+BEFORE_FP="$(tree_fingerprint)"
+lifecycle_write l20 fixture-glob-path
+[[ "$RC" == 4 ]] && pass "L20 含通配符的 op 路径被拒 → exit 4" || fail "L20" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l20.err")"
+[[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L20 通配符路径零落盘" || fail "L20" "仍写盘"
+
+# ---------------------------------------------------------------------------
+# L21（review2 P6）：还原不完整必须显式报错——**绝不把失败宣称成成功**。
+#     旧实现 `cp -p … || true` / `rm -f … || true` 静默失败，却仍打印
+#     「工作区已全量还原（原子性：不留半成品）」= 失败被说成成功。
+#     手法：cp shim 让「回滚阶段写回工作区」失败（备份方向放行），制造还原不完整。
+# ---------------------------------------------------------------------------
+P6_ROOT="$SANDBOX/p6"
+mkdir -p "$P6_ROOT/apps/e2e/defects"
+printf 'original\n' > "$P6_ROOT/apps/e2e/defects/DEF-0001.json"
+printf 'x\n' > "$P6_ROOT/apps/e2e/ro"   # 普通文件占位 → 第二项 mkdir 失败（中途失败）
+P6_SHIM="$SANDBOX/p6bin"
+mkdir -p "$P6_SHIM"
+cat > "$P6_SHIM/cp" <<'P6SHIM'
+#!/usr/bin/env bash
+# 模拟「回滚阶段还原失败」：备份方向与落位临时文件放行，写回工作区方向失败
+dest=""
+for a in "$@"; do dest="$a"; done
+case "$dest" in
+  *"/e2e-op/"*) exec /bin/cp "$@" ;;
+  *".e2e-op."*) exec /bin/cp "$@" ;;
+  *"/apps/e2e/"*) printf 'cp: simulated restore failure\n' >&2; exit 1 ;;
+  *) exec /bin/cp "$@" ;;
+esac
+P6SHIM
+chmod +x "$P6_SHIM/cp"
+set +e
+(
+  set -Eeuo pipefail
+  REPO_ROOT="$MINI"
+  source "$REPO_ROOT/devenv/lib/output.sh"
+  source "$REPO_ROOT/devenv/lib/engine.sh"
+  source "$REPO_ROOT/devenv/lib/lock.sh"
+  source "$REPO_ROOT/devenv/lib/snapshot.sh"
+  source "$REPO_ROOT/devenv/lib/stack.sh"
+  source "$REPO_ROOT/devenv/lib/supply-chain.sh"
+  source "$REPO_ROOT/devenv/lib/ci.sh"
+  source "$REPO_ROOT/devenv/lib/gen.sh"
+  source "$REPO_ROOT/devenv/lib/e2e.sh"
+  source "$REPO_ROOT/devenv/lib/github-app-auth.sh"
+  source "$REPO_ROOT/devenv/lib/e2e-lifecycle.sh"
+  JSON=1; CMD="e2e"
+  E2E_LIFECYCLE_DIR="$P6_ROOT/apps/e2e"
+  DEVENV_STATE_DIR="$SANDBOX/p6-state"
+  export PATH="$P6_SHIM:$PATH"
+  ops="$(mktemp)"
+  printf 'W\tdefects/DEF-0001.json\t%s\n' "$(printf 'changed\n' | openssl base64 -e -A)" > "$ops"
+  printf 'W\tro/x.json\t%s\n' "$(printf 'x\n' | openssl base64 -e -A)" >> "$ops"
+  printf 'END\tok\t0\t两项\n' >> "$ops"
+  rc=0
+  e2e_ops_apply "$ops" || rc=$?
+  printf 'REFUSAL=%s\n' "$E2E_LIFECYCLE_REFUSAL" >&2
+  exit "$rc"
+) > "$SANDBOX/l21.out" 2> "$SANDBOX/l21.err"
+RC=$?
+set -e
+[[ "$RC" == 4 ]] && pass "L21 落账失败非零退出（rc=$RC）" || fail "L21" "rc=$RC（期望 4）err=$(tail -5 "$SANDBOX/l21.err")"
+grep -q '还原不完整，请人工核对' "$SANDBOX/l21.err" \
+  && pass "L21 还原不完整显式报错（不宣称成功）" || fail "L21" "stderr 缺「还原不完整」：$(tail -4 "$SANDBOX/l21.err")"
+if grep -q '原子性：不留半成品' "$SANDBOX/l21.err"; then
+  fail "L21" "仍打印成功语（把失败宣称成成功）"
+else
+  pass "L21 还原失败时不打印「已全量还原」成功语"
+fi
+grep -q 'e2e-op' "$SANDBOX/l21.err" \
+  && pass "L21 保留可恢复路径（备份与操作日志目录）" || fail "L21" "stderr 未给恢复路径：$(tail -4 "$SANDBOX/l21.err")"
+if compgen -G "$SANDBOX/p6-state/e2e-op/*/ops.log" >/dev/null; then
+  pass "L21 操作日志（ops.log）留存供人工恢复"
+else
+  fail "L21" "无 ops.log：$(ls -R "$SANDBOX/p6-state" 2>/dev/null | head -10)"
+fi
 
 # ---------------------------------------------------------------------------
 # L13 生命周期写锁：per-worktree mkdir 锁，冲突 exit 6 零落盘
@@ -1406,6 +1538,67 @@ unset MOCK_REPLAY_RC MOCK_REPLAY_OUTPUT MOCK_ASSERT_LEASE
 rm -f "$STATE"/replay-round-*.rc "$STATE"/replay-round-*.out
 
 # ---------------------------------------------------------------------------
+# P11（review2 P8）：任一轮**必需**证据导出失败 → 登记前置不成立 → 零登记 + 非零退出
+#      （旧口径只 WARN，登记照走、终值 registered=true、exit 0）
+# ---------------------------------------------------------------------------
+report_reset
+: > "$STATE/cp-count"
+P11_FP="$(tree_fingerprint)"
+export MOCK_EXPORT_FAIL_AT=2
+run_cmd p11 "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --run-id rpt-p11
+unset MOCK_EXPORT_FAIL_AT
+[[ "$RC" != 0 && "$RC" != 2 ]] && pass "P11 第 2/3 轮导出失败 → 非零退出（rc=$RC）" || fail "P11" "rc=$RC（期望非 0）err=$(tail -6 "$SANDBOX/p11.err")"
+last_json "$SANDBOX/p11.out" '.status == "failed" and .registered == false' \
+  && pass "P11 终值 registered=false（未登记）" || fail "P11" "终值不符：$(tail -1 "$SANDBOX/p11.out")"
+[[ "$(tree_fingerprint)" == "$P11_FP" ]] \
+  && pass "P11 导出失败零落盘（缺陷记录/脚本零写）" \
+  || fail "P11" "导出失败仍写了工作区：$(cd "$E2E_DIR" && find . -type f -newer "$SANDBOX/p1.out" | sort | head -5)"
+grep -q '导出失败' "$SANDBOX/p11.err" \
+  && pass "P11 stderr 说明导出失败导致零登记" || fail "P11" "stderr 缺原因：$(tail -4 "$SANDBOX/p11.err")"
+
+# ---------------------------------------------------------------------------
+# P12（review2 P10）：`devenv help` 的退出码枚举须含 7/8（权威文档 COMMANDS.md 已登记）
+# ---------------------------------------------------------------------------
+run_cmd p12 "$DEVENV" help
+# usage 走 stderr（命令面自述与权威文档 COMMANDS.md 必须一致）
+if grep -q '7 生命周期校验失败' "$SANDBOX/p12.err" && grep -q '8 状态转移/前置不符' "$SANDBOX/p12.err"; then
+  pass "P12 help 退出码枚举含 7/8（与 COMMANDS.md 一致）"
+else
+  fail "P12" "help 缺 7/8：$(grep '退出码' "$SANDBOX/p12.err")"
+fi
+
+# ---------------------------------------------------------------------------
+# P13（review2 P15）：参数缺值 → exit 2 + [devenv] ERROR 前缀（旧口径 ${2:?} 报 exit 1）
+# ---------------------------------------------------------------------------
+run_cmd p13 "$DEVENV" e2e retire DEF-0001 --reason
+[[ "$RC" == 2 ]] && pass "P13 参数缺值 → exit 2" || fail "P13" "rc=$RC（期望 2）err=$(tail -3 "$SANDBOX/p13.err")"
+grep -q '\[devenv\] ERROR:' "$SANDBOX/p13.err" \
+  && pass "P13 缺参诊断带 [devenv] ERROR 前缀" || fail "P13" "stderr 前缀不符：$(tail -3 "$SANDBOX/p13.err")"
+
+# ---------------------------------------------------------------------------
+# P14（review2 P14）：down --volumes 遇钉住 run → 先 WARN 再拒绝（须 --force/--ignore-pins）
+#      （--volumes 删的是命名卷：pgdata 含**所有** per-run 库，钉住 run 的取证
+#        数据环境随之消失且不可恢复）
+# ---------------------------------------------------------------------------
+mkdir -p "$MINI/.devenv-state/e2e-runs"
+P14_PROJECT="natural-enforcement-$MOCK_STACK_SUFFIX"
+jq -cn --arg rid "pin-guard-1" --arg proj "$P14_PROJECT-e2e-pin-guard-1" \
+  '{schemaVersion:1,runId:$rid,track:"explore",status:"ok",exitCode:"0",startedAt:"x",updatedAt:"x",
+    database:"e2e_pin_guard_1",bucket:"e2e-pin-guard-1",queue:"e2e-pin-guard-1-evidence-processing",
+    project:$proj,network:($proj+"-net"),artifactsDir:"x",images:{},
+    pin:{pinned:true,reason:"explore 默认钉住",since:"x",expires:"2099-01-01T00:00:00Z",by:"seed",history:[],registeredDefects:[],abandoned:null}}' \
+  > "$MINI/.devenv-state/e2e-runs/pin-guard-1.json"
+run_cmd p14 "$DEVENV" down --volumes
+[[ "$RC" != 0 ]] && pass "P14 down --volumes 遇钉住 run → 拒绝（rc=$RC）" || fail "P14" "rc=$RC（期望非 0）"
+grep -q '钉住' "$SANDBOX/p14.err" \
+  && pass "P14 stderr 说明钉住 run 的取证数据环境会被清掉" || fail "P14" "stderr 缺说明：$(tail -4 "$SANDBOX/p14.err")"
+grep -q 'WARN' "$SANDBOX/p14.err" \
+  && pass "P14 先 WARN 再拒绝" || fail "P14" "缺 WARN：$(tail -4 "$SANDBOX/p14.err")"
+run_cmd p14b "$DEVENV" down --volumes --force
+[[ "$RC" == 0 ]] && pass "P14 显式 --force 后放行" || fail "P14b" "rc=$RC（期望 0）err=$(tail -4 "$SANDBOX/p14b.err")"
+rm -f "$MINI/.devenv-state/e2e-runs/pin-guard-1.json"
+
+# ---------------------------------------------------------------------------
 # G 段（#110 三段式 → #111 两段式确认令牌）：e2e graduate 毕业编排
 #   接缝 = 命令面（devenv e2e graduate）；转写/判定/重验/落账真值由 apps/e2e vitest 覆盖，
 #   此处 mock 复刻协议字节 + 最小状态机/逐元重验，驱动宿主采集/锁/原子应用/登记册互查编排。
@@ -1598,6 +1791,24 @@ G13_TOKEN="$(grad_token g13s)"
 rm -f "$MINI/.devenv-state/e2e-graduate/DEF-0001.json"
 run_cmd g13b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G13_TOKEN"
 [[ "$RC" == 8 ]] && pass "G13 第一段提案缺失 → exit 8 要求重跑" || fail "G13b" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g13b.err")"
+
+# G14（review2 P5）：登记册 JSON 损坏 → 「无更新运行」无法判定 → 拒绝确认（exit 8）
+#     （旧口径 `|| printf '[]'` 把「读不到」静默当成「没有更新运行」，令牌照放行）
+graduate_reset
+run_cmd g14a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g14
+G14_TOKEN="$(grad_token g14a)"
+G14_REGFILES="$(ls "$MINI/.devenv-state/e2e-runs"/*.json 2>/dev/null | tr '\n' ' ')"
+if [[ -n "${G14_REGFILES// /}" ]]; then
+  for f in $G14_REGFILES; do printf '{broken\n' > "$f"; done
+  run_cmd g14b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G14_TOKEN"
+  [[ "$RC" == 8 ]] && pass "G14 登记册损坏 → 无法判定更新运行 → 拒绝确认 exit 8" || fail "G14" "rc=$RC（期望 8）err=$(tail -5 "$SANDBOX/g14b.err")"
+  grep -q '无法判定更新运行状态' "$SANDBOX/g14b.err" \
+    && pass "G14 拒绝原因点明「无法判定更新运行状态」" || fail "G14reason" "stderr：$(tail -4 "$SANDBOX/g14b.err")"
+  [[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] \
+    && pass "G14 拒绝后零落账（记录仍 reported）" || fail "G14land" "记录状态：$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")"
+else
+  fail "G14" "未找到登记册文件可损坏：$MINI/.devenv-state/e2e-runs"
+fi
 
 graduate_reset
 unset MOCK_VERIFY_RC

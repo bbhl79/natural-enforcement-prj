@@ -19,7 +19,8 @@
 # 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记，#106 起用 9/10）：
 #   0 成功 | 2 用法错误 | 3 环境未就绪（含引擎不在矩阵、端点解析失败）
 #   4 任务失败 | 5 超时（健康等待/拉取） | 6 独占锁冲突
-#   9 毕业校验运行判定不符 | 10 缺陷不存在或 schema 不符（7/8 由 #116/#109 登记）
+#   7 生命周期校验失败（索引/注解/编号/diff 级；#116）| 8 状态转移/前置不符（#109/#116）
+#   9 毕业校验运行判定不符 | 10 缺陷不存在或 schema 不符
 #   20 授权不符 | 21 私钥/签名 | 22 token 换取失败 | 23 目标未授权（认证入口）
 # ============================================================================
 set -Eeuo pipefail
@@ -219,7 +220,7 @@ CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费
   test:devenv               命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/
                             供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/e2e 生命周期决策引擎，mock docker）
 
-退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败 | 5 超时 | 6 锁冲突 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
+退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败 | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
 EOF
 }
 
@@ -517,11 +518,32 @@ cmd_up() {
 
 cmd_down() {
   lock_acquire "stack-$WT_SUFFIX" 60
-  local args=(--remove-orphans) vol=kept
+  local args=(--remove-orphans) vol=kept force=0 ignore_pins=0 a
   # --remove-orphans：清掉已不在 compose 文件中的本项目容器（如原型遗留的 redis/rustfs）；
   # 仅本 worktree 项目范围（-p per-worktree）——#59 前共享项目 natural-enforcement 的
   # 遗留资源不在此列（doctor 会 warn；回收归 #75）
-  [[ "${1:-}" == "--volumes" ]] && args+=(-v) && vol=removed
+  for a in "$@"; do
+    case "$a" in
+      --volumes) args+=(-v); vol=removed ;;
+      --force) force=1 ;;
+      --ignore-pins) ignore_pins=1 ;;
+      *) die 2 "未知参数：$a（用法：down [--volumes] [--force] [--ignore-pins]）" ;;
+    esac
+  done
+  # 钉住保护（review2 P14）：--volumes 删的是**命名卷**——postgres pgdata 里装着
+  # 本 worktree **所有** per-run 库（钉住的 explore run 取证数据环境也在其中），
+  # 删卷 = 取证现场不可恢复地消失。有钉住（或登记册不可判定）时必须显式确认。
+  if [[ "$vol" == "removed" ]] && (( force == 0 )) && (( ignore_pins == 0 )); then
+    local guard pinned unknown
+    guard="$(e2e_pins_guard_count)"
+    pinned="${guard%% *}"; unknown="${guard##* }"
+    if (( pinned > 0 || unknown > 0 )); then
+      local extra=""
+      (( unknown > 0 )) && extra="；${unknown} 个登记册不可判定"
+      warn "down --volumes 将删除命名卷（postgres pgdata 含全部 per-run 库 + 对象存储卷 + redis 卷）——${pinned} 个**钉住** run 的取证数据环境随之消失且不可恢复${extra}"
+      die 4 "存在钉住 run（或登记册不可判定）：down --volumes 会连带清掉其取证数据环境——确认后加 --force 或 --ignore-pins"
+    fi
+  fi
   run_step "栈停止" compose down "${args[@]}"
   final ok 0 volumes="$vol"
 }
@@ -633,7 +655,7 @@ cmd_verify() {
   local diff_base=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --diff-base) diff_base="${2:?--diff-base 需要值}"; shift 2 ;;
+      --diff-base) [[ $# -ge 2 ]] || die 2 "--diff-base 需要值"; diff_base="$2"; shift 2 ;;
       *) die 2 "未知参数：$1（用法：verify [--diff-base <git-ref>]）" ;;
     esac
   done
@@ -702,7 +724,7 @@ cmd_migrate_create() {
   local name=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --name) name="${2:?--name 需要值}"; shift 2;;
+      --name) [[ $# -ge 2 ]] || die 2 "--name 需要值"; name="$2"; shift 2;;
       *) die 2 "未知参数：$1（用法：migrate:create --name <snake_case 名>）";;
     esac
   done
@@ -963,7 +985,7 @@ cmd_web() {
   local port="" down=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --port) port="${2:?--port 需要值}"; shift 2;;
+      --port) [[ $# -ge 2 ]] || die 2 "--port 需要值"; port="$2"; shift 2;;
       --down) down=1; shift;;
       *) die 2 "未知参数：$1（用法：web [--port N] [--down]）";;
     esac
@@ -1000,11 +1022,13 @@ cmd_web() {
 }
 
 cmd_wait() {
-  local svc="${1:?用法：wait <db|redis|rustfs|api|worker|web> [--timeout N]}"; shift || true
+  # 参数缺失走 exit 2 + [devenv] ERROR 前缀（review2 P15：${1:?} 会掉出枚举，报 exit 1）
+  [[ $# -ge 1 ]] || die 2 "用法：wait <db|redis|rustfs|api|worker|web> [--timeout N]"
+  local svc="$1"; shift || true
   local timeout=60
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --timeout) timeout="${2:?}"; shift 2;;
+      --timeout) [[ $# -ge 2 ]] || die 2 "--timeout 需要值"; timeout="$2"; shift 2;;
       *) die 2 "未知参数：$1";;
     esac
   done

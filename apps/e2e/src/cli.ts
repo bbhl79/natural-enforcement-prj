@@ -27,7 +27,7 @@ import { FailureSignatureSchema, type FailureSignature } from './signature/model
 import { buildSessionSheet, renderSessionSheetMarkdown } from './session-sheet.js'
 import { linkTriageIssue, planNeedsInfo, planTriage } from './triage.js'
 import { loadTree, replayRel, defectJsonRel, type DefectTree } from './tree.js'
-import { flat, refuseParseErrors, sha256 } from './util.js'
+import { flat, refuseIdIntegrity, refuseParseErrors, sha256 } from './util.js'
 import { z } from 'zod'
 
 const USAGE = `用法：cli [--root DIR] [--json] <子命令>…
@@ -112,6 +112,9 @@ function cmdDefect(args: string[], root: string, json: boolean, sink: OpSink): n
     const tree = loadTree(root)
     const refused = refuseParseErrors(tree, sink)
     if (refused !== null) return refused
+    // 编号绑定损坏即拒（review2 P2）：清单按 id 列出，失配/撞号时列出的记录不可信
+    const idRefused = refuseIdIntegrity(tree, sink)
+    if (idRefused !== null) return idRefused
     const records = sortedRecords(tree)
     if (json) {
       sink.protocol(JSON.stringify(records))
@@ -135,6 +138,9 @@ function cmdDefect(args: string[], root: string, json: boolean, sink: OpSink): n
     const tree = loadTree(root)
     const bad = tree.parseErrors.find((e) => e.file === `defects/${id}.json`)
     if (bad) return end(sink, 'error', 10, `${bad.file}: ${bad.error}`)
+    // 编号绑定损坏即拒（review2 P2）：按 id 寻址必须落到文件名一致的记录上
+    const idRefused = refuseIdIntegrity(tree, sink)
+    if (idRefused !== null) return idRefused
     const loaded = tree.defects.get(id)
     if (!loaded) {
       return end(sink, 'error', 10, `缺陷不存在：${id}（defects/ 下无对应 JSON）`)
@@ -172,6 +178,9 @@ function cmdRegistry(args: string[], root: string, _json: boolean, sink: OpSink)
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）：派生缓存按 id 建索引，失配/撞号时缓存不可信
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   // 漂移仅 WARN，不硬门禁（原型实证「漂移即红」死锁）；完整性锚在入库记录与 git 历史
   const drifted = registryDrifted(tree)
   if (drifted) {
@@ -362,6 +371,9 @@ function cmdReport(args: string[], root: string, sink: OpSink, readStdin: StdinR
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）：取号与登记都按 id 寻址
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
 
   if (action === 'plan') {
     let next: NextDefectId
@@ -395,6 +407,11 @@ function cmdReport(args: string[], root: string, sink: OpSink, readStdin: StdinR
   }
   if (tree.defectFiles.includes(`${id}.json`)) {
     return end(sink, 'error', 8, `编号已被占用：${id}（另一会话已登记？重跑 report 重新取号；跨 worktree 撞号由 #116 renumber 收敛）`)
+  }
+  // record.id 维度也查占用（review2 P2）：文件名位空着但别的文件已持有该 id，
+  // 登记新记录会造出撞号（后写覆盖先写，真记录被吞）。
+  if (tree.defects.has(id)) {
+    return end(sink, 'error', 8, `编号已被占用：${id}（已有记录持有该 record.id：${tree.defects.get(id)?.file ?? '?'}；重跑 report 重新取号）`)
   }
   if (tree.replayScripts.has(`${id}.mjs`)) {
     return end(sink, 'error', 8, `复现脚本位已被占用：replay/${id}.mjs（重跑 report 重新取号）`)
@@ -495,6 +512,9 @@ function cmdTriage(args: string[], root: string, sink: OpSink, readStdin: StdinR
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const bad = tree.parseErrors.find((e) => e.file === `defects/${id}.json`)
   if (bad) return end(sink, 'error', 10, `${bad.file}: ${bad.error}`)
   const loaded = tree.defects.get(id)
@@ -519,10 +539,10 @@ function cmdTriage(args: string[], root: string, sink: OpSink, readStdin: StdinR
   if (typeof issue !== 'number') return end(sink, 'error', 2, '回链载荷需为 {issue:正整数}')
   const r = linkTriageIssue(loaded.record, issue)
   if (!r.ok) return end(sink, 'error', r.code, r.error)
-  emit(sink, { op: 'W', path: defectJsonRel(id), content: `${JSON.stringify(r.record, null, 2)}\n` })
+  emit(sink, { op: 'W', path: loaded.file, content: `${JSON.stringify(r.record, null, 2)}\n` })
   const withLinked: DefectTree = {
     ...tree,
-    defects: new Map([...tree.defects, [id, { file: defectJsonRel(id), record: r.record }]]),
+    defects: new Map([...tree.defects, [id, { file: loaded.file, record: r.record }]]),
   }
   emit(sink, { op: 'W', path: REGISTRY_FILE, content: rebuildRegistry(withLinked) })
   return end(sink, 'ok', 0, `已回链 ${id} → issue #${issue}（needs-triage；记录与缓存同一事务）`)

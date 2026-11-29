@@ -111,6 +111,65 @@ e2e_verify_diff_against "$WASH_BASE" || rc=$?
 if (( rc == 7 )); then pass "T7 洗白路径：生命周期可绿但 diff 级删记录无条件红 → 7"; else fail "T7 洗白路径" "期望 7 实际 $rc"; fi
 
 # ---------------------------------------------------------------------------
+# T16/T17/T18（review2 P3）：R* 分支解析**新路径**——机械重排（renumber）放行，
+#   改名却不同步改 id / 挪进嵌套目录仍然红。
+#   夹具形态与真引擎 renumber 产物一致（apps/e2e/src/renumber/command.ts：
+#   记录改名 + 记录 id 同步改写 + 用例改名 + 文件头同步改写）。
+# ---------------------------------------------------------------------------
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+# 夹具用**多行**记录/用例（真实入库形态）——单行夹具的相似度不足 50%，git 根本
+# 不会判定为 R（那样测的就不是改名路径而是「删+增」路径）
+rec3() { # <id>
+  printf '{"schemaVersion":1,\n "id":"%s",\n "title":"点位名称接受 NUL",\n "summary":"契约内输入引发 500",\n "status":"reported",\n "engine":"fast-check",\n "layer":"api",\n "discoveredAt":"2026-11-28T00:00:00Z",\n "discoveredBy":"offline",\n "charter":"创建点位输入空间全量安全",\n "suspectedArea":"packages/contracts",\n "severity":"low",\n "reproducibility":{"kind":"pure","replayCommand":"node x.mjs","gate":{"attempts":1,"keySpaces":["k"],"allFailed":true}},\n "evidence":[],\n "sanitized":true\n}\n' "$1"
+}
+rec3 DEF-0003 > "$MINI/apps/e2e/defects/DEF-0003.json"
+printf '// defect: DEF-0003\n// track: repro\n// replay: node apps/e2e/replay/DEF-0003.mjs\nimport { expect, test } from "@playwright/test"\n\ntest("DEF-0003 缺陷", async ({ request }) => {\n  const resp = await request.post("/enforcement-points", { data: { "name": " " } })\n  expect(resp.status()).toBe(400)\n})\n' > "$MINI/apps/e2e/tests/repro/def-0003.spec.ts"
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "baseline: DEF-0003 + case"
+BASE_RENUM_SHA="$(git -C "$MINI" rev-parse HEAD)"
+# 机械重排：DEF-0003.json → DEF-0002.json（记录 id 同步改写）+ 用例改名 + 文件头同步改写
+git -C "$MINI" mv apps/e2e/defects/DEF-0003.json apps/e2e/defects/DEF-0002.json
+rec3 DEF-0002 > "$MINI/apps/e2e/defects/DEF-0002.json"
+git -C "$MINI" mv apps/e2e/tests/repro/def-0003.spec.ts apps/e2e/tests/repro/def-0002.spec.ts
+printf '// defect: DEF-0002\n// track: repro\n// replay: node apps/e2e/replay/DEF-0002.mjs\nimport { expect, test } from "@playwright/test"\n\ntest("DEF-0002 缺陷", async ({ request }) => {\n  const resp = await request.post("/enforcement-points", { data: { "name": " " } })\n  expect(resp.status()).toBe(400)\n})\n' > "$MINI/apps/e2e/tests/repro/def-0002.spec.ts"
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "renumber: DEF-0003 -> DEF-0002 (id + case rewritten)"
+rc=0
+e2e_verify_diff_against "$BASE_RENUM_SHA" || rc=$?
+if (( rc == 0 )); then pass "T16 diff 级：机械重排改名（记录 id 同步改写 + 用例改名 + 文件头同步）→ 绿"; else fail "T16 diff 级机械重排" "期望 0 实际 $rc err=$(tail -3 "$SANDBOX/t16.err" 2>/dev/null)"; fi
+
+# T17：改名但**不同步改 id**（记录内容仍是旧 id）→ 仍红（不自律的改名不得放行）
+git -C "$MINI" reset -q --hard "$BASE_RENUM_SHA"
+git -C "$MINI" mv apps/e2e/defects/DEF-0003.json apps/e2e/defects/DEF-0002.json
+rec3 DEF-0003 > "$MINI/apps/e2e/defects/DEF-0002.json"
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "rename without id rewrite"
+rc=0
+e2e_verify_diff_against "$BASE_RENUM_SHA" || rc=$?
+if (( rc == 7 )); then pass "T17 diff 级：改名但未同步改 id → 仍红"; else fail "T17 diff 级改名未改 id" "期望 7 实际 $rc"; fi
+
+# T18：只有用例改名、文件头未同步改写 → 仍红
+git -C "$MINI" reset -q --hard "$BASE_RENUM_SHA"
+git -C "$MINI" mv apps/e2e/tests/repro/def-0003.spec.ts apps/e2e/tests/repro/def-0002.spec.ts
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "rename case without header rewrite"
+rc=0
+e2e_verify_diff_against "$BASE_RENUM_SHA" || rc=$?
+if (( rc == 7 )); then pass "T18 diff 级：用例改名但文件头未同步 → 仍红"; else fail "T18 diff 级用例改名" "期望 7 实际 $rc"; fi
+
+# T19（review2 P16）：退役记录与被删用例的 id 必须**对应**——同名巧合不算退役
+git -C "$MINI" reset -q --hard "$BASE_SHA"
+# DEF-0001.json 里写的是 id=DEF-0002（编号锚=文件名的绑定被破坏）——即便 status=retired
+printf '{"id":"DEF-0002","status":"retired"}\n' > "$MINI/apps/e2e/defects/DEF-0001.json"
+git -C "$MINI" rm -q apps/e2e/tests/repro/def-0001.spec.ts
+git -C "$MINI" add -A
+git -C "$MINI" commit -qm "delete case with mismatched retired record"
+rc=0
+e2e_verify_diff_against "$BASE_SHA" || rc=$?
+if (( rc == 7 )); then pass "T19 diff 级：退役记录 id 与被删用例不对应 → 仍红"; else fail "T19" "期望 7 实际 $rc"; fi
+grep -q '退役记录 id 不符' "$SANDBOX/t19.err" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 # T8/T9（review 整改 R2）：diff 级 glob 与索引层「递归收集」同口径——
 # tests/repro/ 下**任意深度**的 spec 文件删除都过退役伴随判定
 # ---------------------------------------------------------------------------
@@ -237,11 +296,15 @@ case "$sub" in
       reg="$(jq -s '{defects: (map({id, status, engine, specPath: null}) | sort_by(.id))}' "$ROOT"/defects/*.json)"
     fi
     printf 'W\t.registry.json\t%s\n' "$(b64 "$reg")"
+    # review2 P13：截断流（rc=0 但无 END 终值行）——夹具开关
+    if [[ -f "$ROOT/.no-end" ]]; then exit 0; fi
     printf 'END\tok\t0\tverify 全绿\n'
     exit 0 ;;
   retire)
     id="${args[1]:-}"
     payload="$(cat)"
+    # review2 P11：把宿主送来的退役载荷落盘（供宿主侧断言 recordSha 缺省口径）
+    printf '%s' "$payload" > "$ROOT/.last-retire-payload.json"
     reason="$(printf '%s' "$payload" | jq -r '.reason // empty')"
     if [[ -z "$reason" ]]; then
       printf 'END\terror\t2\tretire 需要 reason（必填）\n'
@@ -362,6 +425,15 @@ lock_release_all
 if (( rc == 0 )); then pass "T8 verify 生命周期：全绿 → 0"; else fail "T8 verify 全绿" "期望 0 实际 $rc"; fi
 if [[ -f "$MINI2/apps/e2e/.registry.json" ]]; then pass "T8b verify：注册表已重建"; else fail "T8b 注册表" "文件不在"; fi
 
+# T9b（review2 P13）：引擎 rc=0 但缺 END 终值行 → fail-closed exit 4（不得判全绿）
+touch "$MINI2/apps/e2e/.no-end"
+rc=0
+e2e_verify_lifecycle || rc=$?
+lock_release_all
+if (( rc == 4 )); then pass "T9b verify：引擎 rc=0 但缺 END → exit 4（协议截断 fail-closed）"; else fail "T9b 缺 END" "期望 4 实际 $rc"; fi
+grep -q 'END' "$SANDBOX/t9b.err" 2>/dev/null || true
+rm -f "$MINI2/apps/e2e/.no-end"
+
 # T9: verify 违规（graduated 缺用例）→ 7 + 类别
 printf '{"schemaVersion":1,"id":"DEF-0002","title":"t","summary":"s","status":"graduated","engine":"agent-session","layer":"api","discoveredAt":"2026-11-29T00:00:00Z","discoveredBy":"a","charter":"c","suspectedArea":"x","severity":"low","reproducibility":{"kind":"pure","replayCommand":"node apps/e2e/replay/DEF-0002.mjs","gate":{"attempts":1,"keySpaces":["r"],"allFailed":true}},"evidence":[],"sanitized":true,"graduation":{"at":"x","by":"x","specPath":"tests/repro/def-0002.spec.ts","mode":"expected-fail","verifiedRun":{"expect":"fail","outcome":"fail","at":"x"},"failureSignature":{"errorClass":"assertion","assertionId":"a1","semanticMarkers":[{"key":"k","value":"v"}]},"confirmation":{"at":"x","by":"x","evidenceSnapshot":"x","token":{"verifyRunId":"g","evidenceHash":"a","sourceTreeHash":"b","appImageDigest":"c","executorImageDigest":"d","migrationVersion":"e"}}}}\n' > "$MINI2/apps/e2e/defects/DEF-0002.json"
 printf 'process.exit(0)\n' > "$MINI2/apps/e2e/replay/DEF-0002.mjs"
@@ -402,7 +474,21 @@ cmd_e2e_renumber || rc=$?
 lock_release_all
 if (( rc == 0 )); then pass "T14 renumber：合法 → 0"; else fail "T14 renumber" "期望 0 实际 $rc"; fi
 
-# T15: verify --diff-base 不可解析 → 2（函数级）
+# T16b（review2 P11）：退役载荷的 recordSha 在**记录文件缺失时省略该键**
+# （旧的传空串撞 zod min(1) → exit 2「载荷形态不符」，正确语义是 exit 10「缺陷不存在」）
+rm -f "$MINI2/apps/e2e/.last-retire-payload.json"
+rc=0
+(cmd_e2e_retire DEF-9999 --reason "未知 ID 演练") 2>/dev/null || rc=$?
+if (( rc == 10 )); then pass "T16b retire：未知 ID → 10（不是载荷形态 2）"; else fail "T16b retire 未知 ID" "期望 10 实际 $rc"; fi
+if [[ -f "$MINI2/apps/e2e/.last-retire-payload.json" ]] \
+  && jq -e 'has("recordSha") | not' "$MINI2/apps/e2e/.last-retire-payload.json" >/dev/null 2>&1; then
+  pass "T16b retire 载荷：记录缺失时省略 recordSha 键（不得空串撞 min(1)）"
+else
+  fail "T16b retire 载荷" "载荷=$(cat "$MINI2/apps/e2e/.last-retire-payload.json" 2>/dev/null)"
+fi
+rm -f "$MINI2/apps/e2e/.last-retire-payload.json"
+
+# T17: verify --diff-base 不可解析 → 2（函数级）
 REPO_ROOT="$MINI2"
 git -C "$MINI2" init -q 2>/dev/null || true
 rc=0

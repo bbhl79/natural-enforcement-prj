@@ -201,14 +201,14 @@ cmd_e2e_report() { # e2e report --finding <file> [--from-results <results.json>]
   local ref="${DEVENV_E2E_NUMBER_REMOTE_REF:-dev}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --finding) finding_file="${2:?--finding 需要值}"; shift 2 ;;
-      --from-results) from_results="${2:?--from-results 需要值}"; shift 2 ;;
-      --property) property="${2:?--property 需要值}"; shift 2 ;;
-      --attempts) attempts="${2:?--attempts 需要值}"; shift 2 ;;
-      --run-id) base="${2:?--run-id 需要值}"; shift 2 ;;
-      --by) by="${2:?--by 需要值}"; shift 2 ;;
+      --finding) [[ $# -ge 2 ]] || die 2 "--finding 需要值"; finding_file="$2"; shift 2 ;;
+      --from-results) [[ $# -ge 2 ]] || die 2 "--from-results 需要值"; from_results="$2"; shift 2 ;;
+      --property) [[ $# -ge 2 ]] || die 2 "--property 需要值"; property="$2"; shift 2 ;;
+      --attempts) [[ $# -ge 2 ]] || die 2 "--attempts 需要值"; attempts="$2"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; base="$2"; shift 2 ;;
+      --by) [[ $# -ge 2 ]] || die 2 "--by 需要值"; by="$2"; shift 2 ;;
       --remote) remote=1; shift ;;
-      --remote-ref) ref="${2:?--remote-ref 需要值}"; shift 2 ;;
+      --remote-ref) [[ $# -ge 2 ]] || die 2 "--remote-ref 需要值"; ref="$2"; shift 2 ;;
       *) die 2 "未知参数：$1（用法：e2e report --finding <file.json> [--from-results <results.json>] [--attempts N]）" ;;
     esac
   done
@@ -359,19 +359,29 @@ cmd_e2e_report() { # e2e report --finding <file> [--from-results <results.json>]
     infrastructureSeen="$([[ $infra_seen == 1 ]] && printf true || printf false)"
 
   # 6) 登记（生命周期写锁临界区；门禁不过 → 8 零落盘）
+  # 产物导出失败 = **登记前置不成立**（review2 P8）：任一轮的必需证据（replay.out/
+  # replay.json/run.json/日志）没导出 → 门禁证据不可核验 → 不得登记。旧口径只置
+  # export_failed=1 并 WARN，登记照走、终值 registered=true、exit 0（bot 实测
+  # 第 2/3 轮导出失败仍登记成功）。现在：零登记（缺陷记录/脚本零落盘）+ 非零退出。
   local reg_payload reg_rc=0 measured_at
   measured_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  reg_payload="$(mktemp)" || { rm -f "$rounds_file"; die 4 "无法创建登记载荷临时文件"; }
-  jq -cn --argjson finding "$E2E_REPORT_FINDING" --arg id "$id" --argjson rounds "$rounds" \
-    --arg measuredAt "$measured_at" --arg scriptSha256 "$script_sha" --arg rmax "$rmax" --arg by "$by" \
-    '{finding:($finding + (if ($finding.discoveredBy // "") == "" then {discoveredBy:$by} else {} end)
-                          + (if ($finding.discoveredAt // "") == "" then {discoveredAt:$measuredAt} else {} end)),
-      id:$id,remoteMax:($rmax|tonumber),
-      gate:{rounds:$rounds,measuredAt:$measuredAt,scriptSha256:$scriptSha256}}' \
-    > "$reg_payload" || { rm -f "$rounds_file" "$reg_payload"; die 4 "登记载荷装配失败"; }
-  ev step.started target="report register" defect="$id"
-  e2e_report_register "$reg_payload" || reg_rc=$?
-  rm -f "$reg_payload"
+  if (( export_failed != 0 )); then
+    reg_rc=4
+    E2E_REPORT_REFUSAL="门禁产物导出失败（至少一轮）——登记前置不成立：零登记（缺陷记录/脚本零落盘）"
+    ev step.completed target="report register" defect="$id" verdict="refused" exitCode=4
+  else
+    reg_payload="$(mktemp)" || { rm -f "$rounds_file"; die 4 "无法创建登记载荷临时文件"; }
+    jq -cn --argjson finding "$E2E_REPORT_FINDING" --arg id "$id" --argjson rounds "$rounds" \
+      --arg measuredAt "$measured_at" --arg scriptSha256 "$script_sha" --arg rmax "$rmax" --arg by "$by" \
+      '{finding:($finding + (if ($finding.discoveredBy // "") == "" then {discoveredBy:$by} else {} end)
+                            + (if ($finding.discoveredAt // "") == "" then {discoveredAt:$measuredAt} else {} end)),
+        id:$id,remoteMax:($rmax|tonumber),
+        gate:{rounds:$rounds,measuredAt:$measuredAt,scriptSha256:$scriptSha256}}' \
+      > "$reg_payload" || { rm -f "$rounds_file" "$reg_payload"; die 4 "登记载荷装配失败"; }
+    ev step.started target="report register" defect="$id"
+    e2e_report_register "$reg_payload" || reg_rc=$?
+    rm -f "$reg_payload"
+  fi
 
   local gate_json="null"
   if [[ -n "$E2E_REPORT_VERDICT" ]]; then gate_json="$E2E_REPORT_VERDICT"; fi
@@ -393,8 +403,8 @@ cmd_e2e_report() { # e2e report --finding <file> [--from-results <results.json>]
       hint="$E2E_REPORT_REFUSAL"
     fi
   fi
-  if (( export_failed == 1 )) && (( reg_rc == 0 )); then
-    note "WARN: 部分轮次产物导出失败——记录已登记，但证据 URI 可能不可解析（核对 .artifacts/e2e/）"
+  if (( export_failed == 1 )); then
+    note "门禁产物导出失败——登记前置不成立，**零登记**（缺陷记录/脚本零落盘）；修复导出（磁盘/容器卷）后重跑 devenv e2e report"
   fi
   rm -f "$rounds_file"
 

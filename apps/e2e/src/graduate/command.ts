@@ -23,7 +23,6 @@ import {
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
 import {
-  defectJsonRel,
   draftRel,
   loadTree,
   readIfExists,
@@ -44,7 +43,7 @@ import {
   transcribeDraft,
   transcribeMechanical,
 } from './transcribe.js'
-import { flat, refuseParseErrors, sha256 } from '../util.js'
+import { flat, recordBindingSha, refuseIdIntegrity, refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
 
 /** 状态机预检：只有 reported 可毕业；replay 脚本必须在场（前置不符 → 8） */
@@ -76,6 +75,8 @@ export function cmdGraduateTranscribe(args: string[], root: string, sink: OpSink
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${id}（defects/ 下无对应 JSON）`)
   const r = loaded.record
@@ -84,7 +85,9 @@ export function cmdGraduateTranscribe(args: string[], root: string, sink: OpSink
 
   const spec = specRel(id)
   const draft = draftRel(id)
-  const recordText = readIfExists(tree, defectJsonRel(id)) ?? ''
+  // 绑定哈希取**实际文件**（review2 P2(c)）；文件缺失 → 无从绑定（不得退化成 sha256("") 恒真）
+  const recordText = readIfExists(tree, loaded.file)
+  if (recordText === undefined) return end(sink, 'error', 10, `缺陷记录文件缺失：${loaded.file}`)
   const recordSha = sha256(recordText)
   const out = (s: string): void => sink.protocol(s)
   const specOccupied = tree.reproSpecs.has(id)
@@ -238,15 +241,18 @@ export function cmdGraduateCommit(sink: OpSink, readStdin: () => string, root: s
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(p.id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${p.id}`)
   const r = loaded.record
   const pre = precheck(r, tree, sink)
   if (pre !== null) return pre
   // 记录绑定：transcribe 与 commit 之间记录被改 → 拒绝要求重跑（#111 令牌六元组的轻量前身）
-  const currentSha = sha256(readIfExists(tree, defectJsonRel(p.id)) ?? '')
-  if (currentSha !== p.recordSha) {
-    return end(sink, 'error', 8, `缺陷记录在转写后被改动（sha256 不符）——重跑 graduate（证据须对应入库那份记录）`)
+  // 目标文件缺失 → 判不符（review2 P2(d)）
+  const currentSha = recordBindingSha(tree, loaded.file)
+  if (currentSha === null || currentSha !== p.recordSha) {
+    return end(sink, 'error', 8, `缺陷记录在转写后被改动或缺失（sha256 不符）——重跑 graduate（证据须对应入库那份记录）`)
   }
   if (tree.reproSpecs.has(p.id)) {
     return end(sink, 'error', 8, `正式用例位已被占用：${p.specRel}（毕业是唯一合法写入路径）`)
@@ -288,11 +294,11 @@ export function cmdGraduateCommit(sink: OpSink, readStdin: () => string, root: s
     ...(p.fixed ? { fix: { at: p.at, by: p.by } } : {}),
   }
   emit(sink, { op: 'W', path: p.specRel, content: finalContent })
-  emit(sink, { op: 'W', path: defectJsonRel(p.id), content: `${JSON.stringify(newRecord, null, 2)}\n` })
+  emit(sink, { op: 'W', path: loaded.file, content: `${JSON.stringify(newRecord, null, 2)}\n` })
   if (p.mode === 'promote') emit(sink, { op: 'D', path: p.draftRel })
   const withNew: DefectTree = {
     ...tree,
-    defects: new Map([...tree.defects, [p.id, { file: defectJsonRel(p.id), record: newRecord }]]),
+    defects: new Map([...tree.defects, [p.id, { file: loaded.file, record: newRecord }]]),
   }
   emit(sink, { op: 'W', path: REGISTRY_FILE, content: rebuildRegistry(withNew) })
   human(sink, `毕业落账：${p.id} → ${newRecord.status}（${graduation.mode}），用例 ${p.specRel}`)
@@ -366,6 +372,8 @@ export function cmdGraduateConfirm(sink: OpSink, readStdin: () => string, root: 
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(p.id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${p.id}`)
   const r = loaded.record
@@ -373,9 +381,9 @@ export function cmdGraduateConfirm(sink: OpSink, readStdin: () => string, root: 
   if (pre !== null) return pre
 
   // 记录绑定：第一段后记录被改 → 拒绝要求重跑
-  const currentSha = sha256(readIfExists(tree, defectJsonRel(p.id)) ?? '')
-  if (currentSha !== p.proposal.recordSha) {
-    return end(sink, 'error', 8, '缺陷记录在第一段后被改动（sha256 不符）——重跑 graduate（证据须对应入库那份记录）')
+  const currentSha = recordBindingSha(tree, loaded.file)
+  if (currentSha === null || currentSha !== p.proposal.recordSha) {
+    return end(sink, 'error', 8, '缺陷记录在第一段后被改动或缺失（sha256 不符）——重跑 graduate（证据须对应入库那份记录）')
   }
   // 呈现令牌须为第一段签发的那份（防换令牌绕过提案绑定）
   if (p.proposal.token !== p.confirm) {
@@ -463,11 +471,11 @@ export function cmdGraduateConfirm(sink: OpSink, readStdin: () => string, root: 
     ...(fixed ? { fix: { at: p.at, by: p.by } } : {}),
   }
   emit(sink, { op: 'W', path: spec, content: final })
-  emit(sink, { op: 'W', path: defectJsonRel(p.id), content: `${JSON.stringify(newRecord, null, 2)}\n` })
+  emit(sink, { op: 'W', path: loaded.file, content: `${JSON.stringify(newRecord, null, 2)}\n` })
   if (p.proposal.mode === 'promote') emit(sink, { op: 'D', path: draft })
   const withNew: DefectTree = {
     ...tree,
-    defects: new Map([...tree.defects, [p.id, { file: defectJsonRel(p.id), record: newRecord }]]),
+    defects: new Map([...tree.defects, [p.id, { file: loaded.file, record: newRecord }]]),
   }
   emit(sink, { op: 'W', path: REGISTRY_FILE, content: rebuildRegistry(withNew) })
   human(sink, `确认落账：${p.id} → ${newRecord.status}（${graduation.mode}），用例 ${spec}；确认者 ${p.by}，verify-run ${token.verifyRunId}`)

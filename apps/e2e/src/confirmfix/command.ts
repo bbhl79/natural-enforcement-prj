@@ -15,7 +15,7 @@
 import { FailureSignatureSchema, type DefectRecord } from '../defect/schema.js'
 import { emit, end, human, type OpSink } from '../ops.js'
 import { REGISTRY_FILE, rebuildRegistry } from '../registry.js'
-import { defectJsonRel, loadTree, readIfExists, specRel, type DefectTree } from '../tree.js'
+import { loadTree, readIfExists, specRel, type DefectTree } from '../tree.js'
 import {
   FAIL_LINE_PREFIX,
   countFailLines,
@@ -23,7 +23,7 @@ import {
   resolveTranscription,
   stripFailLine,
 } from '../graduate/transcribe.js'
-import { flat, refuseParseErrors, sha256 } from '../util.js'
+import { flat, recordBindingSha, refuseIdIntegrity, refuseParseErrors, sha256 } from '../util.js'
 import { z } from 'zod'
 
 /** 状态机预检：只有 graduated（预期失败在监控中）可确认修复 */
@@ -52,6 +52,9 @@ export function cmdConfirmFixPlan(args: string[], root: string, sink: OpSink): n
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）：按 id 寻址会写到别的文件
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${id}（defects/ 下无对应 JSON）`)
   const r = loaded.record
@@ -80,7 +83,10 @@ export function cmdConfirmFixPlan(args: string[], root: string, sink: OpSink): n
   const t = resolveTranscription(r)
   const method = t.kind === 'mechanical' ? t.request.method : ''
   const path = t.kind === 'mechanical' ? t.request.path : ''
-  const recordSha = sha256(readIfExists(tree, defectJsonRel(id)) ?? '')
+  // 绑定哈希取**实际文件**（review2 P2(c)）；文件缺失 → 无从绑定（不得退化成 sha256("") 恒真）
+  const recordText = readIfExists(tree, loaded.file)
+  if (recordText === undefined) return end(sink, 'error', 10, `缺陷记录文件缺失：${loaded.file}`)
+  const recordSha = sha256(recordText)
   const out = (s: string): void => sink.protocol(s)
   out(`SPEC_REL\t${spec}`)
   out(`ASSERTION_ID\t${expectedAssertionId(r, spec)}`)
@@ -137,14 +143,18 @@ export function cmdConfirmFixCommit(sink: OpSink, readStdin: () => string, root:
   const tree = loadTree(root)
   const refused = refuseParseErrors(tree, sink)
   if (refused !== null) return refused
+  // 编号绑定损坏即拒（review2 P2）
+  const idRefused = refuseIdIntegrity(tree, sink)
+  if (idRefused !== null) return idRefused
   const loaded = tree.defects.get(p.id)
   if (!loaded) return end(sink, 'error', 10, `缺陷不存在：${p.id}`)
   const r = loaded.record
   const pre = precheck(r, sink)
   if (pre !== null) return pre
-  const currentSha = sha256(readIfExists(tree, defectJsonRel(p.id)) ?? '')
-  if (currentSha !== p.recordSha) {
-    return end(sink, 'error', 8, '缺陷记录在计划后被改动（sha256 不符）——重跑 confirm-fix（证据须对应入库那份记录）')
+  // 记录绑定：计划与提交之间记录被改（或缺失）→ 拒绝（review2 P2(d)：缺失判不符，不得恒真）
+  const currentSha = recordBindingSha(tree, loaded.file)
+  if (currentSha === null || currentSha !== p.recordSha) {
+    return end(sink, 'error', 8, '缺陷记录在计划后被改动或缺失（sha256 不符）——重跑 confirm-fix（证据须对应入库那份记录）')
   }
   const spec = r.graduation?.specPath ?? specRel(p.id)
   if (p.specRel !== spec) {
@@ -172,10 +182,10 @@ export function cmdConfirmFixCommit(sink: OpSink, readStdin: () => string, root:
 
   const newRecord: DefectRecord = { ...r, status: 'fixed', fix: { at: p.at, by: p.by } }
   emit(sink, { op: 'W', path: spec, content: finalContent })
-  emit(sink, { op: 'W', path: defectJsonRel(p.id), content: `${JSON.stringify(newRecord, null, 2)}\n` })
+  emit(sink, { op: 'W', path: loaded.file, content: `${JSON.stringify(newRecord, null, 2)}\n` })
   const withNew: DefectTree = {
     ...tree,
-    defects: new Map([...tree.defects, [p.id, { file: defectJsonRel(p.id), record: newRecord }]]),
+    defects: new Map([...tree.defects, [p.id, { file: loaded.file, record: newRecord }]]),
   }
   emit(sink, { op: 'W', path: REGISTRY_FILE, content: rebuildRegistry(withNew) })
   human(sink, `修复确认落账：${p.id} → fixed（预期失败注解已摘除，用例进入常绿回归）`)

@@ -95,10 +95,16 @@ export function cmdRenumber(args: string[], root: string, sink: OpSink): number 
       continue
     }
     changed++
-    // 内容改写：oldId（文件名锚）与 record.id（若失配）都替换为 newId
+    // 内容改写：oldId（文件名锚）与 record.id（若失配）都替换为 newId；
+    // **小写形态同样改写**（review2 P4）：用例文件名/def-NNNN.spec.ts、记录的
+    // graduation.specPath、失败签名 assertionId 的 file 分量都是小写路径段——
+    // 只改大写会让 specPath 指向旧名（判定器按 specPath 归属 → 签名永不匹配 +
+    // missingCases 永久假红，而 verify 还绿着）。
     const rewrite = (content: string): string => {
       let out = content.split(e.oldId).join(newId)
       if (e.record.id !== e.oldId) out = out.split(e.record.id).join(newId)
+      out = out.split(e.oldId.toLowerCase()).join(newId.toLowerCase())
+      if (e.record.id !== e.oldId) out = out.split(e.record.id.toLowerCase()).join(newId.toLowerCase())
       return out
     }
 
@@ -151,6 +157,9 @@ export function cmdRenumber(args: string[], root: string, sink: OpSink): number 
     ...tree,
     defects: renumbered,
     defectFiles: [...renumbered.keys()].map((id) => `${id}.json`).sort(),
+    // 重排后的树是**自洽**的：编号与文件名一一对应（review2 P2 的绑定规则）
+    idMismatches: [],
+    duplicateIds: [],
     reproSpecs: newReproSpecs,
     draftSpecs: newDraftSpecs,
     replayScripts: newReplayScripts,

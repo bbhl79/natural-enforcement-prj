@@ -277,6 +277,15 @@ e2e_connect_infra() {
 }
 
 e2e_disconnect_infra() {
+  # 网络名守卫（review2 P9）：只拆 per-run 派生网络（${PROJECT_NAME}-e2e-<rid>-net）。
+  # 登记册 .network 被篡改成开发栈网络名时，旧实现会拿全局 PROJECT_NAME 找到开发栈
+  # db/redis/rustfs 并 `network disconnect -f` ——开发栈直接下线（违 COMMANDS.md §12
+  # 「开发资源永不进候选集」）。派生名不符 → 只 WARN，绝不碰开发栈网络。
+  local expect="${PROJECT_NAME}-e2e-${E2E_RUN_ID}-net"
+  if [[ -z "$E2E_RUN_ID" || "$E2E_NETWORK" != "$expect" ]]; then
+    warn "跳过网络拆除（网络名非 per-run 派生名：${E2E_NETWORK:-空} ≠ ${expect}）——绝不触碰开发栈网络"
+    return 0
+  fi
   local s c
   for s in db redis rustfs; do
     c="$(svc_container_id "$s")"
@@ -467,8 +476,8 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   local rid="" charter=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --run-id) rid="${2:?--run-id 需要值}"; shift 2 ;;
-      --charter) charter="${2:?--charter 需要值}"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; rid="$2"; shift 2 ;;
+      --charter) [[ $# -ge 2 ]] || die 2 "--charter 需要值"; charter="$2"; shift 2 ;;
       *) die 2 "未知参数：$1（用法：explore [--run-id ID] [--charter <issue#>]）" ;;
     esac
   done
@@ -628,8 +637,8 @@ cmd_e2e_logs() { # 观察 per-run 容器日志（透传；JSON 时原始流走 s
   local rid="" svc="api" follow=0 tail=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --run-id) rid="${2:?--run-id 需要值}"; shift 2 ;;
-      --tail) tail="${2:?--tail 需要值}"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; rid="$2"; shift 2 ;;
+      --tail) [[ $# -ge 2 ]] || die 2 "--tail 需要值"; tail="$2"; shift 2 ;;
       -f|--follow) follow=1; shift ;;
       -*) die 2 "未知参数：$1（用法：e2e logs --run-id ID [api|worker|web] [-f] [--tail N]）" ;;
       *) svc="$1"; shift ;;

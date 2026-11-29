@@ -116,8 +116,8 @@ cmd_e2e_replay() { # e2e replay <DEF-NNNN> [--attempts N] [--run-id BASE]
   local id="" attempts="" base=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --attempts) attempts="${2:?--attempts 需要值}"; shift 2 ;;
-      --run-id) base="${2:?--run-id 需要值}"; shift 2 ;;
+      --attempts) [[ $# -ge 2 ]] || die 2 "--attempts 需要值"; attempts="$2"; shift 2 ;;
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; base="$2"; shift 2 ;;
       -*) die 2 "未知参数：$1（用法：e2e replay <DEF-NNNN> [--attempts N] [--run-id BASE]）" ;;
       *)
         [[ -z "$id" ]] || die 2 "多余参数：$1（用法：e2e replay <DEF-NNNN> [--attempts N]）"

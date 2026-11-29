@@ -122,15 +122,25 @@ e2e_lifecycle_data() { # <opsfile> → 查询数据行（非协议行；查询�
 }
 
 # --- op 路径守卫：只允许 apps/e2e 内相对路径（协议不可写工作树之外）-----------
+# 分量切分**禁 glob**（review2 P12）：`for seg in $p` 未加引号时，路径里的 * / ?
+# 会被当作通配符展开（展开结果与路径分量无关），使 ".." 分量检查与符号链接分量
+# 检查双双失效——含通配符的路径可绕出 apps/e2e。set -f 关掉 pathname expansion，
+# 只保留按 IFS 的切分（bash 3.2 兼容，不用 read -a 以免空分量差异）。
 e2e_ops_path_check() { # <relpath> → 0 合法 / 1 越界
   local p="$1" seg
   [[ -n "$p" ]] || return 1
   [[ "$p" != /* ]] || return 1
   case "$p" in *$'\t'*|*$'\n'*|*$'\r'*) return 1 ;; esac
+  # 通配符字符一律拒绝（review2 P12）：路径里的 * / ? 会让「按分量」的守卫在
+  # **另一个路径**上做检查（glob 展开后的匹配集 ≠ 字面路径），符号链接分量检查
+  # 因此不成立于真正被写入的那条路径。
+  case "$p" in *[\*\?\[\]]*) return 1 ;; esac
   local IFS='/'
+  set -f
   for seg in $p; do
-    [[ "$seg" != ".." ]] || return 1
+    [[ "$seg" != ".." ]] || { set +f; return 1; }
   done
+  set +f
   return 0
 }
 
@@ -138,11 +148,48 @@ e2e_ops_path_check() { # <relpath> → 0 合法 / 1 越界
 e2e_ops_path_symlink_check() { # <relpath> → 0 安全 / 1 有符号链接分量
   local rel="$1" acc="$E2E_LIFECYCLE_DIR" seg
   local IFS='/'
+  set -f
   for seg in $rel; do
     [[ -n "$seg" && "$seg" != "." ]] || continue
     acc="$acc/$seg"
-    [[ ! -L "$acc" ]] || return 1
+    [[ ! -L "$acc" ]] || { set +f; return 1; }
   done
+  set +f
+  return 0
+}
+
+# --- op 协议严格化前置（review2 P1）---------------------------------------------
+# 落账流的协议契约（W/D 行 … END 终值行）：END 必须**恰有一行**、必须是流的
+# **最后一条有效行**（其后不得再有 W/D 或任何数据行）、status 必须是 ok。
+# 缺 END（截断流——即便引擎 rc=0）/ 提前 END / END 后附加数据 / 多 END 一律
+# **exit 4 且零落盘**：协议异常不得被当作成功落账（原型坑：截断流曾静默落盘）。
+# 校验下沉在 e2e_ops_apply 内（不依赖各调用方兜底）。
+e2e_ops_protocol_check() { # <opsfile> → 0 合法 / 4 协议异常（原因入 E2E_LIFECYCLE_REFUSAL）
+  local ops="$1"
+  local stats ends endline lastline rest
+  stats="$(awk -F'\t' '
+    { if ($0 ~ /^[[:space:]]*$/) next
+      last = NR
+      if ($1 == "END") { endline = NR; ends++ }
+    }
+    END { printf "%d %d %d\n", ends+0, endline+0, last+0 }
+  ' "$ops")"
+  ends="${stats%% *}"
+  rest="${stats#* }"
+  endline="${rest%% *}"
+  lastline="${rest##* }"
+  if (( ends == 0 )); then
+    E2E_LIFECYCLE_REFUSAL="op 协议异常：落账流缺 END 终值行（截断流）——工作区零改动"
+    return 4
+  fi
+  if (( ends > 1 )); then
+    E2E_LIFECYCLE_REFUSAL="op 协议异常：落账流含 ${ends} 行 END 终值（必须恰有一行）——工作区零改动"
+    return 4
+  fi
+  if (( endline != lastline )); then
+    E2E_LIFECYCLE_REFUSAL="op 协议异常：END 终值行之后仍有数据行（END 必须是最后一条有效行）——工作区零改动"
+    return 4
+  fi
   return 0
 }
 
@@ -152,12 +199,17 @@ e2e_ops_path_symlink_check() { # <relpath> → 0 安全 / 1 有符号链接分�
 # 真跑（e2e_verdict_verify_run），**不经本函数**。落账 op（commit/confirm）从不含
 # V 行——本路径曾是 #106 一段式设计的死代码（判定弱于 judgeVerifyRun：空转可伪过），
 # 故删除；V 行出现在落账流是协议异常，fail-closed 拒绝（exit 4 零落盘）。
+#
+# 原子性口径（review2 P6）：**全量暂存 → 统一切换**——所有载荷先解码到暂存区、
+# 所有既有目标先备份（预检全过才动工作树），落位用同目录临时文件 + rename
+# （原子替换）；中途失败按记录回滚并**逐字节校验**，还原不完整时明确报错
+# （「还原不完整，请人工核对」）并保留备份与操作日志供人工恢复——
+# **禁止把失败宣称成成功**（原型坑：`cp || true` 静默失败仍输出「已全量还原」）。
 e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_LIFECYCLE_REFUSAL）
   local ops="$1"
   E2E_LIFECYCLE_REFUSAL=""
-  local vline endline
+  local vline
   vline="$(awk -F'\t' '$1=="V"{print; exit}' "$ops")"
-  endline="$(e2e_lifecycle_ops_end "$ops")"
 
   # 1) V 行在落账流属协议异常（真跑由编排层驱动，不经 op 应用）→ fail-closed
   if [[ -n "$vline" ]]; then
@@ -165,16 +217,28 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     return 4
   fi
 
-  # 2) END error → 透传引擎声明的退出码，零落盘
-  if [[ -n "$endline" ]]; then
-    local _t status code msg
-    IFS=$'\t' read -r _t status code msg <<<"$endline"
-    if [[ "$status" != "ok" ]]; then
-      E2E_LIFECYCLE_REFUSAL="${msg:-生命周期引擎拒绝（无消息）}"
-      # 引擎声明 error 却给 0 码属协议异常：不得静默判成功，按前置条件不合法收口
-      if [[ ! "$code" =~ ^[0-9]+$ ]] || (( code == 0 )); then code=8; fi
-      return "$code"
-    fi
+  # 2) 协议严格化前置（review2 P1）：END 恰一行 + END 为最后一条有效行
+  local prc=0
+  e2e_ops_protocol_check "$ops" || prc=$?
+  if (( prc != 0 )); then return "$prc"; fi
+
+  local endline
+  endline="$(awk -F'\t' '$1=="END"{print; exit}' "$ops")"
+  local endnf
+  endnf="$(printf '%s\n' "$endline" | awk -F'\t' '{print NF}')"
+  if (( endnf < 4 )); then
+    E2E_LIFECYCLE_REFUSAL="op 协议异常：END 终值行字段不全（END/status/code/message）——工作区零改动"
+    return 4
+  fi
+
+  # 3) END error → 透传引擎声明的退出码，零落盘
+  local _t status code msg
+  IFS=$'\t' read -r _t status code msg <<<"$endline"
+  if [[ "$status" != "ok" ]]; then
+    E2E_LIFECYCLE_REFUSAL="${msg:-生命周期引擎拒绝（无消息）}"
+    # 引擎声明 error 却给 0 码属协议异常：不得静默判成功，按前置条件不合法收口
+    if [[ ! "$code" =~ ^[0-9]+$ ]] || (( code == 0 )); then code=8; fi
+    return "$code"
   fi
 
   # 3) 收集 W/D：路径守卫 + 载荷预解码全部通过后才动工作树
@@ -201,25 +265,31 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     return 0
   fi
 
-  local stage backup
+  # 4) 全量暂存 → 统一切换（review2 P6）：**全部**预检通过后才动工作树；
+  #    落位用同目录临时文件 + rename（原子替换），中途失败按记录回滚并逐字节校验。
+  local stage opdir backup
   stage="$(mktemp -d)" || die 4 "无法创建 op 暂存目录"
-  backup="$(mktemp -d)" || { rm -rf "$stage"; die 4 "无法创建 op 备份目录"; }
+  local op_state="${DEVENV_STATE_DIR:-$REPO_ROOT/.devenv-state}/e2e-op"
+  mkdir -p "$op_state" 2>/dev/null || true
+  opdir="$(mktemp -d "$op_state/run.XXXXXX" 2>/dev/null)" || opdir="$(mktemp -d)" \
+    || { rm -rf "$stage"; die 4 "无法创建 op 备份目录"; }
+  backup="$opdir/backup"
 
-  # 预解码到暂存区（解码失败 = 零落盘）
+  # 4a) 预解码全部 W 载荷（解码失败 = 零落盘）
   local i rel
   for ((i = 0; i < n; i++)); do
     rel="${paths[$i]}"
     if [[ "${kinds[$i]}" == "W" ]]; then
-      mkdir -p "$stage/$(dirname "$rel")" 2>/dev/null || { rm -rf "$stage" "$backup"; E2E_LIFECYCLE_REFUSAL="op 暂存目录创建失败：$rel"; return 4; }
+      mkdir -p "$stage/$(dirname "$rel")" 2>/dev/null || { rm -rf "$stage" "$opdir"; E2E_LIFECYCLE_REFUSAL="op 暂存目录创建失败：$rel"; return 4; }
       if ! printf '%s' "${payloads[$i]}" | openssl base64 -d -A > "$stage/$rel" 2>/dev/null; then
-        rm -rf "$stage" "$backup"
+        rm -rf "$stage" "$opdir"
         E2E_LIFECYCLE_REFUSAL="op 载荷解码失败：$rel——工作区零改动"
         return 4
       fi
     fi
   done
 
-  # 备份既有目标（回滚依据）
+  # 4b) 备份全部既有目标（回滚依据；备份失败 = 零落盘）
   local -a existed=()
   local target
   for ((i = 0; i < n; i++)); do
@@ -227,7 +297,7 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     if [[ -e "$target" ]]; then
       existed+=("1")
       mkdir -p "$backup/$(dirname "$rel")" 2>/dev/null && cp -p "$target" "$backup/$rel" 2>/dev/null || {
-        rm -rf "$stage" "$backup"
+        rm -rf "$stage" "$opdir"
         E2E_LIFECYCLE_REFUSAL="op 备份失败：$rel——工作区零改动"
         return 4
       }
@@ -236,35 +306,60 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     fi
   done
 
-  # 应用；任一步失败 → 全量还原（不留半成品）
-  local applied=0
+  # 4c) 切换计划落盘（可恢复日志：失败时人工可据此还原）
+  {
+    printf 'op-run %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'backup-dir %s\n' "$opdir"
+    for ((i = 0; i < n; i++)); do
+      printf '%s %s existed=%s\n' "${kinds[$i]}" "${paths[$i]}" "${existed[$i]}"
+    done
+  } > "$opdir/ops.log" 2>/dev/null || true
+
+  # 5) 统一切换：逐文件 rename 落位（同目录临时文件 → rename 原子替换）
+  local applied=0 tmpfile
   for ((i = 0; i < n; i++)); do
     rel="${paths[$i]}"; target="$E2E_LIFECYCLE_DIR/$rel"
     local ok=0
     if [[ "${kinds[$i]}" == "W" ]]; then
-      if mkdir -p "$(dirname "$target")" 2>/dev/null && cp "$stage/$rel" "$target" 2>/dev/null; then ok=1; fi
+      tmpfile="$(dirname "$target")/.e2e-op.$$.tmp"
+      if mkdir -p "$(dirname "$target")" 2>/dev/null \
+        && cp "$stage/$rel" "$tmpfile" 2>/dev/null \
+        && mv -f "$tmpfile" "$target" 2>/dev/null; then
+        ok=1
+      else
+        rm -f "$tmpfile" 2>/dev/null || true
+      fi
     else
       rm -f "$target" 2>/dev/null && ok=1
     fi
     if (( ok == 0 )); then
-      # 回滚 0..i（含失败项）：既有文件还原，新建文件删除
-      local j r t
+      # 回滚 0..i（含失败项）：既有文件还原（**逐字节校验**），新建文件删除
+      local j r t restored=1
       for ((j = 0; j <= i; j++)); do
         r="${paths[$j]}"; t="$E2E_LIFECYCLE_DIR/$r"
         if [[ "${existed[$j]}" == "1" ]]; then
           mkdir -p "$(dirname "$t")" 2>/dev/null || true
-          cp -p "$backup/$r" "$t" 2>/dev/null || true
+          cp -p "$backup/$r" "$t" 2>/dev/null || restored=0
+          if [[ -f "$t" ]] && [[ "$(sha256sum "$t" 2>/dev/null | awk '{print $1}')" \
+            != "$(sha256sum "$backup/$r" 2>/dev/null | awk '{print $1}')" ]]; then
+            restored=0
+          fi
         else
-          rm -f "$t" 2>/dev/null || true
+          rm -f "$t" 2>/dev/null || restored=0
         fi
       done
-      rm -rf "$stage" "$backup"
-      E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——工作区已全量还原（原子性：不留半成品）"
+      rm -rf "$stage"
+      if (( restored == 1 )); then
+        rm -rf "$opdir"
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——工作区已全量还原（原子性：不留半成品）"
+      else
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——还原不完整，请人工核对（备份与操作日志：$opdir）"
+      fi
       return 4
     fi
     applied=$((applied + 1))
   done
-  rm -rf "$stage" "$backup"
+  rm -rf "$stage" "$opdir"
   note "生命周期落账：${applied} 项文件操作已原子应用到 apps/e2e/"
   return 0
 }
@@ -464,7 +559,7 @@ cmd_e2e_defect_next_id() { # 取号：本地 max+1；--remote 叠读远端已有
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --remote) remote=1; shift ;;
-      --remote-ref) ref="${2:?--remote-ref 需要值}"; shift 2 ;;
+      --remote-ref) [[ $# -ge 2 ]] || die 2 "--remote-ref 需要值"; ref="$2"; shift 2 ;;
       *) die 2 "未知参数：$1（用法：e2e defect next-id [--remote] [--remote-ref REF]）" ;;
     esac
   done
