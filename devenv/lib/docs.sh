@@ -56,7 +56,11 @@ _docs_manual_row_errors() { # <COMMANDS.md>
         in_table = 1
         next
       }
-      if (in_table && n >= 5) {
+      if (in_table) {
+        if (n < 5) {
+          printf "line %d: 命令表列数不足/缺退出码列：%s\n", NR, line
+          next
+        }
         if (cells[2] ~ /^[[:space:]]*:?-+:?[[:space:]]*$/) next
         action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4])
         if (action == "" || command == "" || exits == "")

@@ -370,7 +370,22 @@ mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
 expect_docs_fail empty-command-exit '命令表行字段非法'
 
-# T19：反向退出码范围 23–20 → 4 + docs。
+# T19：删除整个退出码列（两列 malformed row）→ 仍必须拒绝。
+restore_fixture
+awk -F '|' '
+  /一键体检/ { print "|" $2 "|" $3 "|"; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+awk '
+  /^  doctor[[:space:]]/ { next }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail missing-exit-column '命令表列数不足/缺退出码列'
+
+# T20：反向退出码范围 23–20 → 4 + docs。
 restore_fixture
 awk '
   /^\| 探索任务书五要素校验/ { sub(/20–23/, "23–20") }
