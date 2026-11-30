@@ -50,7 +50,24 @@ ev() { # JSONL 事件（仅 --json 时输出到 stdout）：ev <name> [k=v]...
 final() { # 终值（仅 --json 时输出单 JSON）：final <status> <exitCode> [k=v...]
   local status="$1" exit_code="$2"; shift 2
   (( JSON )) || return 0
-  printf '{"command":"%s","status":"%s","exitCode":%s%s}\n' "$CMD" "$status" "$exit_code" "$(json_pairs "$@")"
+  local -a pairs=("$@")
+  # verify 的机器契约固定为六阶段字段；快照/构建等提前失败也补 not-run，
+  # 避免消费方把「未运行」误判为「字段缺失」。
+  if [[ "$CMD" == "verify" ]]; then
+    local key kv found
+    for key in docs lint typecheck test_unit lifecycle diff; do
+      found=0
+      for kv in ${pairs[@]+"${pairs[@]}"}; do
+        [[ "${kv%%=*}" == "$key" ]] && found=1
+      done
+      if (( ! found )); then
+        if [[ "$key" == "docs" ]]; then pairs+=("docs=${VERIFY_DOCS_STATUS:-not-run}")
+        else pairs+=("$key=not-run")
+        fi
+      fi
+    done
+  fi
+  printf '{"command":"%s","status":"%s","exitCode":%s%s}\n' "$CMD" "$status" "$exit_code" "$(json_pairs ${pairs[@]+"${pairs[@]}"})"
 }
 
 # 透传命令（exec/shell/logs）统一包装（Spec §4 第 2 类，#62）：

@@ -11,7 +11,9 @@ compose）；命令面权威文档：`devenv/COMMANDS.md`（命令表 / 退出�
   经 `devenv web` opt-in）；调试一律 `devenv exec/shell/logs`；
 - 引擎端点解析与 DB 镜像覆盖规则见 `devenv/COMMANDS.md`。
 
-开工自检：`./devenv/devenv doctor`（退出码即可开工与否）。
+开工自检：`./devenv/devenv doctor`（退出码即可开工与否）。worktree 配置分类与手工
+步骤见 `docs/agents/worktree-guide.md` + `.worktreeinclude`；会话首尾协议见
+`docs/agents/session-protocol.md`（仅文档化，不做命令）。
 
 ## 运行证据与产物（强制）
 
@@ -38,7 +40,8 @@ compose）；命令面权威文档：`devenv/COMMANDS.md`（命令表 / 退出�
 
 ### Issue tracker
 
-Issues 和 specs 以 GitHub Issues 形式跟踪，使用 gh CLI。见 `docs/agents/issue-tracker.md`。
+Issues 和 specs 以 GitHub Issues 形式跟踪，使用 gh CLI；issue tracker 是工作状态与
+验收结论的状态事实源。见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 
@@ -47,6 +50,7 @@ Issues 和 specs 以 GitHub Issues 形式跟踪，使用 gh CLI。见 `docs/agen
 ### Domain docs
 
 Single-context 布局：根目录 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
+嵌套目录需要额外规则时，在该目录放置 `AGENTS.md`；根入口只保留指针，不复制规则。
 
 ### 供应链门禁
 
