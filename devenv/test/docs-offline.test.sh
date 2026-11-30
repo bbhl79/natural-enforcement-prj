@@ -338,7 +338,39 @@ awk -F '|' '
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 expect_docs_fail empty-action '空白 Command/Action/退出码'
 
-# T17：反向退出码范围 23–20 → 4 + docs。
+# T17：Command 置空且同步删除帮助形态 → 仍必须拒绝。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /一键体检/ { $3 = " "; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+awk '
+  /^  doctor[[:space:]]/ { next }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail empty-command '命令表行字段非法'
+
+# T18：退出码置空且同步删除帮助形态 → 仍必须拒绝。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /一键体检/ { $4 = " "; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+awk '
+  /^  doctor[[:space:]]/ { next }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail empty-command-exit '命令表行字段非法'
+
+# T19：反向退出码范围 23–20 → 4 + docs。
 restore_fixture
 awk '
   /^\| 探索任务书五要素校验/ { sub(/20–23/, "23–20") }
@@ -346,6 +378,24 @@ awk '
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 expect_docs_fail reverse-range '非法范围'
+
+# T20：缺左端点范围 –23 → 4 + docs。
+restore_fixture
+awk '
+  /^\| 探索任务书五要素校验/ { sub(/20–23/, "–23") }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail missing-range-left '非法范围'
+
+# T21：verify 阶段成功值 ok 被替换 → 4 + docs。
+restore_fixture
+awk '
+  /`ok`，失败为/ { sub(/`ok`，失败为/, "`passed`，失败为") }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail verify-ok-drift '缺字段：`ok`，失败为'
 
 # T13：lint 失败 → 4，后续阶段 not-run。
 restore_fixture

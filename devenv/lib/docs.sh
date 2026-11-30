@@ -44,6 +44,34 @@ _docs_manual_commands() { # <COMMANDS.md>
   ' "$1"
 }
 
+# 命令表逐行结构校验：三列必须在反引号/数字过滤前独立存在且非空白。
+_docs_manual_row_errors() { # <COMMANDS.md>
+  awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    /^\|/ {
+      line = $0
+      gsub(/\\\|/, "@@PIPE@@", line)
+      n = split(line, cells, "|")
+      if (cells[2] ~ /Action/ && cells[3] ~ /Command/ && cells[4] ~ /退出码/) {
+        in_table = 1
+        next
+      }
+      if (in_table && n >= 5) {
+        if (cells[2] ~ /^[[:space:]]*:?-+:?[[:space:]]*$/) next
+        action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4])
+        if (action == "" || command == "" || exits == "")
+          printf "line %d: blank Action/Command/退出码（action=%s command=%s exits=%s）\n", NR, action, command, exits
+        else if (command !~ /`devenv[[:space:]]/)
+          printf "line %d: Command 缺 devenv 命令：%s\n", NR, command
+        else if (exits !~ /[0-9]/)
+          printf "line %d: 退出码字段无数字：%s\n", NR, exits
+      }
+      next
+    }
+    { in_table = 0 }
+  ' "$1"
+}
+
 # 从手册命令表提取同源机器字段：raw command <TAB> Action <TAB> exit cell。
 # devenv --help 尾部由这些字段生成，避免自然语言帮助与权威表各自漂移。
 _docs_manual_field_records() { # <COMMANDS.md>
@@ -238,6 +266,8 @@ _docs_codes_in_text() {
     {
       s = $0
       while (match(s, /[0-9]+/)) {
+        prefix = substr(s, 1, RSTART - 1)
+        if (prefix ~ /[–-]$/) invalid(s)
         first = substr(s, RSTART, RLENGTH) + 0
         rest = substr(s, RSTART + RLENGTH)
         if (match(rest, /^[–-][0-9]+/)) {
@@ -263,6 +293,13 @@ docs_check() { # <help-file>
   DOCS_VIOLATIONS=""
   DOCS_CATEGORIES=""
   tmp="$(mktemp -d /tmp/devenv-docs-check.XXXXXX)" || return 4
+
+  # 0) 命令表逐行结构必须先合法；空白字段不能被后续抽取静默跳过。
+  _docs_manual_row_errors "$root/devenv/COMMANDS.md" > "$tmp/manual-row-errors"
+  while IFS= read -r row_error; do
+    [[ -n "$row_error" ]] || continue
+    _docs_add_violation "命令表行字段非法：${row_error}"
+  done < "$tmp/manual-row-errors"
 
   # 1) 命令路径、位置参数与选项必填/可选字段级一致性。
   _docs_manual_commands "$root/devenv/COMMANDS.md" > "$tmp/manual.raw"
@@ -416,6 +453,7 @@ docs_check() { # <help-file>
     '`not-run`' \
     '`skipped`' \
     '`fail(<code>)`' \
+    '`ok`，失败为' \
     'JSON/JSONL' \
     'stdout' \
     'stderr' \
