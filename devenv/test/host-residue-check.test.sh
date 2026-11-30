@@ -102,6 +102,12 @@ run_checker "$H" "$H/ws"
 expect_rc "npx 缓存 → 1" 1
 
 H="$(new_home)"; CLEANUPS+=("$H")
+mkdir -p "$H/.npm/_npx/deadbeef/node_modules/@nestjs/core"
+echo '{}' > "$H/.npm/_npx/deadbeef/node_modules/@nestjs/core/package.json"
+run_checker "$H" "$H/ws"
+expect_rc "npx 缓存（scoped）→ 1" 1
+
+H="$(new_home)"; CLEANUPS+=("$H")
 mkdir -p "$H/global-roots/zod"
 echo '{"name":"zod"}' > "$H/global-roots/zod/package.json"
 run_checker "$H" "$H/ws"
@@ -134,6 +140,21 @@ chmod 000 "$H/global-roots"
 run_checker "$H" "$H/ws"
 expect_rc "R2 全局根不可读 → 2" 2
 chmod 755 "$H/global-roots"
+
+# --- R2b：嵌套目录不可读（glob 静默跳过假绿回归；评审第二轮发现） ---------------
+H="$(new_home)"; CLEANUPS+=("$H")
+mkdir -p "$H/.npm/_npx/deadbeef/node_modules/@types/node"
+chmod 000 "$H/.npm/_npx/deadbeef/node_modules"
+run_checker "$H" "$H/ws"
+expect_rc "R2b npx node_modules 嵌套不可读 → 2" 2
+chmod 755 "$H/.npm/_npx/deadbeef/node_modules"
+
+H="$(new_home)"; CLEANUPS+=("$H")
+mkdir -p "$H/global-roots/@types/node"
+chmod 000 "$H/global-roots/@types"
+run_checker "$H" "$H/ws"
+expect_rc "R2b 全局 @scope 嵌套不可读 → 2" 2
+chmod 755 "$H/global-roots/@types"
 
 # --- R3：大量命中不得因 SIGPIPE 假绿 ------------------------------------------
 H="$(new_home)"; CLEANUPS+=("$H")

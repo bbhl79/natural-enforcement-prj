@@ -213,19 +213,20 @@ fi
 
 # --- 4. npx 运行缓存（npm cache 的实质上延伸） --------------------------------
 # ~/.npm/_npx/<hash>/node_modules/<pkg> —— npx 临时环境缓存，同样能证明宿主
-# 曾联网安装过项目依赖。
+# 曾联网安装过项目依赖。枚举全程走 collect_find：hash/node_modules/@scope 任一
+# 嵌套层不可读，find 退出非零 → exit 2（glob 对不可读目录静默跳过，不得使用）。
 npx_cache="$HOME/.npm/_npx"
 if [[ -d "$npx_cache" ]]; then
   require_readable "npx-cache" "$npx_cache"
-  for entry in "$npx_cache"/*/node_modules/*; do
-    [[ -e "$entry" ]] || continue
+  collect_find "npx-cache" "$npx_cache" -mindepth 3 -maxdepth 3
+  for entry in ${COLLECTED[@]+"${COLLECTED[@]}"}; do
     base="$(basename "$entry")"
     if [[ "$base" == @* && -d "$entry" ]]; then
-      for sub in "$entry"/*; do
-        [[ -e "$sub" ]] || continue
+      collect_find "npx-cache($entry)" "$entry" -mindepth 1 -maxdepth 1
+      for sub in ${COLLECTED[@]+"${COLLECTED[@]}"}; do
         name="$base/$(basename "$sub")"
         for c in ${CATALOG_PKGS[@]+"${CATALOG_PKGS[@]}"}; do
-          [[ "$name" == "$c" ]] && report "npx-cache" "$entry/$(basename "$sub")"
+          [[ "$name" == "$c" ]] && report "npx-cache" "$sub"
         done
       done
     else
@@ -247,20 +248,20 @@ fi
 for groot in ${global_roots[@]+"${global_roots[@]}"}; do
   [[ -d "$groot" ]] || continue
   require_readable "global-node_modules" "$groot"
-  for entry in "$groot"/*; do
-    [[ -e "$entry" ]] || continue
+  collect_find "global-node_modules($groot)" "$groot" -mindepth 1 -maxdepth 1
+  for entry in ${COLLECTED[@]+"${COLLECTED[@]}"}; do
     base="$(basename "$entry")"
     if [[ "$base" == @* && -d "$entry" ]]; then
-      for sub in "$entry"/*; do
-        [[ -e "$sub" ]] || continue
+      collect_find "global-node_modules($entry)" "$entry" -mindepth 1 -maxdepth 1
+      for sub in ${COLLECTED[@]+"${COLLECTED[@]}"}; do
         name="$base/$(basename "$sub")"
         for c in ${CATALOG_PKGS[@]+"${CATALOG_PKGS[@]}"}; do
-          [[ "$name" == "$c" ]] && report "global-node_modules" "$groot/$name"
+          [[ "$name" == "$c" ]] && report "global-node_modules" "$sub"
         done
       done
     else
       for c in ${CATALOG_PKGS[@]+"${CATALOG_PKGS[@]}"}; do
-        [[ "$base" == "$c" ]] && report "global-node_modules" "$groot/$base"
+        [[ "$base" == "$c" ]] && report "global-node_modules" "$entry"
       done
     fi
   done
