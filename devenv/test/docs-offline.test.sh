@@ -232,7 +232,27 @@ mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
 expect_docs_fail optional-option-drift '--volumes:0:0'
 
-# T9：删除并发语义整节 → 4 + docs。
+# T9：多形态命令的可选改必填（graduate [--fixed] → --fixed）→ 4 + docs。
+restore_fixture
+awk '
+  /^  e2e graduate / { sub(/\[--fixed\]/, "--fixed") }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail multi-required-drift '--fixed:0:0'
+
+# T10：删除多形态命令的一个形态（branch-protection 基础形态）→ 4 + docs。
+restore_fixture
+awk '
+  /^  branch-protection[[:space:]]+Git 保护配置漂移核对/ { next }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail variant-deletion 'branch-protection pos=- opts=-'
+
+# T11：删除并发语义整节 → 4 + docs。
 restore_fixture
 awk '
   /^## 并发语义/ { skip = 1 }
@@ -256,6 +276,25 @@ awk '
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 expect_docs_fail output-schema-drift '输出协议/JSON schema 缺字段'
+
+# T13：只删除 verify 六阶段 schema → 4 + docs。
+restore_fixture
+awk '
+  /`verify` 终值始终含/ { skip = 1 }
+  skip && /人类可读进度/ { skip = 0 }
+  !skip { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail verify-schema-drift '输出协议/JSON schema 缺字段：`docs`'
+
+# T14：删除通用 status/exitCode schema → 4 + docs。
+restore_fixture
+awk '
+  /"command":"<cmd>"/ { sub(/"status"/, "\"state\"") }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail generic-schema-drift '输出协议/JSON schema 缺字段："command":"<cmd>","status":"ok|failed","exitCode":N'
 
 # T11：手册全局退出码行与帮助图例同时删除 → 空集拒绝。
 restore_fixture
@@ -288,6 +327,25 @@ awk '
 mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
 expect_docs_fail missing-exit-1 '逐命令退出码 1 未进入手册全局枚举'
+
+# T16：Action 置空（同源索引同步为空）→ 仍必须拒绝。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /一键体检/ { $2 = " "; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail empty-action '空白 Command/Action/退出码'
+
+# T17：反向退出码范围 23–20 → 4 + docs。
+restore_fixture
+awk '
+  /^\| 探索任务书五要素校验/ { sub(/20–23/, "23–20") }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail reverse-range '非法范围'
 
 # T13：lint 失败 → 4，后续阶段 not-run。
 restore_fixture
@@ -337,6 +395,8 @@ if [[ -f "$REPO_ROOT/docs/agents/worktree-guide.md" ]] \
   && grep -q '保证边界' "$REPO_ROOT/docs/agents/worktree-guide.md" \
   && grep -q '.worktreeinclude' "$REPO_ROOT/docs/agents/worktree-guide.md" \
   && grep -q './devenv/devenv branch-cleanup' "$REPO_ROOT/docs/agents/worktree-guide.md" \
+  && grep -q './devenv/devenv web --down' "$REPO_ROOT/docs/agents/worktree-guide.md" \
+  && grep -q 'cd <主工作树>' "$REPO_ROOT/docs/agents/worktree-guide.md" \
   && ! grep -Eq '^[[:space:]]*git (fetch origin|worktree remove|branch -d)' "$REPO_ROOT/docs/agents/worktree-guide.md"; then
   pass "T16b worktree 手工步骤安全且删除只走 branch-cleanup"
 else
@@ -347,7 +407,9 @@ fi
 if [[ -f "$REPO_ROOT/docs/agents/session-protocol.md" ]] \
   && grep -q 'doctor' "$REPO_ROOT/docs/agents/session-protocol.md" \
   && grep -q 'verify' "$REPO_ROOT/docs/agents/session-protocol.md" \
-  && grep -q '状态事实源' "$REPO_ROOT/docs/agents/issue-tracker.md"; then
+  && grep -q '状态事实源' "$REPO_ROOT/docs/agents/issue-tracker.md" \
+  && grep -q 'charter claim' "$REPO_ROOT/docs/agents/issue-tracker.md" \
+  && ! grep -q -- '--add-assignee @me' "$REPO_ROOT/docs/agents/issue-tracker.md"; then
   pass "T17 会话首尾协议与 issue 状态事实源已文档化"
 else
   fail "T17 会话协议" "缺 session-protocol 或 issue-tracker 状态事实源声明"

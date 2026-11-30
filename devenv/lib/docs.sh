@@ -153,6 +153,26 @@ _docs_normalize_commands() {
       for (i = 2; i <= n; i++) out = out "," a[i]
       return out
     }
+    function without_option(s, target,    n, a, i, out) {
+      n = split(s, a, ","); out = ""
+      for (i = 1; i <= n; i++) {
+        if (a[i] ~ "^" target ":") continue
+        out = out (out == "" ? "" : ",") a[i]
+      }
+      return (out == "" ? "-" : out)
+    }
+    function graduate_stage2(s,    n, a, i, b, item, out) {
+      # graduate 的确认段只接受 --confirm 与 --by；--fixed/--run-id 属于未确认段。
+      n = split(s, a, ","); out = ""
+      for (i = 1; i <= n; i++) {
+        split(a[i], b, ":")
+        if (b[1] == "--confirm") item = b[1] ":1:" b[3]
+        else if (b[1] == "--by") item = a[i]
+        else continue
+        out = out (out == "" ? "" : ",") item
+      }
+      return (out == "" ? "-" : out)
+    }
     {
       raw = $1
       gsub(/\\\|/, "|", raw)
@@ -196,69 +216,25 @@ _docs_normalize_commands() {
         pos = pos "r"
       }
       if (path == "") path = "_unknown"
-      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" sort_options(opts)
-    }
-  ' | sort -u
-}
-
-# 多态命令（同 path 多个手册形态）合并选项并忽略 required/optional，避免把
-# graduate 的两阶段语义误报成漂移；单态命令仍走上面的严格比较。
-_docs_union_commands() {
-  awk -F '\t' '
-    function sort_list(s,    n, a, i, j, t, out) {
-      if (s == "") return "-"
-      n = split(s, a, ",")
-      for (i = 2; i <= n; i++) {
-        t = a[i]; j = i - 1
-        while (j >= 1 && a[j] > t) { a[j + 1] = a[j]; j-- }
-        a[j + 1] = t
+      opts = sort_options(opts)
+      if (path == "e2e graduate" && opts ~ /--confirm:0:/ && (opts ~ /--fixed:/ || opts ~ /--run-id:/)) {
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" without_option(opts, "--confirm")
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" graduate_stage2(opts)
+        next
       }
-      out = a[1]
-      for (i = 2; i <= n; i++) out = out "," a[i]
-      return out
-    }
-    $1 == "V" {
-      key = $2 SUBSEP $3
-      path[key] = $2; pos[key] = $3; keys[key] = 1
-      n = split($4, a, ",")
-      for (i = 1; i <= n; i++) {
-        if (a[i] == "-") continue
-        split(a[i], b, ":")
-        item = b[1] ":" b[3]
-        if (!seen[key, item]) {
-          list[key] = (list[key] == "" ? item : list[key] "," item)
-          seen[key, item] = 1
-        }
-      }
-    }
-    END {
-      for (key in keys) print "V\t" path[key] "\t" (pos[key] == "" ? "-" : pos[key]) "\t" sort_list(list[key])
+      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" opts
     }
   ' | sort -u
 }
 
 _docs_help_legend_codes() { # <help-file> → stdout 每行一个码（展开 20–23）
-  grep '^退出码：' "$1" | awk -F '|' '
-    {
-      for (i = 1; i <= NF; i++) {
-        segment = $i
-        if (!match(segment, /[0-9]+/)) continue
-        first = substr(segment, RSTART, RLENGTH) + 0
-        rest = substr(segment, RSTART + RLENGTH)
-        if (match(rest, /–[0-9]+/)) {
-          last = substr(rest, RSTART + 1, RLENGTH - 1) + 0
-          for (code = first; code <= last; code++) print code
-        } else {
-          print first
-        }
-      }
-    }
-  ' | sort -nu
+  grep '^退出码：' "$1" | _docs_codes_in_text
 }
 
-# 从任意退出码字段文本提取数字并展开 20–23 / 20-23。
+# 从任意退出码字段文本提取数字并展开 20–23 / 20-23；反向/残缺范围即失败。
 _docs_codes_in_text() {
   awk '
+    function invalid(reason) { printf "invalid exit code range: %s\n", reason > "/dev/stderr"; exit 2 }
     {
       s = $0
       while (match(s, /[0-9]+/)) {
@@ -266,13 +242,16 @@ _docs_codes_in_text() {
         rest = substr(s, RSTART + RLENGTH)
         if (match(rest, /^[–-][0-9]+/)) {
           last = substr(rest, RSTART + 1, RLENGTH - 1) + 0
+          if (first > last) invalid(s)
           for (code = first; code <= last; code++) print code
           s = substr(rest, RSTART + RLENGTH)
         } else {
+          if (substr(rest, 1, 1) == "–" || substr(rest, 1, 1) == "-") invalid(s)
           print first
           s = rest
         }
       }
+      if (s ~ /[–-]/) invalid(s)
     }
   ' | sort -nu
 }
@@ -290,8 +269,6 @@ docs_check() { # <help-file>
   _docs_help_commands "$help_file" > "$tmp/help.raw"
   _docs_normalize_commands < "$tmp/manual.raw" > "$tmp/manual.strict"
   _docs_normalize_commands < "$tmp/help.raw" > "$tmp/help.strict"
-  _docs_union_commands < "$tmp/manual.strict" > "$tmp/manual.union"
-  _docs_union_commands < "$tmp/help.strict" > "$tmp/help.union"
 
   local manual_count help_count
   manual_count="$(wc -l < "$tmp/manual.strict" | tr -d ' ')"
@@ -300,20 +277,10 @@ docs_check() { # <help-file>
     _docs_add_violation "命令表解析结果异常（手册=$manual_count 帮助=$help_count，拒绝空集假通过）"
   fi
 
-  # 同一 path 有多个手册形态时按合并字段比较；单态命令严格比较必填性。
-  awk -F '\t' '$1 == "V" { count[$2]++ } END { for (p in count) if (count[p] > 1) print p }' \
-    "$tmp/manual.strict" | sort -u > "$tmp/manual.multi"
-  {
-    awk -F '\t' 'NR == FNR { multi[$1] = 1; next } !($2 in multi)' "$tmp/manual.multi" "$tmp/manual.strict"
-    awk -F '\t' 'NR == FNR { multi[$1] = 1; next } ($2 in multi)' "$tmp/manual.multi" "$tmp/manual.union"
-  } | sort -u > "$tmp/manual.compare"
-  {
-    awk -F '\t' 'NR == FNR { multi[$1] = 1; next } !($2 in multi)' "$tmp/manual.multi" "$tmp/help.strict"
-    awk -F '\t' 'NR == FNR { multi[$1] = 1; next } ($2 in multi)' "$tmp/manual.multi" "$tmp/help.union"
-  } | sort -u > "$tmp/help.compare"
-
-  comm -23 "$tmp/manual.compare" "$tmp/help.compare" > "$tmp/manual-only"
-  comm -13 "$tmp/manual.compare" "$tmp/help.compare" > "$tmp/help-only"
+  # 逐形态严格比较；仅 e2e graduate 的两阶段互斥在归一化层显式展开，
+  # 不再按 path union 清空 requiredness 或形态基数。
+  comm -23 "$tmp/manual.strict" "$tmp/help.strict" > "$tmp/manual-only"
+  comm -13 "$tmp/manual.strict" "$tmp/help.strict" > "$tmp/help-only"
   local variant path pos opts
   while IFS=$'\t' read -r variant path pos opts; do
     [[ -n "$path" ]] || continue
@@ -342,6 +309,12 @@ docs_check() { # <help-file>
   if (( field_count < 20 )); then
     _docs_add_violation "Action/退出码同源字段索引解析结果异常（$field_count 条，拒绝空集假通过）"
   fi
+  awk -F '\t' 'NF < 3 || $1 ~ /^[[:space:]]*$/ || $2 ~ /^[[:space:]]*$/ || $3 ~ /^[[:space:]]*$/ { print }' \
+    "$tmp/manual.fields" > "$tmp/empty-fields"
+  while IFS= read -r empty_field; do
+    [[ -n "$empty_field" ]] || continue
+    _docs_add_violation "命令字段存在空白 Command/Action/退出码：${empty_field}"
+  done < "$tmp/empty-fields"
   comm -23 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/manual-field-only"
   comm -13 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/help-field-only"
   local field_command field_action field_exits
@@ -368,7 +341,10 @@ docs_check() { # <help-file>
     }
     in_exit && NF && !/^\|/ { in_exit = 0 }
   ' "$root/devenv/COMMANDS.md" | sort -nu > "$tmp/manual.codes"
-  _docs_help_legend_codes "$help_file" > "$tmp/help.codes"
+  _docs_help_legend_codes "$help_file" > "$tmp/help.codes" || {
+    _docs_add_violation "帮助全局退出码图例含非法范围（反向或缺端点）"
+    : > "$tmp/help.codes"
+  }
   local manual_code_count help_code_count command_code_count
   manual_code_count="$(wc -l < "$tmp/manual.codes" | tr -d ' ')"
   help_code_count="$(wc -l < "$tmp/help.codes" | tr -d ' ')"
@@ -387,7 +363,10 @@ docs_check() { # <help-file>
   done < "$tmp/help-code-only"
 
   # 逐命令声明的码必须被全局表与帮助图例覆盖（例如 test/harness 的 exit 1）。
-  cut -f3 "$tmp/manual.fields" | _docs_codes_in_text > "$tmp/command.codes"
+  if ! cut -f3 "$tmp/manual.fields" | _docs_codes_in_text > "$tmp/command.codes"; then
+    _docs_add_violation "逐命令退出码字段含非法范围（反向或缺端点）"
+    : > "$tmp/command.codes"
+  fi
   command_code_count="$(wc -l < "$tmp/command.codes" | tr -d ' ')"
   if (( command_code_count == 0 )); then
     _docs_add_violation "逐命令退出码集合为空（拒绝空集假通过）"
@@ -427,7 +406,16 @@ docs_check() { # <help-file>
     _docs_add_violation "COMMANDS.md 缺「输出协议与 JSON schema」权威章节"
   fi
   for marker in \
-    '"command":"<cmd>"' \
+    '"command":"<cmd>","status":"ok|failed","exitCode":N' \
+    '`docs`' \
+    '`lint`' \
+    '`typecheck`' \
+    '`test_unit`' \
+    '`lifecycle`' \
+    '`diff`' \
+    '`not-run`' \
+    '`skipped`' \
+    '`fail(<code>)`' \
     'JSON/JSONL' \
     'stdout' \
     'stderr' \

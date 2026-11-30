@@ -62,10 +62,12 @@ git status --porcelain
 git rev-parse HEAD
 git worktree list
 
-# 2. 结束本 worktree 的栈资源（branch-cleanup 仍会独立复核全部锁/租约）
+# 2. 结束本 worktree 的栈资源；若启动过 web，必须显式停 web（down 不含 web）
 ./devenv/devenv down
+./devenv/devenv web --down
 
-# 3. 在仓库内执行唯一受支持的删除路径；默认 dry-run，可先不加 --apply 查看判定
+# 3. 切到主工作树后执行唯一受支持的删除路径；不能在目标分支当前检出的 worktree 内运行
+cd <主工作树>
 ./devenv/devenv branch-cleanup <branch>
 ./devenv/devenv branch-cleanup <branch> --apply
 ```
