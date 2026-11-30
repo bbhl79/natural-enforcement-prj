@@ -17,7 +17,7 @@
 #   - 透传命令（exec/shell/logs）：子进程原始流；--json 仅包装终值元数据。
 #
 # 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记，#106 起用 9/10）：
-#   0 成功 | 2 用法错误 | 3 环境未就绪（含引擎不在矩阵、端点解析失败）
+#   0 成功 | 1 测试/harness 失败 | 2 用法错误 | 3 环境未就绪（含引擎不在矩阵、端点解析失败）
 #   4 任务失败 | 5 超时（健康等待/拉取） | 6 独占锁冲突
 #   7 生命周期校验失败（索引/注解/编号/diff 级；#116）| 8 状态转移/前置不符（#109/#116）
 #   9 毕业校验运行判定不符 | 10 缺陷不存在或 schema 不符
@@ -241,7 +241,7 @@ CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费
                             供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/
                             e2e 生命周期决策引擎/镜像保守回收/文档一致性，mock docker）
 
-退出码：0 成功 | 2 用法 | 3 环境未就绪 | 4 任务失败（含文档一致性门禁） | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
+退出码：0 成功 | 1 测试/harness 失败 | 2 用法 | 3 环境未就绪 | 4 任务失败（含文档一致性门禁） | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
 
 命令字段（与 devenv/COMMANDS.md 同源生成；verify 独立解析回比）：
 EOF
@@ -685,6 +685,7 @@ cmd_verify() {
     esac
   done
   lease_acquire "stack-$WT_SUFFIX" 120  # 栈使用租约（#61）：质量门运行期与拆栈/迁移互斥
+  VERIFY_DOCS_STATUS=not-run
   # ① 文档一致性（#76）：先于快照/构建，字段漂移时快速失败且不产生混合构建输入。
   ev gate.started gate="docs"
   local docs_help docs_rc=0
@@ -699,10 +700,11 @@ cmd_verify() {
         printf '  [docs] %s\n' "$violation" >&2
       done
     fi
-    final failed "$docs_rc" docs="fail($docs_rc)" categories="$DOCS_CATEGORIES" reason="命令文档字段漂移或入口文档不完整"
+    final failed "$docs_rc" docs="fail($docs_rc)" lint=not-run typecheck=not-run test_unit=not-run lifecycle=not-run diff=not-run categories="$DOCS_CATEGORIES" reason="命令文档字段漂移或入口文档不完整"
     die "$docs_rc" "verify 文档一致性门禁未通过（类别：${DOCS_CATEGORIES:-docs}）"
   fi
   ev gate.completed gate="docs" result="ok"
+  VERIFY_DOCS_STATUS=ok
   ensure_fresh_workspace
   # ② 质量门（不用关联数组——macOS 宿主 bash 3.2 不支持；逐门记录）
   local r_lint="" r_typecheck="" r_unit=""
@@ -718,7 +720,7 @@ cmd_verify() {
     ev gate.completed gate="$g" result="$res"
   done
   if (( failed )); then
-    final failed 4 docs=ok lint="$r_lint" typecheck="$r_typecheck" test_unit="$r_unit"
+    final failed 4 docs=ok lint="$r_lint" typecheck="$r_typecheck" test_unit="$r_unit" lifecycle=not-run diff=not-run
     die 4 "verify 未通过：lint=$r_lint typecheck=$r_typecheck test:unit=$r_unit"
   fi
   # ③ 生命周期防降级校验（本地与 CI 同一校验器；违规 → exit 7 + 类别）
@@ -731,7 +733,7 @@ cmd_verify() {
     if [[ -n "$E2E_VERIFY_VIOLATIONS" ]]; then
       printf '%s\n' "$E2E_VERIFY_VIOLATIONS" | awk -F'\t' '{printf "  [%s] %s\n", $2, $3}' >&2
     fi
-    final failed "$lc_rc" docs=ok lint=ok typecheck=ok test_unit=ok lifecycle="fail($lc_rc)" categories="$E2E_VERIFY_CATEGORIES" reason="$E2E_VERIFY_REFUSAL"
+    final failed "$lc_rc" docs=ok lint=ok typecheck=ok test_unit=ok lifecycle="fail($lc_rc)" diff=not-run categories="$E2E_VERIFY_CATEGORIES" reason="$E2E_VERIFY_REFUSAL"
     die "$lc_rc" "$E2E_VERIFY_REFUSAL"
   fi
   ev gate.completed gate="lifecycle" result="ok"

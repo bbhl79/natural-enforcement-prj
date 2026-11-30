@@ -1,7 +1,7 @@
 # worktree 使用指引
 
 本页回答两类问题：新 worktree 哪些配置可复制、必须重建或不得复制；人类与 agent
-如何不依赖通用 worktree 管理命令完成手工启停。命令细节只引用权威手册
+如何不依赖通用 worktree 管理命令完成手工新建、启动与收尾检查。命令细节只引用权威手册
 [`devenv/COMMANDS.md`](../../devenv/COMMANDS.md)，不在本页维护第二份命令表。
 
 ## 配置分类
@@ -23,8 +23,8 @@ worktree 共享 git 对象库、refs、stash 与部分 git 配置，但项目运
 以下步骤直接使用 git 与 devenv，不依赖通用 worktree 管理命令：
 
 ```bash
-# 1. 从最新 dev 建一工作单元一分支
-git fetch origin
+# 1. 从本地已有 origin/dev 建一工作单元一分支（本地 git 操作，不访问 GitHub）
+#    当前命令面不提供 fetch；不要直接 git fetch，以免继承个人凭据。
 git worktree add -b task/<票号>-<slug> ../<worktree-dir> origin/dev
 cd ../<worktree-dir>
 
@@ -39,34 +39,35 @@ cd ../<worktree-dir>
 ./devenv/devenv test
 ```
 
-数据库与对象存储凭据由首次 compose 调用随机生成并持久化在当前 worktree 的
-`.devenv-state/`；镜像绑定由当前源码快照重新核对。需要前端时显式运行
+若本地 `origin/dev` 需要更新，由指挥者使用已批准的 App 认证同步流程；当前命令面
+不提供 fetch，本指南不直接访问 GitHub。数据库与对象存储凭据由首次 compose 调用随机
+生成并持久化在当前 worktree 的 `.devenv-state/`；镜像绑定由当前源码快照重新核对。需要前端时显式运行
 `./devenv/devenv web`，实际端口以命令终值或 `devenv status` 为准。
 
 GitHub App 的本机授权与私钥位于仓库外，同机 worktree 在原位置复用；不要把授权目录、
 私钥或 token 复制进新 worktree。认证边界见
 [`docs/agents/github-app-auth.md`](github-app-auth.md)。
 
-## 手工收尾与移除
+## 收尾检查与移除
 
-优先使用窄用途的 `./devenv/devenv branch-cleanup <branch> --apply`：它要求 PR 已合入且
-本地无未保存内容，并拒绝强拆活跃环境。若人工执行同等步骤，至少完成：
+手工步骤只做只读核验和停栈；**删除 worktree/分支统一由窄用途
+`./devenv/devenv branch-cleanup <branch> --apply` 完成**。该命令会 fail-closed 查询
+PR 合入状态与 head SHA、检查额外提交/dirty/全部 per-worktree 锁与租约，并在删除前
+复核 tip；不要用裸 `git worktree remove`、`git branch -d` 或 `--force` 绕过这些检查。
 
 ```bash
-# 1. 确认 PR 已合入，HEAD 等于该 PR 的 head.sha，且本地没有未提交/新增内容
+# 1. 用 App 入口只读核对 PR 已合入，并记录 head.sha 与当前 HEAD 比对
+./devenv/devenv gh pr view <PR编号> --json state,mergedAt,headRefOid
 git status --porcelain
 git rev-parse HEAD
 git worktree list
 
-# 2. 确认没有活跃栈/租约后结束本 worktree 资源
+# 2. 结束本 worktree 的栈资源（branch-cleanup 仍会独立复核全部锁/租约）
 ./devenv/devenv down
 
-# 3. 记录分支 tip 后从父目录移除；用原子 compare-and-delete，不用 git branch -d
-#    （squash 后原分支提交不是 dev 祖先，git -d 不能识别合入）
-HEAD_SHA=$(git rev-parse HEAD)
-cd ..
-git worktree remove <worktree-dir>
-git update-ref -d refs/heads/<branch> "$HEAD_SHA"
+# 3. 在仓库内执行唯一受支持的删除路径；默认 dry-run，可先不加 --apply 查看判定
+./devenv/devenv branch-cleanup <branch>
+./devenv/devenv branch-cleanup <branch> --apply
 ```
 
 `prototype/*` 分支留档豁免；归档标签与提交哈希是源码追溯依据，不承诺旧环境永远可

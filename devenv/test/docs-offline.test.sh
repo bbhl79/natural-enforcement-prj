@@ -4,10 +4,11 @@
 #
 # 接缝：真实 devenv CLI（devenv --json verify）+ 静态文档断言。
 # 覆盖：
-#   1. 帮助与 COMMANDS.md 一致时 verify=0，终值 docs=ok；
-#   2. 帮助命令字段漂移 → verify=7 + categories=docs；
-#   3. 手册命令字段漂移 → verify=7 + categories=docs；
-#   4. AGENTS/worktree/session 文档分类与指针存在（静态断言）。
+#   1. 帮助与 COMMANDS.md 一致时 verify=0，六阶段终值字段齐全；
+#   2. Command 位置参数/选项必填可选、Action/逐命令退出码漂移 → 4 + docs；
+#   3. 并发语义、输出分流、全局/逐命令退出码契约删除或空集 → 4 + docs；
+#   4. docs/lint/lifecycle 提前失败时六阶段终值字段保持稳定；
+#   5. AGENTS/worktree/session 文档分类、指针与安全手工步骤存在。
 # ============================================================================
 set -Eeuo pipefail
 
@@ -23,7 +24,8 @@ SANDBOX="$(mktemp -d /tmp/devenv-docs.XXXXXX)"
 trap 'rm -rf "$SANDBOX"' EXIT
 ROOT="$SANDBOX/repo"
 BIN="$SANDBOX/bin"
-mkdir -p "$ROOT" "$BIN"
+PRISTINE="$SANDBOX/pristine"
+mkdir -p "$ROOT" "$BIN" "$PRISTINE/devenv/lib" "$PRISTINE/docs/agents"
 
 # 复制当前工作树（含未提交修改，排除 git/运行产物），保证测试绑定实施中的文件。
 (
@@ -49,6 +51,20 @@ mkdir -p "$ROOT/.devenv-state"
 printf 'SNAPSHOT_HASH=%s\nIMAGE_ID=%s\nTOOLS_INPUT_HASH=%s\nTOOLS_IMAGE_ID=%s\nBUILT_AT=2026-11-29T00:00:00Z\n' \
   "$TREE" "$WS_ID" "$TOOLS_HASH" "$TOOLS_ID" > "$ROOT/.devenv-state/workspace-image.env"
 
+cp -p "$ROOT/devenv/devenv" "$PRISTINE/devenv/devenv"
+cp -p "$ROOT/devenv/lib/docs.sh" "$PRISTINE/devenv/lib/docs.sh"
+cp -p "$ROOT/devenv/COMMANDS.md" "$PRISTINE/devenv/COMMANDS.md"
+cp -p "$ROOT/AGENTS.md" "$PRISTINE/AGENTS.md"
+cp -p "$ROOT/docs/agents/worktree-guide.md" "$PRISTINE/docs/agents/worktree-guide.md"
+
+restore_fixture() {
+  cp -p "$PRISTINE/devenv/devenv" "$ROOT/devenv/devenv"
+  cp -p "$PRISTINE/devenv/lib/docs.sh" "$ROOT/devenv/lib/docs.sh"
+  cp -p "$PRISTINE/devenv/COMMANDS.md" "$ROOT/devenv/COMMANDS.md"
+  cp -p "$PRISTINE/AGENTS.md" "$ROOT/AGENTS.md"
+  cp -p "$PRISTINE/docs/agents/worktree-guide.md" "$ROOT/docs/agents/worktree-guide.md"
+}
+
 cat > "$BIN/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -62,6 +78,7 @@ case "${1:-}" in
     ;;
   image)
     [[ "${2:-}" == "inspect" ]] || exit 0
+    [[ "${MOCK_FAIL_FRESHNESS:-}" == "1" ]] && exit 1
     fmt="${5:-}"
     case "$fmt" in
       *devenv.tools.input-hash*) printf '%s' "$MOCK_TOOLS_HASH" ;;
@@ -70,6 +87,7 @@ case "${1:-}" in
     esac
     ;;
   tag) exit 0 ;;
+  build) [[ "${MOCK_FAIL_FRESHNESS:-}" == "1" ]] && exit 1; exit 0 ;;
   compose)
     shift
     if [[ "${1:-}" == "version" ]]; then
@@ -82,8 +100,18 @@ case "${1:-}" in
     while [[ $# -gt 0 && "$1" != "tools" ]]; do shift; done
     [[ $# -gt 0 ]] || exit 0
     shift
-    if [[ "${1:-}" == "pnpm" ]]; then exit 0; fi
+    if [[ "${1:-}" == "pnpm" ]]; then
+      cmd="$*"
+      if [[ "${MOCK_FAIL_GATE:-}" == "lint" && "$cmd" == *eslint* ]]; then exit 1; fi
+      if [[ "${MOCK_FAIL_GATE:-}" == "typecheck" && "$cmd" == *typecheck* ]]; then exit 1; fi
+      if [[ "${MOCK_FAIL_GATE:-}" == "test:unit" && "$cmd" == *test:unit* ]]; then exit 1; fi
+      exit 0
+    fi
     cat >/dev/null
+    if [[ "${MOCK_FAIL_LIFECYCLE:-}" == "1" ]]; then
+      printf 'END\terror\t7\tlifecycle fixture failure\n'
+      exit 7
+    fi
     reg="$(printf '%s' '{"defects":[]}' | openssl base64 -A)"
     printf 'W\t.registry.json\t%s\n' "$reg"
     printf 'END\tok\t0\tverify 全绿\n'
@@ -110,131 +138,219 @@ run_verify() { # <out-prefix>
   return "$rc"
 }
 
-# T1：基线一致 → 0，且 docs 门进入 JSONL 事件与终值。
+expect_docs_fail() { # <name> <fixed-string>
+  local name="$1" pattern="$2" rc=0
+  run_verify "$SANDBOX/$name" || rc=$?
+  if (( rc == 4 )); then pass "$name：verify → 4"; else fail "$name" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/$name.err")"; fi
+  if grep -Fq -- "$pattern" "$SANDBOX/$name.err"; then
+    pass "$name：报告含 $pattern"
+  else
+    fail "$name：报告" "缺 $pattern：$(tail -3 "$SANDBOX/$name.err")"
+  fi
+}
+
+assert_verify_schema() { # <name> <jq-filter>
+  local name="$1" filter="$2"
+  if tail -1 "$SANDBOX/$name.out" | jq -e "$filter" >/dev/null 2>&1; then
+    pass "$name：verify 六阶段终值字段稳定"
+  else
+    fail "$name：终值 schema" "$(tail -1 "$SANDBOX/$name.out")"
+  fi
+}
+
+# T1：基线一致 → 0，六阶段字段齐全。
 rc=0
 run_verify "$SANDBOX/baseline" || rc=$?
 if (( rc == 0 )); then pass "T1 文档一致：verify → 0"; else fail "T1 文档一致" "期望 0 实际 $rc：$(tail -3 "$SANDBOX/baseline.err")"; fi
-if grep -q '"gate":"docs"' "$SANDBOX/baseline.out" \
-  && tail -1 "$SANDBOX/baseline.out" | grep -q '"docs":"ok"'; then
-  pass "T1b docs 门进入 verify JSONL 与终值"
-else
-  fail "T1b docs 门输出" "缺 gate=docs 或终值 docs=ok：$(tail -2 "$SANDBOX/baseline.out")"
-fi
+assert_verify_schema baseline '.docs == "ok" and .lint == "ok" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "ok" and .diff == "skipped"'
 
-# T2：帮助命令字段漂移 → 7 + docs 类别。
+# T2：帮助命令字段漂移 → 4 + docs，且未运行阶段显式 not-run。
 awk '
   /^  doctor[[:space:]]/ { sub(/doctor/, "doctor --bogus") }
   { print }
 ' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
 mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
-rc=0
-run_verify "$SANDBOX/help-drift" || rc=$?
-if (( rc == 4 )); then pass "T2 帮助字段漂移：verify → 4"; else fail "T2 帮助字段漂移" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/help-drift.err")"; fi
-if tail -1 "$SANDBOX/help-drift.out" | grep -q '"categories":"docs"' \
-  && grep -q 'doctor' "$SANDBOX/help-drift.err" && grep -q -- '--bogus' "$SANDBOX/help-drift.err"; then
-  pass "T2b 漂移报告含 docs 类别与 doctor/--bogus"
-else
-  fail "T2b 漂移报告" "终值=$(tail -1 "$SANDBOX/help-drift.out")；stderr=$(tail -3 "$SANDBOX/help-drift.err")"
-fi
+expect_docs_fail help-drift 'doctor pos=- opts=--bogus:1:0'
+assert_verify_schema help-drift '.docs == "fail(4)" and .lint == "not-run" and .typecheck == "not-run" and .test_unit == "not-run" and .lifecycle == "not-run" and .diff == "not-run" and .categories == "docs"'
 
-# 恢复帮助，改手册命令字段 → 同样必须被抓住。
-awk '
-  /^  doctor --bogus[[:space:]]/ { sub(/doctor --bogus/, "doctor") }
-  { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+# T3：手册命令字段漂移 → 4 + docs。
+restore_fixture
 awk '
   /^\| 一键体检/ { sub(/`devenv doctor`/, "`devenv doctor --bogus`") }
   { print }
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
-rc=0
-run_verify "$SANDBOX/manual-drift" || rc=$?
-if (( rc == 4 )); then pass "T3 手册字段漂移：verify → 4"; else fail "T3 手册字段漂移" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/manual-drift.err")"; fi
-if tail -1 "$SANDBOX/manual-drift.out" | grep -q '"categories":"docs"' \
-  && grep -q 'doctor' "$SANDBOX/manual-drift.err" && grep -q -- '--bogus' "$SANDBOX/manual-drift.err"; then
-  pass "T3b 手册漂移报告含 docs 类别与 doctor/--bogus"
-else
-  fail "T3b 手册漂移报告" "终值=$(tail -1 "$SANDBOX/manual-drift.out")；stderr=$(tail -3 "$SANDBOX/manual-drift.err")"
-fi
+expect_docs_fail manual-drift 'doctor pos=- opts=--bogus:1:0'
 
-# T3c：帮助全局退出码多登记 → 同样必须失败（双向一致性）。
-awk '
-  /^\| 一键体检/ { sub(/`devenv doctor --bogus`/, "`devenv doctor`") }
-  { print }
-' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
-mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+# T4：帮助全局退出码多登记 → 4 + docs。
+restore_fixture
 awk '
   /^退出码：/ { $0 = $0 " | 99 未登记演练" }
   { print }
 ' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
 mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
-rc=0
-run_verify "$SANDBOX/exit-drift" || rc=$?
-if (( rc == 4 )); then pass "T3c 帮助退出码漂移：verify → 4"; else fail "T3c 帮助退出码漂移" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/exit-drift.err")"; fi
-if grep -q '退出码 99 仅在帮助全局枚举出现' "$SANDBOX/exit-drift.err"; then
-  pass "T3d 退出码漂移逐字段报告 99"
-else
-  fail "T3d 退出码漂移报告" "stderr=$(tail -3 "$SANDBOX/exit-drift.err")"
-fi
+expect_docs_fail exit-drift '退出码 99 仅在帮助全局枚举出现'
 
-# T3e：帮助尾部的逐命令 Action/退出码同源字段被篡改 → 必须失败。
-awk '
-  /^退出码：/ { sub(/ \| 99 未登记演练$/, "") }
-  { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+# T5：帮助尾部逐命令 Action/退出码同源字段被篡改 → 4 + docs。
+restore_fixture
 awk '
   /printf .*\[field\]/ { sub(/"\$exits"/, "\"0 或 4\"") }
   { print }
 ' "$ROOT/devenv/lib/docs.sh" > "$ROOT/devenv/lib/docs.sh.tmp"
 mv "$ROOT/devenv/lib/docs.sh.tmp" "$ROOT/devenv/lib/docs.sh"
-rc=0
-run_verify "$SANDBOX/field-drift" || rc=$?
-if (( rc == 4 )); then pass "T3e 逐命令退出码字段漂移：verify → 4"; else fail "T3e 逐命令退出码字段漂移" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/field-drift.err")"; fi
-if grep -q 'devenv doctor | action=一键体检（.* | exits=0 或 4' "$SANDBOX/field-drift.err"; then
-  pass "T3f 逐命令字段漂移报告 doctor/action/exits"
-else
-  fail "T3f 逐命令字段漂移报告" "stderr=$(tail -3 "$SANDBOX/field-drift.err")"
-fi
+expect_docs_fail field-drift 'devenv doctor | action=一键体检（'
 
-# T4：入口阅读预算与权威指针。
+# T6：删除必填位置参数（gh <args...> → gh）→ 4 + docs。
+restore_fixture
+awk '
+  /^  gh <args\.\.\.>/ { sub(/gh <args\.\.\.>/, "gh") }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail positional-drift 'gh pos=r'
+
+# T7：必填选项改可选（e2e retire --reason → [--reason]）→ 4 + docs。
+restore_fixture
+awk '
+  /^  e2e retire / { sub(/--reason R/, "[--reason R]") }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail required-option-drift '--reason:1:1'
+
+# T8：可选选项改必填（down [--volumes] → --volumes）→ 4 + docs。
+restore_fixture
+awk '
+  /^  down / { sub(/\[--volumes\]/, "--volumes") }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail optional-option-drift '--volumes:0:0'
+
+# T9：删除并发语义整节 → 4 + docs。
+restore_fixture
+awk '
+  /^## 并发语义/ { skip = 1 }
+  skip && /^## / && $0 !~ /^## 并发语义/ { skip = 0 }
+  !skip { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail concurrency-drift '并发语义章节缺字段'
+
+# T10：输出协议只留标题与终值 marker，删除分流/schema 明细 → 4 + docs。
+restore_fixture
+awk '
+  /^## 输出协议与 JSON schema/ {
+    print
+    print "`{\"command\":\"<cmd>\"}`"
+    skip = 1
+    next
+  }
+  skip && /^## / { skip = 0 }
+  !skip { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail output-schema-drift '输出协议/JSON schema 缺字段'
+
+# T11：手册全局退出码行与帮助图例同时删除 → 空集拒绝。
+restore_fixture
+awk '
+  /^## 退出码枚举/ { in_exit = 1 }
+  in_exit && /^\|/ { next }
+  in_exit && /^## / { in_exit = 0 }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+awk '
+  /^退出码：/ { next }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail empty-exit-codes '全局退出码枚举为空'
+
+# T12：逐命令声明 exit 1，但全局表/帮助图例漏登 → 4 + docs。
+restore_fixture
+awk '
+  /^\| 1 \| 测试或验收 harness 失败/ { next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+awk '
+  /^退出码：/ { sub(/1 测试\/harness 失败 \| /, "") }
+  { print }
+' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail missing-exit-1 '逐命令退出码 1 未进入手册全局枚举'
+
+# T13：lint 失败 → 4，后续阶段 not-run。
+restore_fixture
+export MOCK_FAIL_GATE=lint
+rc=0
+run_verify "$SANDBOX/lint-fail" || rc=$?
+unset MOCK_FAIL_GATE
+if (( rc == 4 )); then pass "T13 lint 失败：verify → 4"; else fail "T13 lint 失败" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/lint-fail.err")"; fi
+assert_verify_schema lint-fail '.docs == "ok" and .lint == "fail(1)" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "not-run" and .diff == "not-run"'
+
+# T14：lifecycle 失败 → 7，diff not-run。
+restore_fixture
+export MOCK_FAIL_LIFECYCLE=1
+rc=0
+run_verify "$SANDBOX/lifecycle-fail" || rc=$?
+unset MOCK_FAIL_LIFECYCLE
+if (( rc == 7 )); then pass "T14 lifecycle 失败：verify → 7"; else fail "T14 lifecycle 失败" "期望 7 实际 $rc：$(tail -3 "$SANDBOX/lifecycle-fail.err")"; fi
+assert_verify_schema lifecycle-fail '.docs == "ok" and .lint == "ok" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "fail(7)" and .diff == "not-run"'
+
+# T15：快照/构建提前失败也补六阶段 not-run 字段。
+restore_fixture
+export MOCK_FAIL_FRESHNESS=1
+rc=0
+run_verify "$SANDBOX/freshness-fail" || rc=$?
+unset MOCK_FAIL_FRESHNESS
+if (( rc == 4 )); then pass "T15 新鲜度失败：verify → 4"; else fail "T15 新鲜度失败" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/freshness-fail.err")"; fi
+assert_verify_schema freshness-fail '.docs == "ok" and .lint == "not-run" and .typecheck == "not-run" and .test_unit == "not-run" and .lifecycle == "not-run" and .diff == "not-run"'
+
+# T16：入口阅读预算与权威指针。
 agents_lines="$(wc -l < "$REPO_ROOT/AGENTS.md" | tr -d ' ')"
-if (( agents_lines < 200 )); then pass "T4 AGENTS.md 少于 200 行（$agents_lines）"; else fail "T4 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
+if (( agents_lines < 200 )); then pass "T15 AGENTS.md 少于 200 行（$agents_lines）"; else fail "T15 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
 for pointer in 'devenv/COMMANDS.md' 'docs/agents/worktree-guide.md' 'docs/agents/session-protocol.md' 'docs/agents/issue-tracker.md'; do
-  if grep -q "$pointer" "$REPO_ROOT/AGENTS.md"; then pass "T4 AGENTS 指针：$pointer"; else fail "T4 AGENTS 指针" "缺 $pointer"; fi
+  if grep -q "$pointer" "$REPO_ROOT/AGENTS.md"; then pass "T15 AGENTS 指针：$pointer"; else fail "T15 AGENTS 指针" "缺 $pointer"; fi
 done
 
-# T5：worktree 三分类与手工步骤（不依赖通用 worktree 管理命令）。
+# T16：worktree 三分类与安全手工步骤。
 if [[ -f "$REPO_ROOT/.worktreeinclude" ]] \
   && grep -q '^## 可复制' "$REPO_ROOT/.worktreeinclude" \
   && grep -q '^## 每 worktree 必须重新生成' "$REPO_ROOT/.worktreeinclude" \
   && grep -q '^## 不得复制' "$REPO_ROOT/.worktreeinclude"; then
-  pass "T5 .worktreeinclude 三分类齐全"
+  pass "T16 .worktreeinclude 三分类齐全"
 else
-  fail "T5 .worktreeinclude" "缺文件或三分类标题"
+  fail "T16 .worktreeinclude" "缺文件或三分类标题"
 fi
 if [[ -f "$REPO_ROOT/docs/agents/worktree-guide.md" ]] \
   && grep -q 'git worktree add' "$REPO_ROOT/docs/agents/worktree-guide.md" \
   && grep -q '保证边界' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q '.worktreeinclude' "$REPO_ROOT/docs/agents/worktree-guide.md"; then
-  pass "T5b worktree 手工步骤与保证边界已文档化"
+  && grep -q '.worktreeinclude' "$REPO_ROOT/docs/agents/worktree-guide.md" \
+  && grep -q './devenv/devenv branch-cleanup' "$REPO_ROOT/docs/agents/worktree-guide.md" \
+  && ! grep -Eq '^[[:space:]]*git (fetch origin|worktree remove|branch -d)' "$REPO_ROOT/docs/agents/worktree-guide.md"; then
+  pass "T16b worktree 手工步骤安全且删除只走 branch-cleanup"
 else
-  fail "T5b worktree 指引" "缺手工步骤/保证边界/.worktreeinclude 指针"
+  fail "T16b worktree 指引" "缺手工步骤/保证边界/安全删除约束"
 fi
 
-# T6：会话协议仅文档化，issue tracker 明确为状态事实源。
+# T17：会话协议仅文档化，issue tracker 明确为状态事实源。
 if [[ -f "$REPO_ROOT/docs/agents/session-protocol.md" ]] \
   && grep -q 'doctor' "$REPO_ROOT/docs/agents/session-protocol.md" \
   && grep -q 'verify' "$REPO_ROOT/docs/agents/session-protocol.md" \
   && grep -q '状态事实源' "$REPO_ROOT/docs/agents/issue-tracker.md"; then
-  pass "T6 会话首尾协议与 issue 状态事实源已文档化"
+  pass "T17 会话首尾协议与 issue 状态事实源已文档化"
 else
-  fail "T6 会话协议" "缺 session-protocol 或 issue-tracker 状态事实源声明"
+  fail "T17 会话协议" "缺 session-protocol 或 issue-tracker 状态事实源声明"
 fi
 
 printf '\n文档离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
