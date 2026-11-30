@@ -239,7 +239,7 @@ CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费
                             需与指挥者 UI 操作交错；记录提交哈希；详见 docs/agents/branch-cleanup.md）
   test:devenv               命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/
                             供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/
-                            e2e 生命周期决策引擎/镜像保守回收/文档一致性，mock docker）
+                            e2e 生命周期决策引擎/镜像保守回收/文档一致性/宿主残留检查，mock docker）
 
 退出码：0 成功 | 1 测试/harness 失败 | 2 用法 | 3 环境未就绪 | 4 任务失败（含文档一致性门禁） | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口
 
@@ -1614,7 +1614,7 @@ case "$CMD" in
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
   test:branch-cleanup)    bash "$REPO_ROOT/devenv/test/branch-cleanup-acceptance.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" && bash "$REPO_ROOT/devenv/test/host-residue-check.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;
