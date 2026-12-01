@@ -144,7 +144,7 @@ e2e_report_plan() { # <remote-max> → 0 计划入 E2E_REPORT_* / 非 0 拒绝�
 # 使实测行使的正是登记后 `node apps/e2e/replay/<ID>.mjs` 那条命令。无 bind 架构。
 e2e_report_run_script() { # <outdir> <script-staging-dir> <filename> → 脚本退出码
   local outdir="$1" stagedir="$2" fname="$3" rc=0
-  (cd "$stagedir" && tar -cf - "$fname") \
+  (cd "$stagedir" && COPYFILE_DISABLE=1 tar -cf - "$fname") \
     | e2e_compose run --rm -T e2e bash -c \
       'mkdir -p /workspace/apps/e2e/replay && tar -x -C /workspace/apps/e2e/replay && cd /workspace && exec bash -c "$1"' \
       _ "$E2E_REPORT_CMD" \

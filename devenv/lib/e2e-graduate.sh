@@ -227,7 +227,7 @@ e2e_graduate_collection_check() { # → 0 已收集 / 4 未收集
     rm -rf "$stagedir"; E2E_GRAD_REFUSAL="final 用例字节解码失败（收集核对）"; return 4
   fi
   # 注入执行器 overlay 的复现轨道位 → repro 配置 --list（只收集不真跑，无需服务）
-  (cd "$stagedir" && tar -cf - "$fname") \
+  (cd "$stagedir" && COPYFILE_DISABLE=1 tar -cf - "$fname") \
     | e2e_compose run --rm -T e2e bash -c \
       'mkdir -p /workspace/apps/e2e/tests/repro && tar -x -C /workspace/apps/e2e/tests/repro && cd /workspace/apps/e2e && pnpm --filter @ne/e2e exec playwright test --config=playwright.repro.config.ts --list' \
       > "$E2E_RUN_DIR/repro-list.out" 2> "$E2E_RUN_DIR/repro-list.err" || rc=$?
