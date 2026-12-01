@@ -494,7 +494,7 @@ unset MOCK_IMAGE_PLATFORM
 if [[ "$PLAT_ARM" == "linux/arm64" ]]; then
   pass "S16f tools 平台参数跟随镜像平台（非硬编码）"
 else
-  fail "S16f" "tools_build_platform=$PLAT_ARM（期望 linux/arm64）"
+  fail "S16f" "tools_build_platform=${PLAT_ARM}（期望 linux/arm64）"
 fi
 unset TOOLS_IMAGE_EFFECTIVE
 
