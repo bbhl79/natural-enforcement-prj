@@ -72,11 +72,11 @@ e2e_graduate_capture_runtime() { # → 0 已采集 / 4 实查失败或不一致
     img="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null)"
     if [[ -z "$img" ]]; then E2E_GRAD_REFUSAL="docker inspect 实查 [$svc] 容器镜像 digest 失败：$cid"; return 4; fi
     if [[ -z "$first" ]]; then first="$img"
-    elif [[ "$img" != "$first" ]]; then E2E_GRAD_REFUSAL="api/worker/web 运行镜像不一致（$first ≠ $img）——服务绑定异常"; return 4; fi
+    elif [[ "$img" != "$first" ]]; then E2E_GRAD_REFUSAL="api/worker/web 运行镜像不一致（$first ≠ ${img}）——服务绑定异常"; return 4; fi
     containers="$(printf '%s' "$containers" | jq -c --arg s "$svc" --arg c "$cid" --arg i "$img" '. + [{service:$s,containerId:$c,image:$i}]')"
   done
   if [[ -n "${WS_IMAGE_EFFECTIVE:-}" && "$first" != "$WS_IMAGE_EFFECTIVE" ]]; then
-    E2E_GRAD_REFUSAL="运行容器镜像 digest（$first）与 workspace 绑定（$WS_IMAGE_EFFECTIVE）不符——拒绝以不一致镜像产令牌"
+    E2E_GRAD_REFUSAL="运行容器镜像 digest（${first}）与 workspace 绑定（${WS_IMAGE_EFFECTIVE}）不符——拒绝以不一致镜像产令牌"
     return 4
   fi
   E2E_RUNTIME_APP_DIGEST="$first"
@@ -94,7 +94,7 @@ e2e_graduate_capture_migrations() { # → 0 已采集 / 4 实查失败
   local rows
   rows="$(compose exec -T db psql -U ne -d "$E2E_DB_NAME" -At -F '|' -v ON_ERROR_STOP=1 \
     -c "SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY migration_name" 2>/dev/null)" || {
-    E2E_GRAD_REFUSAL="迁移表实查失败（_prisma_migrations，库 $E2E_DB_NAME）"; return 4; }
+    E2E_GRAD_REFUSAL="迁移表实查失败（_prisma_migrations，库 ${E2E_DB_NAME}）"; return 4; }
   E2E_MIGRATION_ROWS="$(printf '%s\n' "$rows" | jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {name:.[0], checksum:.[1]})')"
   local canon
   canon="$(printf '%s\n' "$rows" | LC_ALL=C sort)"
@@ -237,7 +237,7 @@ e2e_graduate_collection_check() { # → 0 已收集 / 4 未收集
     return 4
   fi
   if ! grep -q "$fname" "$E2E_RUN_DIR/repro-list.out"; then
-    E2E_GRAD_REFUSAL="毕业用例未被复现配置收集：$fname（repro 配置 testDir/testIgnore 异常？）"
+    E2E_GRAD_REFUSAL="毕业用例未被复现配置收集：${fname}（repro 配置 testDir/testIgnore 异常？）"
     return 4
   fi
   ev step.completed target="graduate collection" defect="$E2E_GRAD_VID" spec="$E2E_GRAD_SPEC_REL" collected="true"
@@ -328,7 +328,7 @@ cmd_e2e_graduate_stage1() { # <id> <fixed> <base> <by>
     ev step.completed target="graduate" defect="$id" mode=draft verdict="draft-created"
     final ok 0 defectId="$id" mode=draft defectStatus=reported draftPath="apps/e2e/$E2E_GRAD_DRAFT_REL" \
       hint="草稿骨架已生成（CI 不收集，文件头链 reported 缺陷）：补完断言后重跑 graduate 转正；不自动 commit"
-    note "草稿区：apps/e2e/$E2E_GRAD_DRAFT_REL（补完断言 + 执行回执后重跑 devenv e2e graduate $id 转正）"
+    note "草稿区：apps/e2e/${E2E_GRAD_DRAFT_REL}（补完断言 + 执行回执后重跑 devenv e2e graduate $id 转正）"
     return 0
   fi
 
@@ -444,12 +444,12 @@ e2e_graduate_confirm_apply() { # <id> <token> <by> → 0 已落账 / 非 0 拒�
   # 第一段提案（缺失/损坏 → 要求重跑）
   local proposal_file="$E2E_GRAD_STATE_DIR/$id.json"
   if [[ ! -f "$proposal_file" ]]; then
-    E2E_GRAD_REFUSAL="第一段提案缺失（$proposal_file）——重跑 graduate 第一段产令牌"
+    E2E_GRAD_REFUSAL="第一段提案缺失（${proposal_file}）——重跑 graduate 第一段产令牌"
     return 8
   fi
   local proposal
   proposal="$(jq -c '{recordSha,runId,token,mode,fixed,specRel,draftRel,verifyAt,signature}' "$proposal_file" 2>/dev/null)" || {
-    E2E_GRAD_REFUSAL="第一段提案损坏（$proposal_file）——重跑 graduate 第一段"; return 8; }
+    E2E_GRAD_REFUSAL="第一段提案损坏（${proposal_file}）——重跑 graduate 第一段"; return 8; }
   # 令牌 verifyRunId（宿主解码定位证据/登记册；引擎另重验令牌==提案签发令牌）
   local run_id
   run_id="$(e2e_graduate_token_field "$token" verifyRunId)" || { E2E_GRAD_REFUSAL="确认令牌解码失败——重跑 graduate 第一段"; return 8; }
@@ -468,7 +468,7 @@ e2e_graduate_confirm_apply() { # <id> <token> <by> → 0 已落账 / 非 0 拒�
     registry="$(cat "$reg_file")"
     # 登记册损坏 → 「更新运行」无法判定（review2 P5）：不得把「读不到」当「没有」
     if ! printf '%s' "$registry" | jq -e . >/dev/null 2>&1; then
-      E2E_GRAD_REFUSAL="无法判定更新运行状态（登记册 JSON 损坏：$reg_file）——令牌重验不可放行，修复登记册后重跑"
+      E2E_GRAD_REFUSAL="无法判定更新运行状态（登记册 JSON 损坏：${reg_file}）——令牌重验不可放行，修复登记册后重跑"
       return 8
     fi
   fi

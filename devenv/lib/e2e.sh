@@ -142,12 +142,12 @@ e2e_wait_healthy() { # <svc> <超时秒>
     if [[ -z "$c" ]]; then
       names="$(docker ps -a --filter "label=com.docker.compose.project=$E2E_PROJECT" \
         --filter "label=com.docker.compose.service=$svc" --format '{{.Names}}')"
-      [[ -n "$names" ]] || die 4 "e2e 服务 [$svc] 容器不存在（compose up 失败；run=$E2E_RUN_ID）。排查：devenv e2e logs --run-id $E2E_RUN_ID $svc"
+      [[ -n "$names" ]] || die 4 "e2e 服务 [$svc] 容器不存在（compose up 失败；run=${E2E_RUN_ID}）。排查：devenv e2e logs --run-id $E2E_RUN_ID $svc"
     fi
     sleep 2; waited=$((waited + 2))
   done
   [[ -n "${c:-}" ]] && docker logs --tail 50 "$c" >&2 2>/dev/null || true
-  die 5 "e2e 服务 [$svc] 健康超时（${timeout}s；run=$E2E_RUN_ID）。排查：devenv e2e logs --run-id $E2E_RUN_ID $svc"
+  die 5 "e2e 服务 [$svc] 健康超时（${timeout}s；run=${E2E_RUN_ID}）。排查：devenv e2e logs --run-id $E2E_RUN_ID $svc"
 }
 
 e2e_run_live() { # <rid>：本 worktree 内该 run 是否还有运行中的容器（按 worktree 标签限定）
@@ -265,7 +265,7 @@ e2e_build_image() { # <tree>
 # --- 共享基础设施接入 per-run 网络 -------------------------------------------
 e2e_connect_infra() {
   if docker network inspect "$E2E_NETWORK" >/dev/null 2>&1; then
-    die 6 "per-run 网络已存在（run id 冲突或上次未清理）：$E2E_NETWORK。修复：换 --run-id 或清理残留后重试"
+    die 6 "per-run 网络已存在（run id 冲突或上次未清理）：${E2E_NETWORK}。修复：换 --run-id 或清理残留后重试"
   fi
   run_step "创建 per-run 网络" docker network create "$E2E_NETWORK"
   local s c

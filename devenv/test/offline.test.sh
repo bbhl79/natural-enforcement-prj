@@ -312,7 +312,7 @@ done
 wait
 logs=( "$MOCK_GH_LOG_DIR"/gh.*.log )
 [[ "${#logs[@]}" == 8 ]] && pass "T11 8 路全部执行" || fail "T11" "gh 日志数 ${#logs[@]} != 8"
-distinct=$(grep -h 'GH_TOKEN_SHA256:' "${logs[@]}" | awk '{print $2}' | sort -u | wc -l)
+distinct=$(grep -h 'GH_TOKEN_SHA256:' "${logs[@]}" | awk '{print $2}' | sort -u | wc -l | tr -d ' ')
 [[ "$distinct" -eq 8 ]] && pass "T11 8 个 token 互不相同" || fail "T11" "distinct=$distinct"
 expected=$(for n in 1 2 3 4 5 6 7 8; do sha "FAKETOKEN_$n"; done | sort)
 actual=$(grep -h 'GH_TOKEN_SHA256:' "${logs[@]}" | awk '{print $2}' | sort)

@@ -223,12 +223,12 @@ for elem in 业务场景 操作角色 被检验的规则 高风险边界 预期�
       [[ "$reason" == *"$other"* ]] && others_ok=0
     done
     if (( others_ok )); then
-      pass "缺「$elem」→ exit 8 且只点名该要素"
+      pass "缺「${elem}」→ exit 8 且只点名该要素"
     else
-      fail "缺「$elem」→ 只点名该要素" "reason=$reason"
+      fail "缺「${elem}」→ 只点名该要素" "reason=$reason"
     fi
   else
-    fail "缺「$elem」→ exit 8 且点名该要素" "rc=$RC reason=$reason"
+    fail "缺「${elem}」→ exit 8 且点名该要素" "rc=$RC reason=$reason"
   fi
 done
 

@@ -444,7 +444,7 @@ mk_verdict() { # <file> <green> <branch> [extra-jq]
       errors:[]}' > "$f"
 }
 
-echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
+echo "沙箱 worktree 身份：${DEVENV_WORKTREE_ID}（suffix=${MOCK_STACK_SUFFIX}）"
 
 # ---------------------------------------------------------------------------
 # C1 ci 判绿：Playwright rc≠0 但引擎判绿 → exit 0（判定权威在引擎，非裸语义）

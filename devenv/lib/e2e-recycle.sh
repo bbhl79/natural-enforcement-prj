@@ -145,7 +145,7 @@ e2e_recycle_one() { # <rid> <regfile>
       || [[ "$queue" != "$(e2e_queue_name "$rid")" ]] \
       || [[ "$project" != "${PROJECT_NAME}-e2e-${rid}" ]] \
       || [[ "$network" != "${PROJECT_NAME}-e2e-${rid}-net" ]]; then
-      warn "回收跳过（双条件不满足：资源名缺 e2e 前缀或与 run id 派生名不符，宁漏勿误）：$rid（db=$db bucket=$bucket network=$network）"
+      warn "回收跳过（双条件不满足：资源名缺 e2e 前缀或与 run id 派生名不符，宁漏勿误）：${rid}（db=$db bucket=$bucket network=${network}）"
       ev e2e_recycle.skipped runId="$rid" reason="prefix-or-derivation-mismatch"
       exit 0
     fi
@@ -163,7 +163,7 @@ e2e_recycle_one() { # <rid> <regfile>
       --arg now "$(e2e_now_iso)" || warn "回收后登记册标记失败：$rid"
     ev e2e_recycle.recycled runId="$rid"
   ) || rc=$?
-  if (( rc != 0 )); then warn "回收跳过/失败（best-effort，所有权锁占用或引擎错误）：$rid（exit ${rc}）"; fi
+  if (( rc != 0 )); then warn "回收跳过/失败（best-effort，所有权锁占用或引擎错误）：${rid}（exit ${rc}）"; fi
   return 0
 }
 
@@ -409,8 +409,8 @@ cmd_e2e_pin() { # 续钉 / 重新钉住（记原因）：e2e pin <rid> --reason 
   [[ -n "${reason// /}" ]] || die 2 "--reason 不得为空白"
   [[ -n "$by" ]] || by="${NE_AGENT:-${USER:-unknown}}"
   local reg="$E2E_REGISTRY_DIR/$rid.json"
-  [[ -f "$reg" ]] || die 8 "run 不在登记册：$rid（无登记册记录不得钉住）"
-  [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收（资源已删）：$rid——无法钉住"
+  [[ -f "$reg" ]] || die 8 "run 不在登记册：${rid}（无登记册记录不得钉住）"
+  [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收（资源已删）：${rid}——无法钉住"
   e2e_recycle_config_validate
   # 与回收者串行化（防解钉/续钉写登记册时回收者并发删除同一 run）；不触引擎，不取栈租约
   lock_acquire "e2e-recycle-$WT_SUFFIX" 60
@@ -450,8 +450,8 @@ cmd_e2e_unpin() { # 解钉：e2e unpin <rid> [--abandon --reason R] [--by WHO]
   [[ -n "$by" ]] || by="${NE_AGENT:-${USER:-unknown}}"
   local reg="$E2E_REGISTRY_DIR/$rid.json"
   [[ -f "$reg" ]] || die 8 "run 不在登记册：$rid"
-  [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收：$rid——无需解钉"
-  [[ "$(jq -r '.pin.pinned // false' "$reg")" == "true" ]] || die 8 "run 未钉住：$rid（已解钉或本不钉住）"
+  [[ "$(jq -r '.status' "$reg")" != "recycled" ]] || die 8 "run 已回收：${rid}——无需解钉"
+  [[ "$(jq -r '.pin.pinned // false' "$reg")" == "true" ]] || die 8 "run 未钉住：${rid}（已解钉或本不钉住）"
   # 与回收者串行化（防解钉写登记册时回收者并发删除同一 run）；不触引擎，不取栈租约
   lock_acquire "e2e-recycle-$WT_SUFFIX" 60
   local now now_iso unpin_reason defects_json="[]"

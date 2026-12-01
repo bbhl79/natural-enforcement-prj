@@ -125,7 +125,7 @@ if (( SKIP_BUILD )); then
 else
   ev_log "== 1. A 构建（主 worktree devenv build）"
   rc=0; ev_run 01-a-build "$REPO_ROOT/devenv/devenv" --json build || rc=$?
-  if (( rc != 0 )); then ev_log "A 构建失败 rc=$rc——harness 终止"; echo "RESULT=FAIL-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
+  if (( rc != 0 )); then ev_log "A 构建失败 rc=${rc}——harness 终止"; echo "RESULT=FAIL-BUILD" > "$EV_DIR/99-result.txt"; exit "$rc"; fi
 fi
 A_WS_ID=""
 if [[ -f "$REPO_ROOT/.devenv-state/workspace-image.env" ]]; then
@@ -157,7 +157,7 @@ git -C "$REPO_ROOT" ls-files -o --exclude-standard | while IFS= read -r f; do
 done
 B_GITDIR="$(git -C "$B_DIR" rev-parse --absolute-git-dir 2>/dev/null)"
 B_SUFFIX="$(printf '%s' "$B_GITDIR" | sha256sum | awk '{print $1}' | cut -c1-8)"
-ev_log "B worktree：$B_DIR（suffix=$B_SUFFIX；已叠加 A 未提交状态）"
+ev_log "B worktree：${B_DIR}（suffix=${B_SUFFIX}；已叠加 A 未提交状态）"
 
 # 镜像共享的确定性演示（评审迭代三裁决）：不依赖 cache-hit——实测 podman
 # 重建即使输入逐字节相同也生成新 image config（Created 时间戳）→ 新 ID，
@@ -193,7 +193,7 @@ fi
 if [[ "$B_WS_ID" == "$A_WS_ID" ]]; then
   pass "AC4 前置：B 与 A 共享同一 workspace 镜像 ID（${A_WS_ID:0:19}…；采纳路径）"
 else
-  fail "AC4 前置" "B 镜像 ${B_WS_ID:-无} ≠ A 镜像 $A_WS_ID（新鲜度采纳未命中——检查快照一致性/label 链）"
+  fail "AC4 前置" "B 镜像 ${B_WS_ID:-无} ≠ A 镜像 ${A_WS_ID}（新鲜度采纳未命中——检查快照一致性/label 链）"
 fi
 # B 登记已生成（其 build 自动登记）
 [[ -f "$REGISTRY_ROOT_REAL/$B_SUFFIX.json" ]] \
@@ -291,7 +291,7 @@ else
   SCRATCH_SKIP_DELETE=0
   docker tag "sha256:$SCRATCH_IMG" "natural-enforcement/tools:wt-$SCRATCH_TAG_SUFFIX" >/dev/null
 fi
-ev_log "scratch fixture：${SCRATCH_IMG:-无}（tag wt-$SCRATCH_TAG_SUFFIX；skip-delete=$SCRATCH_SKIP_DELETE）"
+ev_log "scratch fixture：${SCRATCH_IMG:-无}（tag wt-${SCRATCH_TAG_SUFFIX}；skip-delete=${SCRATCH_SKIP_DELETE}）"
 printf '%s\n' "$SCRATCH_IMG" > "$EV_DIR/03-scratch-image.txt"
 # scratch 的 dead 登记
 jq -n --arg suffix "$SCRATCH_TAG_SUFFIX" --arg gd "/nonexistent/$SCRATCH_TAG_SUFFIX" --arg rt "/nonexistent/rt" \
@@ -309,7 +309,7 @@ if command -v tar >/dev/null 2>&1; then
   # podman 的 docker import 输出 "sha256:<id>: sha256:<id>"——首字段带尾冒号
   UOUT="${UOUT#sha256:}"; UOUT="${UOUT%:}"
   [[ "$UOUT" =~ ^[0-9a-f]{64}$ ]] && UNDET_IMG="$UOUT"
-  ev_log "undetermined-tag fixture：${UNDET_IMG:-构造失败}（tag wt-$UNDET_SUFFIX）"
+  ev_log "undetermined-tag fixture：${UNDET_IMG:-构造失败}（tag wt-${UNDET_SUFFIX}）"
 fi
 jq -n --arg suffix "$UNDET_SUFFIX" --arg gd "/tmp/ne-75-undet-gitdir" --arg rt "/nonexistent/undet-root" \
   '{schemaVersion:1,suffix:$suffix,gitDir:$gd,worktreeRoot:$rt,projectName:"x",registeredAt:"2026-01-01T00:00:00Z"}' \
@@ -333,13 +333,13 @@ V_SHARED="$(verdict_of "${A_WS_ID#sha256:}")"
 [[ "$V_SHARED" == keep ]] \
   && cover_ok "AC2/AC4 共享镜像被 live 状态钉住 → keep" \
   && pass "AC2+AC4 反例（dry-run）：共享镜像被 A 状态钉住 → keep（B 已消失）" \
-  || fail "AC4 dry-run" "共享镜像 verdict=$V_SHARED（期望 keep）"
+  || fail "AC4 dry-run" "共享镜像 verdict=${V_SHARED}（期望 keep）"
 if [[ -n "$SCRATCH_IMG" ]]; then
   V_SCRATCH="$(verdict_of "$SCRATCH_IMG")"
   [[ "$V_SCRATCH" == reclaim ]] \
     && cover_ok "正向回收的 dry-run 分类（dead 归属 + 超龄 → reclaim 候选）" \
   && pass "scratch（dead 归属超龄）→ reclaim 候选" \
-    || fail "scratch verdict" "verdict=$V_SCRATCH（期望 reclaim）"
+    || fail "scratch verdict" "verdict=${V_SCRATCH}（期望 reclaim）"
 else
   ev_log "NOTE: 无 scratch fixture——跳过其 dry-run 分类断言"
 fi
@@ -357,7 +357,7 @@ if [[ -n "$LEGACY_IMG" ]]; then
     && cover_ok "legacy 停止容器引用探针" \
     && cover_ok "AC5 legacy 停止容器固化镜像 → keep" \
     && pass "AC5 衔接：legacy 容器固化镜像（已停止容器引用）→ keep" \
-    || fail "legacy container image" "verdict=$V_LEGACY（期望 keep）"
+    || fail "legacy container image" "verdict=${V_LEGACY}（期望 keep）"
 else
   ev_log "NOTE: 无 legacy 容器（natural-enforcement-api-1）——legacy 探针跳过"
   cover_missed "legacy 停止容器引用探针（机器上无 legacy 容器）"
@@ -370,7 +370,7 @@ if [[ -n "$UNDET_IMG" ]]; then
   V_UNDET="$(verdict_of "$UNDET_IMG")"
   [[ "$V_UNDET" == "confirm" ]] \
     && pass "AC3：undetermined suffix 的镜像判 confirm（待确认，不进 reclaim）" \
-    || fail "AC3 verdict" "verdict=$V_UNDET（期望 confirm）"
+    || fail "AC3 verdict" "verdict=${V_UNDET}（期望 confirm）"
 else
   fail "AC3 fixture" "undetermined-tag 镜像构造失败"
 fi
@@ -421,16 +421,16 @@ if (( APPLY_RAN )); then
   APPLY_RC_EXPECTED=0
   [[ "$rc" == 0 || "$rc" == 4 ]] && APPLY_RC_EXPECTED=1
   if (( APPLY_RC_EXPECTED )); then
-    pass "apply 退出码在约定集合 {0,4}（rc=$rc）"
+    pass "apply 退出码在约定集合 {0,4}（rc=${rc}）"
   else
-    fail "apply 退出码" "rc=$rc（期望 0 或 4——2/3/6 分别是参数/引擎/锁错误）"
+    fail "apply 退出码" "rc=${rc}（期望 0 或 4——2/3/6 分别是参数/引擎/锁错误）"
   fi
   # apply 的终值事件必须如实反映模式与删除数
   FINAL_LINE="$(tail -1 "$EV_DIR/05-apply.out" 2>/dev/null)"
   FINAL_ACTION="$(printf '%s' "$FINAL_LINE" | jq -r '.action // empty' 2>/dev/null)"
   [[ "$FINAL_ACTION" == "apply" ]] \
     && pass "apply 终值 action=apply（未误报 dry-run）" \
-    || fail "apply action" "action=$FINAL_ACTION（期望 apply）"
+    || fail "apply action" "action=${FINAL_ACTION}（期望 apply）"
 else
   cover_missed "apply 退出码/终值协议断言（apply 未执行）"
   cover_missed "正向删除断言（apply 未执行）"
@@ -453,9 +453,9 @@ else
     # （复核实测：末次 tag 摘除连带删除本体时曾被误报 kept）
     if [[ "$SCRATCH_APPLIED" == "deleted" || "$SCRATCH_APPLIED" == "gone" ]]; then
       cover_ok "正向删除（dead 归属超龄镜像确被回收）"
-      pass "正向：dead 归属 scratch 镜像已被回收（applied=$SCRATCH_APPLIED）"
+      pass "正向：dead 归属 scratch 镜像已被回收（applied=${SCRATCH_APPLIED}）"
     else
-      fail "正向回收" "镜像已消失但未记为回收（applied=$SCRATCH_APPLIED——期望 deleted/gone）"
+      fail "正向回收" "镜像已消失但未记为回收（applied=${SCRATCH_APPLIED}——期望 deleted/gone）"
     fi
   elif [[ "$SCRATCH_APPLIED" == "kept" ]]; then
     # kept 必须区分「良性 in-use 拒绝」与「其它故障」——统一记 NOT-COVERED 会把
@@ -464,12 +464,12 @@ else
     SCRATCH_REASON="$(jq -r --arg id "sha256:$SCRATCH_IMG" 'select(.event == "reclaim.applied" and .id == $id) | .reason' "$EV_DIR/05-apply.out" 2>/dev/null | head -1)"
     if [[ "$SCRATCH_REASON" == *"引擎拒绝：镜像被引用"* ]]; then
       cover_missed "正向删除实机实证（引擎良性 in-use 拒绝删除该候选）"
-      ev_log "NOT-COVERED: 引擎良性 in-use 拒绝（reason=$SCRATCH_REASON）——保守保留，非缺陷"
+      ev_log "NOT-COVERED: 引擎良性 in-use 拒绝（reason=${SCRATCH_REASON}）——保守保留，非缺陷"
     else
-      fail "正向回收" "kept 但原因非良性 in-use（reason=$SCRATCH_REASON）——按真缺陷处理"
+      fail "正向回收" "kept 但原因非良性 in-use（reason=${SCRATCH_REASON}）——按真缺陷处理"
     fi
   else
-    fail "正向回收" "scratch 镜像仍存在（applied=$SCRATCH_APPLIED）"
+    fail "正向回收" "scratch 镜像仍存在（applied=${SCRATCH_APPLIED}）"
   fi
 fi
 # apply 后的镜像存活断言只在 apply 真跑时有效——未跑时它们会「空跑即真」
@@ -512,7 +512,7 @@ fi
 if (( APPLY_RAN )); then
   n_deleted="$(jq -r 'select(.command == "reclaim-images") | .deleted' "$EV_DIR/05-apply.out" | tail -1)"
   n_failed="$(jq -r 'select(.command == "reclaim-images") | .deleteFailed' "$EV_DIR/05-apply.out" | tail -1)"
-  ev_log "apply 汇总：deleted=${n_deleted:-?} deleteFailed=${n_failed:-?}（exit=$rc）"
+  ev_log "apply 汇总：deleted=${n_deleted:-?} deleteFailed=${n_failed:-?}（exit=${rc}）"
 fi
 
 # ---------------------------------------------------------------------------

@@ -476,7 +476,7 @@ v2() { grep -F "sha256:$1" "$SANDBOX/t2.out" | jq -r 'select(.event == "reclaim.
   || fail "T2" "rc=$RC verdict=$(v2 "$IMG_YOUNG")"
 
 run t2b env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" reclaim-images --min-age abc
-[[ "$RC" == 2 ]] && pass "T2b --min-age 非数字 exit 2" || fail "T2b" "rc=$RC（期望 2）"
+[[ "$RC" == 2 ]] && pass "T2b --min-age 非数字 exit 2" || fail "T2b" "rc=${RC}（期望 2）"
 
 # ---------------------------------------------------------------------------
 # T3 --apply：执行删除——可回收者删除、钉住者保留；tag 先摘后 rmi ID

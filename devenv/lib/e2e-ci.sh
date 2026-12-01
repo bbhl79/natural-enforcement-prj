@@ -223,7 +223,7 @@ cmd_ci() { # devenv ci [--run-id BASE]：起栈 → 只跑复现轨道 → 签�
   if (( judge_rc != 0 )); then
     E2E_CI_REFUSAL="${E2E_CI_REFUSAL:-判定引擎未给出结果}"
     final failed 4 runId="$rid" track=ci green=false reason="$E2E_CI_REFUSAL" artifacts="$E2E_RUN_DIR"
-    die 4 "CI 判定未完成：${E2E_CI_REFUSAL}（证据：$E2E_RUN_DIR）"
+    die 4 "CI 判定未完成：${E2E_CI_REFUSAL}（证据：${E2E_RUN_DIR}）"
   fi
   if (( export_rc != 0 )); then
     final failed 4 runId="$rid" track=ci green=false reason=artifact-export artifacts="$E2E_RUN_DIR"

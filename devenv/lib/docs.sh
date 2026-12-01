@@ -120,7 +120,13 @@ usage_command_fields() {
 
 # 从帮助文本提取命令语法（含折行选项），输出：raw command <TAB> help line。
 _docs_help_commands() { # <help-file>
-  awk '
+  # LC_ALL=C：BSD awk 在 UTF-8 locale 下多字节处理不可靠（[一-龥] 会误匹配任意
+  # ASCII 字符；逐字符 [[:space:]] 触发 towc 失败）。C locale 下按字节处理稳定，
+  # 用 [\200-\377] 判定「描述起首的非 ASCII 字节」。
+  LC_ALL=C awk '
+    # 逐字符空白判定用 ASCII 比较：macOS BSD awk 在 C.UTF-8 下对多字节字符
+    # 应用 [[:space:]] 会 towc 转换失败（整个帮助解析中止，命令字段假缺失）。
+    function is_space(c) { return c == " " || c == "\t" }
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
     function syntax_of(line,    i, j, c, nextc, in_angle, in_bracket, out) {
       out = ""; in_angle = 0; in_bracket = 0
@@ -130,11 +136,11 @@ _docs_help_commands() { # <help-file>
         else if (c == ">" && in_angle) in_angle = 0
         else if (c == "[") in_bracket = 1
         else if (c == "]" && in_bracket) in_bracket = 0
-        if (!in_angle && !in_bracket && c ~ /[[:space:]]/) {
+        if (!in_angle && !in_bracket && is_space(c)) {
           j = i
-          while (j < length(line) && substr(line, j + 1, 1) ~ /[[:space:]]/) j++
+          while (j < length(line) && is_space(substr(line, j + 1, 1))) j++
           nextc = substr(line, j + 1, 1)
-          if (j > i || nextc ~ /[一-龥]/) break
+          if (j > i || nextc ~ /[\200-\377]/) break
         }
         out = out c
       }
@@ -264,28 +270,31 @@ _docs_help_legend_codes() { # <help-file> → stdout 每行一个码（展开 20
 }
 
 # 从任意退出码字段文本提取数字并展开 20–23 / 20-23；反向/残缺范围即失败。
+# 先把 en-dash 归一为 ASCII 连字符（sed 字节级匹配，跨 locale 稳定）；awk 内只用
+# ASCII `-`：macOS BSD awk 在 C locale 下会把多字节 `[–-]` 误解析成字节区间，
+# 连中文文本也会被当成非法范围。
 _docs_codes_in_text() {
-  awk '
+  sed 's/–/-/g' | awk '
     function invalid(reason) { printf "invalid exit code range: %s\n", reason > "/dev/stderr"; exit 2 }
     {
       s = $0
       while (match(s, /[0-9]+/)) {
         prefix = substr(s, 1, RSTART - 1)
-        if (prefix ~ /[–-]$/) invalid(s)
+        if (prefix ~ /-$/) invalid(s)
         first = substr(s, RSTART, RLENGTH) + 0
         rest = substr(s, RSTART + RLENGTH)
-        if (match(rest, /^[–-][0-9]+/)) {
+        if (match(rest, /^-[0-9]+/)) {
           last = substr(rest, RSTART + 1, RLENGTH - 1) + 0
           if (first > last) invalid(s)
           for (code = first; code <= last; code++) print code
           s = substr(rest, RSTART + RLENGTH)
         } else {
-          if (substr(rest, 1, 1) == "–" || substr(rest, 1, 1) == "-") invalid(s)
+          if (substr(rest, 1, 1) == "-") invalid(s)
           print first
           s = rest
         }
       }
-      if (s ~ /[–-]/) invalid(s)
+      if (s ~ /-/) invalid(s)
     }
   ' | sort -nu
 }
@@ -315,7 +324,7 @@ docs_check() { # <help-file>
   manual_count="$(wc -l < "$tmp/manual.strict" | tr -d ' ')"
   help_count="$(wc -l < "$tmp/help.strict" | tr -d ' ')"
   if (( manual_count < 20 || help_count < 20 )); then
-    _docs_add_violation "命令表解析结果异常（手册=$manual_count 帮助=$help_count，拒绝空集假通过）"
+    _docs_add_violation "命令表解析结果异常（手册=$manual_count 帮助=${help_count}，拒绝空集假通过）"
   fi
 
   # 逐形态严格比较；仅 e2e graduate 的两阶段互斥在归一化层显式展开，
@@ -390,7 +399,7 @@ docs_check() { # <help-file>
   manual_code_count="$(wc -l < "$tmp/manual.codes" | tr -d ' ')"
   help_code_count="$(wc -l < "$tmp/help.codes" | tr -d ' ')"
   if (( manual_code_count == 0 || help_code_count == 0 )); then
-    _docs_add_violation "全局退出码枚举为空（手册=$manual_code_count 帮助=$help_code_count，拒绝空集假通过）"
+    _docs_add_violation "全局退出码枚举为空（手册=$manual_code_count 帮助=${help_code_count}，拒绝空集假通过）"
   fi
   comm -23 "$tmp/manual.codes" "$tmp/help.codes" > "$tmp/manual-code-only"
   comm -13 "$tmp/manual.codes" "$tmp/help.codes" > "$tmp/help-code-only"

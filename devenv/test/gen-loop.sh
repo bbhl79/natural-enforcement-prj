@@ -178,7 +178,7 @@ for (( i = 1; i <= LOOPS; i++ )); do
   restore_baseline
   RESTORED=0
   if (( FAILED )); then
-    echo "ERROR: 第 $i 轮失败，停止（原始输出与基线备份保留在 $ART）" >&2
+    echo "ERROR: 第 $i 轮失败，停止（原始输出与基线备份保留在 ${ART}）" >&2
     exit 1
   fi
 done

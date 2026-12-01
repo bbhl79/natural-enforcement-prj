@@ -83,7 +83,7 @@ e2e_report_query() { # <payload-file> <args...> → 0 数据已入全局 / 非 0
 # --- 发现载荷装配（--from-results 时经引擎提取 #107 属性发现附件）--------------
 e2e_report_load_finding() { # <finding-file> <from-results|-> <property|-> → 0 载荷入 E2E_REPORT_FINDING
   local file="$1" results="$2" property="$3" rc=0
-  [[ -f "$file" ]] || die 2 "发现载荷文件不存在：$file（用法：e2e report --finding <file.json>）"
+  [[ -f "$file" ]] || die 2 "发现载荷文件不存在：${file}（用法：e2e report --finding <file.json>）"
   E2E_REPORT_FINDING="$(jq -c . "$file")" || die 2 "发现载荷非合法 JSON：$file"
   if [[ "$results" != "-" ]]; then
     [[ -f "$results" ]] || die 2 "results.json 不存在：$results"
@@ -264,7 +264,7 @@ cmd_e2e_report() { # e2e report --finding <file> [--from-results <results.json>]
   scriptfile="$stagedir/$(basename "$E2E_REPORT_SCRIPT_REL")"
   if ! printf '%s' "$E2E_REPORT_SCRIPT_B64" | openssl base64 -d -A > "$scriptfile" 2>/dev/null; then
     rm -rf "$stagedir"
-    die 4 "计划脚本字节 base64 解码失败（$id）"
+    die 4 "计划脚本字节 base64 解码失败（${id}）"
   fi
   script_sha="$(sha256sum "$scriptfile" | awk '{print $1}')"
 

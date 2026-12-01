@@ -86,7 +86,7 @@ drill_baseline() {
 drill_infra() {
   local rid="ci-smoke-infra-$(date +%s)" cid health
   mkdir -p "$EVIDENCE_DIR/infra"
-  printf '%s\n' "$DEVENV --json ci --run-id $rid（api 健康后立即 docker stop -t 0）" > "$EVIDENCE_DIR/infra/command.txt"
+  printf '%s\n' "$DEVENV --json ci --run-id ${rid}（api 健康后立即 docker stop -t 0）" > "$EVIDENCE_DIR/infra/command.txt"
   "$DEVENV" --json ci --run-id "$rid" > "$EVIDENCE_DIR/infra/out.jsonl" 2> "$EVIDENCE_DIR/infra/err.log" &
   local pid=$! stopped=0
   # 持续轮询直到 ci 进程结束（引擎慢时起栈窗口可达数分钟；固定次数会在 api 健康前耗尽）

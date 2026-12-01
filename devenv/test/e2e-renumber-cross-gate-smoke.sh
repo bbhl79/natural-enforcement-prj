@@ -184,7 +184,7 @@ DIFF2_RC="$(cat "$SANDBOX/diff2.rc" 2>/dev/null || echo 99)"
 if [[ "$DIFF2_RC" == 7 ]]; then
   pass "D1 对照：改名不同步改 id → diff 级闸红（7）"
 else
-  fail "D1" "rc=$DIFF2_RC（期望 7）err=$(tail -4 "$SANDBOX/diff2.err")"
+  fail "D1" "rc=${DIFF2_RC}（期望 7）err=$(tail -4 "$SANDBOX/diff2.err")"
 fi
 
 cp "$SANDBOX/renumber.ops" "$ART/renumber.ops" 2>/dev/null || true

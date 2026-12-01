@@ -249,11 +249,11 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     IFS=$'\t' read -r op f1 f2 <<<"$line"
     case "$op" in W|D) ;; *) continue ;; esac
     if ! e2e_ops_path_check "$f1" || ! e2e_ops_path_symlink_check "$f1"; then
-      E2E_LIFECYCLE_REFUSAL="op 路径越界或含符号链接（只允许 apps/e2e 内相对路径）：$f1——工作区零改动"
+      E2E_LIFECYCLE_REFUSAL="op 路径越界或含符号链接（只允许 apps/e2e 内相对路径）：${f1}——工作区零改动"
       return 4
     fi
     if [[ "$op" == "W" && ! "${f2:-}" =~ ^[A-Za-z0-9+/]*={0,2}$ ]]; then
-      E2E_LIFECYCLE_REFUSAL="op 载荷非 base64：$f1——工作区零改动"
+      E2E_LIFECYCLE_REFUSAL="op 载荷非 base64：${f1}——工作区零改动"
       return 4
     fi
     kinds+=("$op"); paths+=("$f1"); payloads+=("${f2:-}")
@@ -283,7 +283,7 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       mkdir -p "$stage/$(dirname "$rel")" 2>/dev/null || { rm -rf "$stage" "$opdir"; E2E_LIFECYCLE_REFUSAL="op 暂存目录创建失败：$rel"; return 4; }
       if ! printf '%s' "${payloads[$i]}" | openssl base64 -d -A > "$stage/$rel" 2>/dev/null; then
         rm -rf "$stage" "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 载荷解码失败：$rel——工作区零改动"
+        E2E_LIFECYCLE_REFUSAL="op 载荷解码失败：${rel}——工作区零改动"
         return 4
       fi
     fi
@@ -298,7 +298,7 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       existed+=("1")
       mkdir -p "$backup/$(dirname "$rel")" 2>/dev/null && cp -p "$target" "$backup/$rel" 2>/dev/null || {
         rm -rf "$stage" "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 备份失败：$rel——工作区零改动"
+        E2E_LIFECYCLE_REFUSAL="op 备份失败：${rel}——工作区零改动"
         return 4
       }
     else
@@ -351,9 +351,9 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       rm -rf "$stage"
       if (( restored == 1 )); then
         rm -rf "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——工作区已全量还原（原子性：不留半成品）"
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（${rel}）——工作区已全量还原（原子性：不留半成品）"
       else
-        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——还原不完整，请人工核对（备份与操作日志：$opdir）"
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（${rel}）——还原不完整，请人工核对（备份与操作日志：${opdir}）"
       fi
       return 4
     fi

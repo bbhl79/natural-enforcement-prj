@@ -280,14 +280,16 @@ seed_reg() { # <rid> <track> <status> <updatedAtISO> [pinned]
   printf 'bull:%s:heartbeat\n' "$queue" >> "$STATE/redis-keys.txt"
 }
 
-echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
+echo "沙箱 worktree 身份：${DEVENV_WORKTREE_ID}（suffix=${MOCK_STACK_SUFFIX}）"
 
 # 全局沙箱时钟（所有 run 同一「现在」，避免跨节时间跳变使早先钉住意外超期）
 NOW=1800000000
 export DEVENV_E2E_NOW="$NOW"
-NOW_ISO="$(date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ)"
-AGED_ISO="$(date -u -d "@$((NOW - 8 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
-FRESH_ISO="$(date -u -d "@$((NOW - 1 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+# GNU/BSD date 双兼容（macOS BSD date 无 -d；lib 内 e2e_epoch_to_iso 同一口径）
+epoch_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+NOW_ISO="$(epoch_iso "$NOW")"
+AGED_ISO="$(epoch_iso "$((NOW - 8 * 86400))")"
+FRESH_ISO="$(epoch_iso "$((NOW - 1 * 86400))")"
 
 # ---------------------------------------------------------------------------
 # R1 explore run 默认钉住：数据环境 + 产物豁免；停计算容器但不删数据
@@ -406,7 +408,7 @@ seed_reg cap-p1 explore ok "$NOW_ISO" true
 seed_reg cap-p2 explore ok "$NOW_ISO" true
 : > "$STATE/calls.log"
 run_cmd r4 env E2E_MAX_PINNED_RUNS=2 "$DEVENV" --json explore --run-id cap-new-a1
-[[ "$RC" == 6 ]] && pass "R4 钉住达上限拒绝新 explore exit 6" || fail "R4" "rc=$RC（期望 6）err=$(tail -6 "$SANDBOX/r4.err")"
+[[ "$RC" == 6 ]] && pass "R4 钉住达上限拒绝新 explore exit 6" || fail "R4" "rc=${RC}（期望 6）err=$(tail -6 "$SANDBOX/r4.err")"
 if grep -q 'network create' "$STATE/calls.log" || grep -q 'up -d api worker web' "$STATE/calls.log" \
   || grep -q 'CREATE DATABASE' "$STATE/calls.log"; then
   fail "R4" "上限拒绝后仍创建资源：$(tail -5 "$STATE/calls.log")"
@@ -423,11 +425,11 @@ grep -q '上限' "$SANDBOX/r4.err" && pass "R4 拒绝原因说明上限" || fail
 # R5 到期清单：JSONL 机器可解析、强制显式复核（拒绝新 explore）、到期不自动删
 # ---------------------------------------------------------------------------
 seed_reg due-p1 explore ok "$NOW_ISO" true
-PAST_ISO="$(date -u -d "@$((NOW - 20 * 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+PAST_ISO="$(epoch_iso "$((NOW - 20 * 86400))")"
 jq --arg e "$PAST_ISO" '.pin.expires=$e' "$REGDIR/due-p1.json" > "$REGDIR/d.tmp" && mv "$REGDIR/d.tmp" "$REGDIR/due-p1.json"
 : > "$STATE/calls.log"
 run_cmd r5 env E2E_MAX_PINNED_RUNS=50 "$DEVENV" --json explore --run-id due-new-a1
-[[ "$RC" == 6 ]] && pass "R5 钉住超期强制复核拒绝新 explore exit 6" || fail "R5" "rc=$RC（期望 6）err=$(tail -6 "$SANDBOX/r5.err")"
+[[ "$RC" == 6 ]] && pass "R5 钉住超期强制复核拒绝新 explore exit 6" || fail "R5" "rc=${RC}（期望 6）err=$(tail -6 "$SANDBOX/r5.err")"
 if jq -e 'select(.event=="e2e_pins.due") | .count >= 1 and (.pins | any(.runId=="due-p1" and .overdue==true))' "$SANDBOX/r5.out" >/dev/null 2>&1; then
   pass "R5 JSONL 到期清单事件（machine-parseable，overdue 标记 + runId）"
 else
@@ -476,7 +478,7 @@ run_cmd r6a "$DEVENV" e2e unpin reg-p1
 seed_reg unreg-p1 explore failed "$NOW_ISO" true
 jq '.stats.unexpected=2 | .status="failed"' "$ART/unreg-p1/run.json" > "$ART/unreg-p1/r.tmp" && mv "$ART/unreg-p1/r.tmp" "$ART/unreg-p1/run.json"
 run_cmd r6b "$DEVENV" e2e unpin unreg-p1
-[[ "$RC" == 8 ]] && pass "R6 有发现未登记 → 拒绝解钉 exit 8" || fail "R6b" "rc=$RC（期望 8）"
+[[ "$RC" == 8 ]] && pass "R6 有发现未登记 → 拒绝解钉 exit 8" || fail "R6b" "rc=${RC}（期望 8）"
 # 显式放弃（记原因）总是可用
 run_cmd r6c "$DEVENV" e2e unpin unreg-p1 --abandon --reason "误报，环境故障非缺陷"
 [[ "$RC" == 0 ]] && pass "R6 显式放弃解钉 exit 0" || fail "R6c" "rc=$RC err=$(tail -6 "$SANDBOX/r6c.err")"
@@ -486,7 +488,7 @@ run_cmd r6c "$DEVENV" e2e unpin unreg-p1 --abandon --reason "误报，环境故�
 # 放弃缺原因 → exit 2
 seed_reg abandon-noreason explore failed "$NOW_ISO" true
 run_cmd r6d "$DEVENV" e2e unpin abandon-noreason --abandon
-[[ "$RC" == 2 ]] && pass "R6 显式放弃缺 --reason → exit 2" || fail "R6d" "rc=$RC（期望 2）"
+[[ "$RC" == 2 ]] && pass "R6 显式放弃缺 --reason → exit 2" || fail "R6d" "rc=${RC}（期望 2）"
 # 绿跑无发现 → 空发现解钉
 seed_reg green-p1 explore ok "$NOW_ISO" true
 run_cmd r6e "$DEVENV" e2e unpin green-p1
@@ -494,7 +496,7 @@ run_cmd r6e "$DEVENV" e2e unpin green-p1
   && pass "R6 绿跑无发现 → 解钉（no-findings）" || fail "R6e" "rc=$RC reason=$(jq -r '.pin.unpinReason' "$REGDIR/green-p1.json")"
 # 已解钉再解钉 → exit 8
 run_cmd r6f "$DEVENV" e2e unpin green-p1
-[[ "$RC" == 8 ]] && pass "R6 已解钉重复解钉 → exit 8" || fail "R6f" "rc=$RC（期望 8）"
+[[ "$RC" == 8 ]] && pass "R6 已解钉重复解钉 → exit 8" || fail "R6f" "rc=${RC}（期望 8）"
 
 # ---------------------------------------------------------------------------
 # R8（review2 P9）：篡改登记册 .network 指向开发栈网络 → 双条件不满足 → 不删 + WARN
@@ -538,7 +540,7 @@ jq -cn --arg uri ".artifacts/e2e/half-p1/results.json" \
 seed_reg half-p1 explore failed "$NOW_ISO" true
 jq '.stats.unexpected=2 | .status="failed"' "$ART/half-p1/run.json" > "$ART/half-p1/r.tmp" && mv "$ART/half-p1/r.tmp" "$ART/half-p1/run.json"
 run_cmd r9 "$DEVENV" e2e unpin half-p1
-[[ "$RC" == 8 ]] && pass "R9 2 发现 / 1 登记 → 拒绝解钉 exit 8" || fail "R9" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/r9.err")"
+[[ "$RC" == 8 ]] && pass "R9 2 发现 / 1 登记 → 拒绝解钉 exit 8" || fail "R9" "rc=${RC}（期望 8）err=$(tail -4 "$SANDBOX/r9.err")"
 grep -q '不可证明' "$SANDBOX/r9.err" \
   && pass "R9 拒绝原因点明「全部发现已登记」不可证明" || fail "R9" "stderr 缺原因：$(tail -4 "$SANDBOX/r9.err")"
 [[ "$(jq -r '.pin.pinned' "$REGDIR/half-p1.json")" == "true" ]] \
@@ -550,14 +552,14 @@ grep -q '不可证明' "$SANDBOX/r9.err" \
 seed_reg corrupt-p1 explore ok "$NOW_ISO" true
 printf 'not-json\n' > "$ART/corrupt-p1/run.json"
 run_cmd r10 "$DEVENV" e2e unpin corrupt-p1
-[[ "$RC" == 8 ]] && pass "R10 证据损坏 → 拒绝 no-findings 解钉 exit 8" || fail "R10" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/r10.err")"
+[[ "$RC" == 8 ]] && pass "R10 证据损坏 → 拒绝 no-findings 解钉 exit 8" || fail "R10" "rc=${RC}（期望 8）err=$(tail -4 "$SANDBOX/r10.err")"
 grep -q '不可判定' "$SANDBOX/r10.err" \
   && pass "R10 拒绝原因点明证据不可判定" || fail "R10" "stderr 缺原因：$(tail -4 "$SANDBOX/r10.err")"
 [[ "$(jq -r '.pin.pinned' "$REGDIR/corrupt-p1.json")" == "true" ]] \
   && pass "R10 仍保持钉住" || fail "R10" "pin 状态被改：$(jq -c '.pin' "$REGDIR/corrupt-p1.json")"
 # 显式放弃仍是唯一出口
 run_cmd r10b "$DEVENV" e2e unpin corrupt-p1 --abandon --reason "取证损坏，人工放弃"
-[[ "$RC" == 0 ]] && pass "R10 显式放弃（--abandon --reason）仍可解钉" || fail "R10b" "rc=$RC（期望 0）"
+[[ "$RC" == 0 ]] && pass "R10 显式放弃（--abandon --reason）仍可解钉" || fail "R10b" "rc=${RC}（期望 0）"
 
 # ---------------------------------------------------------------------------
 # R7 钉住清单查询（原因 + 时长）+ e2e runs 含 pin 状态

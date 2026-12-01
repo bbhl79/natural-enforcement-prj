@@ -551,7 +551,7 @@ cmd_down() {
       --volumes) args+=(-v); vol=removed ;;
       --force) force=1 ;;
       --ignore-pins) ignore_pins=1 ;;
-      *) die 2 "未知参数：$a（用法：down [--volumes] [--force] [--ignore-pins]）" ;;
+      *) die 2 "未知参数：${a}（用法：down [--volumes] [--force] [--ignore-pins]）" ;;
     esac
   done
   # 钉住保护（review2 P14）：--volumes 删的是**命名卷**——postgres pgdata 里装着
@@ -748,7 +748,7 @@ cmd_verify() {
       die "$diff_rc" "$E2E_VERIFY_REFUSAL"
     fi
     ev gate.completed gate="diff" result="ok" base="$diff_base"
-    note "verify 全绿（docs + lint + typecheck + test:unit + 生命周期 + diff 级基线 $diff_base）"
+    note "verify 全绿（docs + lint + typecheck + test:unit + 生命周期 + diff 级基线 ${diff_base}）"
     final ok 0 docs=ok lint=ok typecheck=ok test_unit=ok lifecycle=ok diff=ok diffBase="$diff_base"
   else
     note "verify 全绿（docs + lint + typecheck + test:unit + 生命周期；diff 级未跑——本地默认，CI 须带 --diff-base）"
@@ -1373,7 +1373,7 @@ cmd_reclaim_images() {
     NF && ($4 == "" && $5 != "" && $5 != proj) { n++ }
     END { print n + 0 }' "$work/images.tsv")"
   if (( n_drop > 0 )); then
-    note "范围过滤：排除 ${n_drop} 个外项目产物镜像（devenv.project ≠ $DEVENV_PROJECT_ID）"
+    note "范围过滤：排除 ${n_drop} 个外项目产物镜像（devenv.project ≠ ${DEVENV_PROJECT_ID}）"
     awk -F'\t' -v proj="$DEVENV_PROJECT_ID" -v OFS='\t' '
       NF && ($4 == "" && $5 != "" && $5 != proj) { next }
       { print }' "$work/images.tsv" > "$work/images-filtered.tsv"
@@ -1552,7 +1552,7 @@ cmd_branch_cleanup() {
     case "$rc" in
       3) warn "无法判定（fail closed，不删除）：$n 项原因" ;;
       6) warn "目标 worktree 持有活跃栈锁/租约（exit 6，绝不强拆）：$n 项原因" ;;
-      *) warn "拒绝清理分支 $branch：$n 项原因（见上；不存在强制删除路径）" ;;
+      *) warn "拒绝清理分支 ${branch}：$n 项原因（见上；不存在强制删除路径）" ;;
     esac
     final failed "$rc" branch="$branch" reasons="$n" pr="${BC_PR_NUMBER:-}" merged_head="${BC_MERGED_HEAD:-}"
     exit "$rc"
@@ -1561,7 +1561,7 @@ cmd_branch_cleanup() {
   # 判定通过：dry-run 报告 / --apply 删除（worktree + 分支）
   local wt_note="${BC_WORKTREE:-无}"
   if [[ $apply == 0 ]]; then
-    note "可安全清理（dry-run，未删除）：分支 $branch（worktree=$wt_note；PR #${BC_PR_NUMBER:-?} 已合入；合入 head=$BC_MERGED_HEAD；squash 提交=${BC_MERGE_COMMIT:-?}）。加 --apply 执行删除。"
+    note "可安全清理（dry-run，未删除）：分支 ${branch}（worktree=${wt_note}；PR #${BC_PR_NUMBER:-?} 已合入；合入 head=${BC_MERGED_HEAD}；squash 提交=${BC_MERGE_COMMIT:-?}）。加 --apply 执行删除。"
     final ok 0 branch="$branch" action=dry-run worktree="$wt_note" pr="${BC_PR_NUMBER:-}" \
       merged_head="$BC_MERGED_HEAD" merge_commit="${BC_MERGE_COMMIT:-}" reasons=0
     exit 0
@@ -1573,16 +1573,16 @@ cmd_branch_cleanup() {
   fi
   local now_tip
   now_tip=$(git -C "$REPO_ROOT" rev-parse --verify "refs/heads/$branch" 2>/dev/null) || now_tip=""
-  [[ "$now_tip" == "$BC_TIP" ]] || bc_fail_apply 4 "分支 $branch 在判定后被修改（tip ${now_tip:-?} ≠ 判定基准 $BC_TIP）——拒绝删除，请重新判定"
+  [[ "$now_tip" == "$BC_TIP" ]] || bc_fail_apply 4 "分支 $branch 在判定后被修改（tip ${now_tip:-?} ≠ 判定基准 ${BC_TIP}）——拒绝删除，请重新判定"
   if [[ -n "$BC_WORKTREE" ]]; then
-    git -C "$REPO_ROOT" worktree remove "$BC_WORKTREE" 1>&2 || bc_fail_apply 4 "worktree 移除失败：$BC_WORKTREE（判定已通过但删除失败，现场保留）"
+    git -C "$REPO_ROOT" worktree remove "$BC_WORKTREE" 1>&2 || bc_fail_apply 4 "worktree 移除失败：${BC_WORKTREE}（判定已通过但删除失败，现场保留）"
     # #75 评审裁决：不注销其机器级登记——gitDir 消失使登记自然判定 dead，
     # 保留 dead 条目正是回收「正路删除的 worktree 镜像」的依据；注销会让
     # suffix 落入「未登记=待确认」，其镜像成为永久垃圾（评审实测推论）。
   fi
   # 原子 compare-and-delete：仅当 ref 仍等于判定基准 BC_TIP 时删除（并发新增提交即失败，不强删）
-  git -C "$REPO_ROOT" update-ref -d "refs/heads/$branch" "$BC_TIP" 1>&2 || bc_fail_apply 4 "分支删除失败：$branch（ref 已变动或删除失败，现场保留）"
-  note "已清理：分支 $branch（worktree=$wt_note 已移除；PR #${BC_PR_NUMBER:-?} 合入 head=$BC_MERGED_HEAD；squash 提交=${BC_MERGE_COMMIT:-?}）"
+  git -C "$REPO_ROOT" update-ref -d "refs/heads/$branch" "$BC_TIP" 1>&2 || bc_fail_apply 4 "分支删除失败：${branch}（ref 已变动或删除失败，现场保留）"
+  note "已清理：分支 ${branch}（worktree=$wt_note 已移除；PR #${BC_PR_NUMBER:-?} 合入 head=${BC_MERGED_HEAD}；squash 提交=${BC_MERGE_COMMIT:-?}）"
   final ok 0 branch="$branch" action=cleaned worktree="$wt_note" pr="${BC_PR_NUMBER:-}" \
     merged_head="$BC_MERGED_HEAD" merge_commit="${BC_MERGE_COMMIT:-}" reasons=0
   exit 0

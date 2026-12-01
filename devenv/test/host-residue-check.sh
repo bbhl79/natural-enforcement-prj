@@ -69,7 +69,7 @@ done
   exit 2
 }
 [[ -f "$WORKSPACE_YAML" ]] || {
-  echo "[residue] fatal: 找不到 catalog 事实源 $WORKSPACE_YAML（须从仓库内脚本位置运行）" >&2
+  echo "[residue] fatal: 找不到 catalog 事实源 ${WORKSPACE_YAML}（须从仓库内脚本位置运行）" >&2
   exit 2
 }
 
@@ -175,7 +175,7 @@ for pnpm_cache_root in "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"; do
     pkg="${rel%.jsonl}"
     for c in ${CATALOG_PKGS[@]+"${CATALOG_PKGS[@]}"}; do
       if [[ "$pkg" == "$c" ]]; then
-        report "pnpm-metadata-cache" "$meta_file（包 $c）"
+        report "pnpm-metadata-cache" "${meta_file}（包 ${c}）"
         break
       fi
     done

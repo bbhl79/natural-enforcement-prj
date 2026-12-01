@@ -271,7 +271,7 @@ REG="$REPO_ROOT/.devenv-state/e2e-runs"
 DBS="$(jq -r '.database' "$REG/${RUN_BASE}-w3-a1.json" "$REG/${RUN_BASE}-w3-a2.json" "$REG/${RUN_BASE}-w3-a3.json" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
 [[ "$DBS" == 3 ]] \
   && pass "S3 每轮独立数据库键空间（3 个不同库名）——固定空白名重复创建不撞唯一约束" \
-  || fail "S3db" "独立库数=$DBS（期望 3）"
+  || fail "S3db" "独立库数=${DBS}（期望 3）"
 TRACKS="$(jq -r '.track' "$REG/${RUN_BASE}-w3-a1.json" "$REG/${RUN_BASE}-w3-a2.json" "$REG/${RUN_BASE}-w3-a3.json" 2>/dev/null | sort -u)"
 [[ "$TRACKS" == "replay" ]] \
   && pass "S3 运行登记册 track=replay（复用 #70 登记册，可 devenv e2e runs 查）" \
@@ -323,7 +323,7 @@ printf 'final_tree=%s\n' "$FINAL_SIG" >> "$ART/context.txt"
 if [[ "$BASE_SIG" == "$FINAL_SIG" ]]; then
   pass "C1 夹具清理后工作树签名回到基线（临时记录/脚本不入仓库）"
 else
-  fail "C1" "签名不符：base=$BASE_SIG final=$FINAL_SIG（见 $ART/context.txt）"
+  fail "C1" "签名不符：base=$BASE_SIG final=${FINAL_SIG}（见 $ART/context.txt）"
 fi
 run c2 "$DEVENV" --json e2e defect list
 [[ "$(rc_of c2)" == 0 ]] && last_json c2 '.defects == []' \
@@ -336,7 +336,7 @@ run c2 "$DEVENV" --json e2e defect list
   echo "- HEAD：$(git -C "$REPO_ROOT" rev-parse HEAD)"
   echo "- 基线/终态工作树签名：$BASE_SIG / $FINAL_SIG"
   echo "- run base：$RUN_BASE"
-  echo "- 通过：$PASS_COUNT；失败：$FAILURES"
+  echo "- 通过：${PASS_COUNT}；失败：$FAILURES"
   echo
   echo "## 逐项结果"
   cat "$ART/results.txt"

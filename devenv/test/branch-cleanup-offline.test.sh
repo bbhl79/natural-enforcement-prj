@@ -240,7 +240,7 @@ rc=0
   > "$OUT/bc7.out" 2> "$OUT/bc7.err" || rc=$?
 [[ "$rc" == "3" ]] && git -C "$SANDBOX" show-ref --verify --quiet refs/heads/feat/bc7 \
   && pass "BC7 PR 查询失败 → exit 3 fail-closed（即便 --apply 也不删除，分支仍在）" \
-  || fail "BC7" "rc=$rc：$(head -4 "$OUT/bc7.err")"
+  || fail "BC7" "rc=${rc}：$(head -4 "$OUT/bc7.err")"
 
 # ---------------------------------------------------------------------------
 # 6. archive 标签规则集 + 合入后自动删除设置漂移核对（BC8 系——AC4 / AC1 远端）
@@ -325,7 +325,7 @@ PATH="$SANDBOX/stubbin:$PATH" env BP_FIXTURE_DIR="$FIX" BP_GITHUB_TOKEN=stub-adm
   > "$OUT/bp8h.out" 2> "$OUT/bp8h.err" || rc=$?
 [[ "$rc" == "1" ]] && grep -q "delete_branch_on_merge" "$OUT/bp8h.err" \
   && pass "BC8h 管理员强校验 + 自动删除字段缺失 → exit 1 fail-closed（确认凭据具备 push 权限）" \
-  || fail "BC8h" "rc=$rc：$(head -5 "$OUT/bp8h.err")"
+  || fail "BC8h" "rc=${rc}：$(head -5 "$OUT/bp8h.err")"
 
 # BC8g 额外 tag 规则集覆盖 archive/*（非保存配置）→ 漂移
 write_bp_fixtures
@@ -355,7 +355,7 @@ rc=0
   > "$OUT/bc9.out" 2> "$OUT/bc9.err" || rc=$?
 [[ "$rc" == "6" ]] && git -C "$SANDBOX" show-ref --verify --quiet refs/heads/feat/bc9 && [[ -d "$WT9" ]] \
   && pass "BC9 目标 worktree 持活跃栈锁 → exit 6 拒绝（绝不强拆，分支/worktree 保留）" \
-  || fail "BC9" "rc=$rc：$(head -4 "$OUT/bc9.err")"
+  || fail "BC9" "rc=${rc}：$(head -4 "$OUT/bc9.err")"
 rm -rf "$SANDBOX/locks"
 git -C "$SANDBOX" worktree remove --force "$WT9"
 

@@ -238,5 +238,5 @@ END_SIG="$(tree_signature)"
 } > "$ART/SUMMARY.md"
 
 echo "------------------------------------------------------------"
-echo "e2e report 冒烟完成：${PASS_COUNT} 通过，${FAILURES} 失败（证据：$ART）"
+echo "e2e report 冒烟完成：${PASS_COUNT} 通过，${FAILURES} 失败（证据：${ART}）"
 [[ "$FAILURES" == 0 ]]

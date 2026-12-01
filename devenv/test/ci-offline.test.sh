@@ -357,7 +357,7 @@ printf '{"before":"%s"}\n' "$DB_HEAD" > "$SANDBOX/event-push.json"
 run_db db2 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$SANDBOX/event-push.json"
 expect_rc "DB2 push 真实前一提交解析成功" 0 db2
 [[ "$(cat "$OUT/db2.out")" == "$DB_HEAD" ]] \
-  && pass "DB2 stdout = 载荷 before 真实前一提交 SHA" || fail "DB2" "stdout 不符：$(cat "$OUT/db2.out")（期望 $DB_HEAD）"
+  && pass "DB2 stdout = 载荷 before 真实前一提交 SHA" || fail "DB2" "stdout 不符：$(cat "$OUT/db2.out")（期望 ${DB_HEAD}）"
 
 # DB3 push 载荷 before 全零（初始推送/新分支边缘）→ 显式报错，不静默跳过
 printf '{"before":"0000000000000000000000000000000000000000"}\n' > "$SANDBOX/event-push-zero.json"
@@ -397,7 +397,7 @@ DB_BASE_TIP="$(git -C "$SANDBOX/baseclone" rev-parse HEAD)"
 run_db db7 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=dev
 expect_rc "DB7 pull_request 真实 base ref 解析成功" 0 db7
 [[ "$(cat "$OUT/db7.out")" == "$DB_BASE_TIP" ]] \
-  && pass "DB7 stdout = fetch 后 origin/dev tip（非夹具 HEAD）" || fail "DB7" "stdout 不符：$(cat "$OUT/db7.out")（期望 $DB_BASE_TIP）"
+  && pass "DB7 stdout = fetch 后 origin/dev tip（非夹具 HEAD）" || fail "DB7" "stdout 不符：$(cat "$OUT/db7.out")（期望 ${DB_BASE_TIP}）"
 
 # DB8 pull_request 缺 GITHUB_BASE_REF → 显式报错
 run_db db8 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request
@@ -414,7 +414,7 @@ printf '{"repository":{"default_branch":"dev"}}\n' > "$SANDBOX/event.json"
 run_db db10 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$SANDBOX/event.json"
 expect_rc "DB10 workflow_dispatch 默认分支基线解析成功" 0 db10
 [[ "$(cat "$OUT/db10.out")" == "$DB_BASE_TIP" ]] \
-  && pass "DB10 stdout = origin/dev tip（载荷默认分支）" || fail "DB10" "stdout 不符：$(cat "$OUT/db10.out")（期望 $DB_BASE_TIP）"
+  && pass "DB10 stdout = origin/dev tip（载荷默认分支）" || fail "DB10" "stdout 不符：$(cat "$OUT/db10.out")（期望 ${DB_BASE_TIP}）"
 
 # DB11 workflow_dispatch 缺事件载荷 → 显式报错（不猜基线）
 run_db db11 GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch

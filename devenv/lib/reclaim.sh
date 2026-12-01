@@ -50,7 +50,7 @@ worktree_register() {
   [[ -z "${DEVENV_WORKTREE_ID:-}" ]] || return 0
   local root tmp
   root="$(reclaim_registry_root)"
-  mkdir -p "$root" 2>/dev/null || { warn "worktree 登记目录不可写：$root（回收核对将按未登记=待确认处理，不影响本命令）"; return 0; }
+  mkdir -p "$root" 2>/dev/null || { warn "worktree 登记目录不可写：${root}（回收核对将按未登记=待确认处理，不影响本命令）"; return 0; }
   tmp="$root/.wt-$WT_SUFFIX.$$.tmp"
   jq -n \
     --arg suffix "$WT_SUFFIX" --arg gitDir "$WT_IDENTITY" --arg root "$REPO_ROOT" \
@@ -350,7 +350,10 @@ RECLAIM_CLASSIFY_AWK=$(cat <<'AWKPROGRAM_EOF'
       }
       return "foreign"          # 非三兄弟 tag（含非项目前缀，人工存档）→ 待确认
     }
-    function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
+    # 注意：双引号匹配用字符串正则（gsub 的第一个参数）而非正则字面量——bash 3.2
+    # （macOS 自带）在 $(…) 内嵌 heredoc 时会把正则字面量里的裸双引号计入引号配对，
+    # 导致整个脚本解析失败（unexpected EOF）。
+    function jesc(s) { gsub(/\\/, "\\\\", s); gsub("\"", "\\\"", s); return s }
     function emit(id, verdict, reason, tags, size,   cntkey) {
       printf "%s\t%s\t%s\n", id, verdict, reason >> (outdir "/verdicts.tsv")
       printf "{\"event\":\"reclaim.image\",\"id\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\",\"tags\":\"%s\",\"sizeBytes\":\"%s\"}\n", \
@@ -490,7 +493,7 @@ reclaim_apply_one() { # <imageId> <scan-tag-set（空格分隔，已去 docker.i
     esac
   done
   if [[ -n "$fail_untag" ]]; then
-    printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（$fail_untag；${untag_kind}）——本体保留"
+    printf '%s\t%s\t%s\n' "$id" "kept" "tag 摘除失败（${fail_untag}；${untag_kind}）——本体保留"
     return 0
   fi
   # 摘除后复核本体是否仍在（podman 行为：摘除最后一个 tag 时会连带删除本体——

@@ -141,27 +141,27 @@ run_verify() { # <out-prefix>
 expect_docs_fail() { # <name> <fixed-string>
   local name="$1" pattern="$2" rc=0
   run_verify "$SANDBOX/$name" || rc=$?
-  if (( rc == 4 )); then pass "$name：verify → 4"; else fail "$name" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/$name.err")"; fi
+  if (( rc == 4 )); then pass "${name}：verify → 4"; else fail "$name" "期望 4 实际 ${rc}：$(tail -3 "$SANDBOX/$name.err")"; fi
   if grep -Fq -- "$pattern" "$SANDBOX/$name.err"; then
-    pass "$name：报告含 $pattern"
+    pass "${name}：报告含 $pattern"
   else
-    fail "$name：报告" "缺 $pattern：$(tail -3 "$SANDBOX/$name.err")"
+    fail "${name}：报告" "缺 ${pattern}：$(tail -3 "$SANDBOX/$name.err")"
   fi
 }
 
 assert_verify_schema() { # <name> <jq-filter>
   local name="$1" filter="$2"
   if tail -1 "$SANDBOX/$name.out" | jq -e "$filter" >/dev/null 2>&1; then
-    pass "$name：verify 六阶段终值字段稳定"
+    pass "${name}：verify 六阶段终值字段稳定"
   else
-    fail "$name：终值 schema" "$(tail -1 "$SANDBOX/$name.out")"
+    fail "${name}：终值 schema" "$(tail -1 "$SANDBOX/$name.out")"
   fi
 }
 
 # T1：基线一致 → 0，六阶段字段齐全。
 rc=0
 run_verify "$SANDBOX/baseline" || rc=$?
-if (( rc == 0 )); then pass "T1 文档一致：verify → 0"; else fail "T1 文档一致" "期望 0 实际 $rc：$(tail -3 "$SANDBOX/baseline.err")"; fi
+if (( rc == 0 )); then pass "T1 文档一致：verify → 0"; else fail "T1 文档一致" "期望 0 实际 ${rc}：$(tail -3 "$SANDBOX/baseline.err")"; fi
 assert_verify_schema baseline '.docs == "ok" and .lint == "ok" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "ok" and .diff == "skipped"'
 
 # T2：帮助命令字段漂移 → 4 + docs，且未运行阶段显式 not-run。
@@ -418,7 +418,7 @@ export MOCK_FAIL_GATE=lint
 rc=0
 run_verify "$SANDBOX/lint-fail" || rc=$?
 unset MOCK_FAIL_GATE
-if (( rc == 4 )); then pass "T13 lint 失败：verify → 4"; else fail "T13 lint 失败" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/lint-fail.err")"; fi
+if (( rc == 4 )); then pass "T13 lint 失败：verify → 4"; else fail "T13 lint 失败" "期望 4 实际 ${rc}：$(tail -3 "$SANDBOX/lint-fail.err")"; fi
 assert_verify_schema lint-fail '.docs == "ok" and .lint == "fail(1)" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "not-run" and .diff == "not-run"'
 
 # T14：lifecycle 失败 → 7，diff not-run。
@@ -427,7 +427,7 @@ export MOCK_FAIL_LIFECYCLE=1
 rc=0
 run_verify "$SANDBOX/lifecycle-fail" || rc=$?
 unset MOCK_FAIL_LIFECYCLE
-if (( rc == 7 )); then pass "T14 lifecycle 失败：verify → 7"; else fail "T14 lifecycle 失败" "期望 7 实际 $rc：$(tail -3 "$SANDBOX/lifecycle-fail.err")"; fi
+if (( rc == 7 )); then pass "T14 lifecycle 失败：verify → 7"; else fail "T14 lifecycle 失败" "期望 7 实际 ${rc}：$(tail -3 "$SANDBOX/lifecycle-fail.err")"; fi
 assert_verify_schema lifecycle-fail '.docs == "ok" and .lint == "ok" and .typecheck == "ok" and .test_unit == "ok" and .lifecycle == "fail(7)" and .diff == "not-run"'
 
 # T15：快照/构建提前失败也补六阶段 not-run 字段。
@@ -436,12 +436,12 @@ export MOCK_FAIL_FRESHNESS=1
 rc=0
 run_verify "$SANDBOX/freshness-fail" || rc=$?
 unset MOCK_FAIL_FRESHNESS
-if (( rc == 4 )); then pass "T15 新鲜度失败：verify → 4"; else fail "T15 新鲜度失败" "期望 4 实际 $rc：$(tail -3 "$SANDBOX/freshness-fail.err")"; fi
+if (( rc == 4 )); then pass "T15 新鲜度失败：verify → 4"; else fail "T15 新鲜度失败" "期望 4 实际 ${rc}：$(tail -3 "$SANDBOX/freshness-fail.err")"; fi
 assert_verify_schema freshness-fail '.docs == "ok" and .lint == "not-run" and .typecheck == "not-run" and .test_unit == "not-run" and .lifecycle == "not-run" and .diff == "not-run"'
 
 # T16：入口阅读预算与权威指针。
 agents_lines="$(wc -l < "$REPO_ROOT/AGENTS.md" | tr -d ' ')"
-if (( agents_lines < 200 )); then pass "T15 AGENTS.md 少于 200 行（$agents_lines）"; else fail "T15 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
+if (( agents_lines < 200 )); then pass "T15 AGENTS.md 少于 200 行（${agents_lines}）"; else fail "T15 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
 for pointer in 'devenv/COMMANDS.md' 'docs/agents/worktree-guide.md' 'docs/agents/session-protocol.md' 'docs/agents/issue-tracker.md'; do
   if grep -q "$pointer" "$REPO_ROOT/AGENTS.md"; then pass "T15 AGENTS 指针：$pointer"; else fail "T15 AGENTS 指针" "缺 $pointer"; fi
 done

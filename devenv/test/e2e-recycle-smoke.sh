@@ -59,11 +59,11 @@ bucket_exists() { bucket_list | grep -qx "$1"; }
 RID="exp113-pin-$$"
 ev_run explore-pin "$DEVENV" --json explore --run-id "$RID"
 RC=$?
-[[ "$RC" == 0 ]] && ok "explore 钉住演练 run exit 0（run=$RID）" || bad "explore-pin" "rc=$RC（见 explore-pin.err）"
+[[ "$RC" == 0 ]] && ok "explore 钉住演练 run exit 0（run=${RID}）" || bad "explore-pin" "rc=${RC}（见 explore-pin.err）"
 DB="e2e_$(printf '%s' "$RID" | tr -c 'a-z0-9' '_')"; BU="$RID"
 [[ "$(jq -r '.pin.pinned' "$REG/$RID.json" 2>/dev/null)" == "true" ]] \
   && ok "登记册 pin.pinned=true（explore 默认钉住）" || bad "pin-state" "$(jq -c '.pin' "$REG/$RID.json" 2>/dev/null)"
-db_exists "$DB" && ok "钉住 run 数据库存活过 run 结束回收点（$DB）" || bad "db-survive" "$DB 不存在"
+db_exists "$DB" && ok "钉住 run 数据库存活过 run 结束回收点（${DB}）" || bad "db-survive" "$DB 不存在"
 # bucket 存活断言移至清理后 settled 点（compose down 紧接的 tools 探针有竞态；见末尾 pin-exempt）
 [[ -f "$ART/$RID/run.json" && -f "$ART/$RID/results.json" ]] \
   && ok "钉住 run 产物保留（run.json + results.json）" || bad "artifacts" "$ART/$RID 缺失"
@@ -71,7 +71,7 @@ db_exists "$DB" && ok "钉住 run 数据库存活过 run 结束回收点（$DB�
   && ok "run.json 含 pin 状态" || bad "runjson-pin" "缺 pin"
 # 计算容器已停（per-run 项目容器经 compose down 移除）
 LIVE="$($DEVENV --json ps -a 2>/dev/null | jq -s --arg p "${PROJ}-e2e-${RID}" '[.[] | select((.Names // "") | startswith($p))] | length' 2>/dev/null || echo '?')"
-[[ "$LIVE" == "0" ]] && ok "钉住 run 计算容器已停（per-run 项目容器已移除）" || bad "compute-stop" "live=$LIVE（per-run 容器残留）"
+[[ "$LIVE" == "0" ]] && ok "钉住 run 计算容器已停（per-run 项目容器已移除）" || bad "compute-stop" "live=${LIVE}（per-run 容器残留）"
 
 # --- 2. 单 run 占用实测（窗口校准）---------------------------------------------
 ART_KB="$(du -sk "$ART/$RID" 2>/dev/null | awk '{print $1}')"
@@ -89,7 +89,7 @@ ok "单 run 占用实测落 footprint.txt（产物 ${ART_KB:-0} KB / 库 ${DB_BY
 # --- 3. 老化未钉住 run 启动清理；钉住豁免；开发资源完好 -------------------------
 AGED="exp113-aged-$$"
 ev_run explore-aged "$DEVENV" explore --run-id "$AGED"
-[[ "$?" == 0 ]] && ok "老化演练 run exit 0（run=$AGED）" || bad "explore-aged" "见 explore-aged.err"
+[[ "$?" == 0 ]] && ok "老化演练 run exit 0（run=${AGED}）" || bad "explore-aged" "见 explore-aged.err"
 ev_run unpin-aged "$DEVENV" e2e unpin "$AGED" --abandon --reason "回收演练：显式放弃转窗口"
 [[ "$?" == 0 ]] && ok "老化 run 显式放弃解钉（转窗口）" || bad "unpin-aged" "见 unpin-aged.err"
 # 开发 bucket 懒创建（首次 dev 上传才建）：显式建立以便实证「清理永不触碰开发 bucket」
@@ -110,10 +110,10 @@ if bucket_exists "$AGED"; then bad "aged-bucket" "$AGED 未被清理"; else ok "
 # 钉住 run 豁免（即使沙箱时间 +8 天）；bucket 存活在此 settled 点断言（探针可靠）
 db_exists "$DB" && [[ -d "$ART/$RID" ]] && [[ "$(jq -r '.pin.pinned' "$REG/$RID.json")" == "true" ]] \
   && ok "钉住 run 豁免窗口（库/产物/pin 仍在）" || bad "pin-exempt" "钉住 run 被误清"
-bucket_exists "$BU" && ok "钉住 run bucket 存活过清理（豁免窗口，$BU）" || bad "bucket-survive" "$BU 不存在"
+bucket_exists "$BU" && ok "钉住 run bucket 存活过清理（豁免窗口，${BU}）" || bad "bucket-survive" "$BU 不存在"
 # 开发资源完好
 db_exists natural_enforcement_dev && ok "开发库 natural_enforcement_dev 完好（永不进候选集）" || bad "dev-db" "开发库受损"
 bucket_exists ne-dev-evidence && ok "开发 bucket ne-dev-evidence 完好" || bad "dev-bucket" "开发 bucket 受损"
 
-ev_log "真跑冒烟完成：FAILURES=$FAILURES（证据 $EV）"
+ev_log "真跑冒烟完成：FAILURES=${FAILURES}（证据 ${EV}）"
 [[ "$FAILURES" == 0 ]]

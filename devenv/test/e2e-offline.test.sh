@@ -256,7 +256,7 @@ run_cmd() { # run_cmd <name> <cmd...>
   set -e
 }
 
-echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
+echo "沙箱 worktree 身份：${DEVENV_WORKTREE_ID}（suffix=${MOCK_STACK_SUFFIX}）"
 
 # ---------------------------------------------------------------------------
 # E1 e2e build：执行器镜像经真实入口构建；版本严格同源；命中复用
@@ -388,7 +388,7 @@ fi
 # ---------------------------------------------------------------------------
 : > "$STATE/calls.log"
 MOCK_PLAYWRIGHT_RC=3 run_cmd e4 "$DEVENV" explore --run-id findings-a1
-[[ "$RC" == 4 ]] && pass "E4 探索发现 exit 4" || fail "E4" "rc=$RC（期望 4）"
+[[ "$RC" == 4 ]] && pass "E4 探索发现 exit 4" || fail "E4" "rc=${RC}（期望 4）"
 grep -q '按产出处理' "$SANDBOX/e4.err" \
   && pass "E4 明确「失败=产出」处理语义" || fail "E4" "stderr 未标注产出语义：$(tail -5 "$SANDBOX/e4.err")"
 grep -q '不要未经判读就改测试栈' "$SANDBOX/e4.err" \
@@ -410,7 +410,7 @@ printf '%s %s\n' "$CAP_HOLDER" "$(date +%s)" > "$DEVENV_LOCK_ROOT/e2e-owner-$MOC
 run_cmd e5cap env E2E_MAX_CONCURRENT_RUNS=1 "$DEVENV" explore --run-id capped-a1
 kill -9 "$CAP_HOLDER" 2>/dev/null; wait "$CAP_HOLDER" 2>/dev/null || true
 rm -rf "$DEVENV_LOCK_ROOT/e2e-owner-$MOCK_STACK_SUFFIX-other-a.lock"
-[[ "$RC" == 6 ]] && pass "E5 启动期预留计入并发上限，达上限 exit 6" || fail "E5cap" "rc=$RC（期望 6）"
+[[ "$RC" == 6 ]] && pass "E5 启动期预留计入并发上限，达上限 exit 6" || fail "E5cap" "rc=${RC}（期望 6）"
 grep -q '并发 e2e run 已达上限' "$SANDBOX/e5cap.err" \
   && pass "E5 上限拒绝说明计数含启动预留与修复线索" || fail "E5cap" "stderr 未说明上限：$(tail -3 "$SANDBOX/e5cap.err")"
 if grep -q 'network create' "$STATE/calls.log" || grep -q 'up -d api worker web' "$STATE/calls.log" \
@@ -430,7 +430,7 @@ printf '%s %s\n' "$SAME_HOLDER" "$(date +%s)" > "$DEVENV_LOCK_ROOT/e2e-owner-$MO
 run_cmd e5same "$DEVENV" explore --run-id same-a1
 kill -9 "$SAME_HOLDER" 2>/dev/null; wait "$SAME_HOLDER" 2>/dev/null || true
 rm -rf "$DEVENV_LOCK_ROOT/e2e-owner-$MOCK_STACK_SUFFIX-same-a1.lock"
-[[ "$RC" == 6 ]] && pass "E5b 同 run id 所有权被占：第二个进程 exit 6" || fail "E5same" "rc=$RC（期望 6）"
+[[ "$RC" == 6 ]] && pass "E5b 同 run id 所有权被占：第二个进程 exit 6" || fail "E5same" "rc=${RC}（期望 6）"
 if grep -q 'network create' "$STATE/calls.log" || grep -q 'compose .* down' "$STATE/calls.log" \
     || grep -q 'network disconnect' "$STATE/calls.log" || grep -q 'DROP DATABASE' "$STATE/calls.log" \
     || grep -q 'delete-bucket' "$STATE/calls.log" || grep -q 'compose .* up -d' "$STATE/calls.log"; then
@@ -474,7 +474,7 @@ E5_BAD_RC=0
   source "$REPO_ROOT/devenv/lib/output.sh"; source "$REPO_ROOT/devenv/lib/e2e.sh"
   e2e_run_id_validate 'Bad_ID'
 ) >/dev/null 2>&1 || E5_BAD_RC=$?
-[[ "$E5_BAD_RC" == 2 ]] && pass "E5 非法 run id exit 2" || fail "E5" "非法 run id 未拒绝（rc=$E5_BAD_RC）"
+[[ "$E5_BAD_RC" == 2 ]] && pass "E5 非法 run id exit 2" || fail "E5" "非法 run id 未拒绝（rc=${E5_BAD_RC}）"
 (
   set -Eeuo pipefail
   REPO_ROOT="$MINI"; WT_SUFFIX="$MOCK_STACK_SUFFIX"; E2E_RUN_ID="abc"
