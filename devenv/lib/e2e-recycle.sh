@@ -89,7 +89,7 @@ e2e_compute_stop() { # 依赖当前 E2E_* 全局；停 per-run 容器 + 拆 per-
 
 # --- 资源枚举（孤儿扫描用；best-effort，失败返回空不阻塞）---------------------
 e2e_enum_dbs() {
-  compose exec -T db psql -U ne -d natural_enforcement_dev -Atc \
+  db_psql natural_enforcement_dev -Atc \
     "SELECT datname FROM pg_database WHERE datname ~ '^e2e_'" 2>/dev/null || true
 }
 e2e_enum_buckets() {

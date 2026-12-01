@@ -92,7 +92,7 @@ e2e_graduate_capture_runtime() { # → 0 已采集 / 4 实查失败或不一致
 # 迁移版本校验和：e2e 库 _prisma_migrations 已应用行实查 → 逐条 name/checksum + 聚合 sha256。
 e2e_graduate_capture_migrations() { # → 0 已采集 / 4 实查失败
   local rows
-  rows="$(compose exec -T db psql -U ne -d "$E2E_DB_NAME" -At -F '|' -v ON_ERROR_STOP=1 \
+  rows="$(db_psql "$E2E_DB_NAME" -At -F '|' -v ON_ERROR_STOP=1 \
     -c "SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY migration_name" 2>/dev/null)" || {
     E2E_GRAD_REFUSAL="迁移表实查失败（_prisma_migrations，库 ${E2E_DB_NAME}）"; return 4; }
   E2E_MIGRATION_ROWS="$(printf '%s\n' "$rows" | jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {name:.[0], checksum:.[1]})')"

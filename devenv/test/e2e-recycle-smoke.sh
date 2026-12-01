@@ -31,9 +31,17 @@ REG=".devenv-state/e2e-runs"
 ART=".artifacts/e2e"
 ev_log "HEAD=$(git rev-parse HEAD) clean=$(git status --porcelain | wc -l) worktree=${WT:-?} project=${PROJ:-?}"
 
+# psql 走 TCP + 容器内注入口令：官方 postgres 镜像 socket 为 trust，kartoza
+# （macOS 路线 B）为 peer——`psql -U ne` 以 root 执行会 FATAL（#78 Mac 实测）。
+db_query() { # <sql> → stdout
+  "$DEVENV" exec db -- bash -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d natural_enforcement_dev -Atc "$1"' \
+    _ "$1"
+}
+
 db_exists() { # <dbname> → 0 存在
   local n
-  n="$($DEVENV exec db -- psql -U ne -d natural_enforcement_dev -Atc "SELECT count(*) FROM pg_database WHERE datname='$1'" 2>/dev/null || echo 0)"
+  n="$(db_query "SELECT count(*) FROM pg_database WHERE datname='$1'" 2>/dev/null || echo 0)"
   [[ "$n" == "1" ]]
 }
 # tools 容器偶发启动慢/竞态：S3 探针带超时 + 重试（最多 3 次），避免单次抖动误判
@@ -75,7 +83,7 @@ LIVE="$($DEVENV --json ps -a 2>/dev/null | jq -s --arg p "${PROJ}-e2e-${RID}" '[
 
 # --- 2. 单 run 占用实测（窗口校准）---------------------------------------------
 ART_KB="$(du -sk "$ART/$RID" 2>/dev/null | awk '{print $1}')"
-DB_BYTES="$($DEVENV exec db -- psql -U ne -d natural_enforcement_dev -Atc "SELECT pg_database_size('$DB')" 2>/dev/null || echo 0)"
+DB_BYTES="$(db_query "SELECT pg_database_size('$DB')" 2>/dev/null || echo 0)"
 BU_BYTES="$(s3_node "${S3_CLIENT}const{ListObjectsV2Command}=require(\"@aws-sdk/client-s3\");(async()=>{let t=0,n=0,token;do{const p=await c.send(new ListObjectsV2Command({Bucket:process.argv[1],ContinuationToken:token}));for(const o of p.Contents||[]){t+=o.Size||0;n++}token=p.IsTruncated?p.NextContinuationToken:undefined}while(token);console.log(JSON.stringify({objects:n,bytes:t}))})().catch(e=>{console.error(e.message);process.exit(1)});" "$BU" || echo '{"objects":0,"bytes":0}')"
 {
   printf 'run=%s\n' "$RID"

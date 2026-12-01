@@ -296,15 +296,27 @@ e2e_disconnect_infra() {
   docker network rm "$E2E_NETWORK" >/dev/null 2>&1 || true
 }
 
+# psql 访问（跨 DB 镜像认证方式差异）：官方 postgres 镜像的本地 socket 认证为
+# trust，而 macOS 路线 B 的 kartoza 镜像为 peer——以 root 执行 `psql -U ne`
+# 在 kartoza 上直接 FATAL: Peer authentication failed（#78 Mac `devenv ci` 实测）。
+# 统一改走 TCP + 容器内注入口令（口令只在 db 容器内展开，不进宿主命令行与证据），
+# 与 devenv/test/worktree-isolation-smoke.sh 的既有写法同口径。
+db_psql() { # db_psql <dbname> [psql args...]
+  local db="$1"; shift
+  compose exec -T db bash -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$1" "${@:2}"' \
+    _ "$db" "$@"
+}
+
 # --- 每 run 数据环境 ----------------------------------------------------------
 e2e_db_purge() { # 幂等重建本 run 数据库（FORCE 断开活动连接）；绝不触碰开发库
-  compose exec -T db psql -U ne -d natural_enforcement_dev -v ON_ERROR_STOP=1 \
+  db_psql natural_enforcement_dev -v ON_ERROR_STOP=1 \
     -c "DROP DATABASE IF EXISTS \"$E2E_DB_NAME\" WITH (FORCE)" \
     -c "CREATE DATABASE \"$E2E_DB_NAME\"" >&2
 }
 
 e2e_db_drop() {
-  compose exec -T db psql -U ne -d natural_enforcement_dev \
+  db_psql natural_enforcement_dev \
     -c "DROP DATABASE IF EXISTS \"$E2E_DB_NAME\" WITH (FORCE)" >&2
 }
 
