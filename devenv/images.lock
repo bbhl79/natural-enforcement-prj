@@ -29,9 +29,17 @@ DB_IMAGE_PLATFORM=linux/amd64
 
 # 队列与对象存储（#69）：两者均为多架构镜像（Spec 支持环境节登记），
 # 锁 manifest-list digest；仅容器内网，无宿主端口。
-REDIS_IMAGE=redis:8.2.11-alpine@sha256:a18fce2f705d9782ccf6968f8dd94fa04566ff97e10a8d322ad72645243e4c0c
+#
+# #78 Mac 验收（2026-12-01）修正：原锁值（redis 8.2.11-alpine / rustfs 1.0.6）
+# 是 **amd64 子 manifest digest**，与 KIND=manifest-list 的语义不符——Windows/
+# amd64 上不可见，但在 arm64 Mac 上按平台摘要拉到的 amd64 镜像被迫走 qemu，
+# redis 健康检查（redis-cli）qemu 段错误直接使 `devenv up` 失败（exit 5）。
+# 现改为 index digest（amd64 子 manifest 与旧锁值逐字节相同——上游 tag 未移动，
+# Windows/amd64 运行内容不变；Mac 自动取 arm64 原生）。复核命令：registry API
+# `GET /v2/<repo>/manifests/<tag>` 取 Docker-Content-Digest 与 manifests[].platform。
+REDIS_IMAGE=redis:8.2.11-alpine@sha256:da23c2478319ceb4903857d77a2fd7aa5137d9e9d4c8165dafbacedac6403e95
 REDIS_IMAGE_KIND=manifest-list
-RUSTFS_IMAGE=rustfs/rustfs:1.0.6@sha256:0dff1515b3c52b5ce8c5df2263420c7f93ae1c5d07cca79e19e57cff86b84c85
+RUSTFS_IMAGE=rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
 RUSTFS_IMAGE_KIND=manifest-list
 
 # macOS ARM 路线（#53 Mac 实测选定；manifest-list digest，2026-11-27 本机 podman 实查）
