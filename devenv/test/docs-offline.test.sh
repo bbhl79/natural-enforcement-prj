@@ -81,6 +81,7 @@ case "${1:-}" in
     [[ "${MOCK_FAIL_FRESHNESS:-}" == "1" ]] && exit 1
     fmt="${5:-}"
     case "$fmt" in
+      *Os*Architecture*) printf '%s' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.tools.input-hash*) printf '%s' "$MOCK_TOOLS_HASH" ;;
       *devenv.snapshot.hash*) printf '%s %s' "$MOCK_SNAPSHOT" "$MOCK_TOOLS_ID" ;;
       *) exit 1 ;;

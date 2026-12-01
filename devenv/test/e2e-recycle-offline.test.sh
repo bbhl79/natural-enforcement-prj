@@ -168,6 +168,7 @@ case "$cmd" in
     pw="$(awk -F= '/^PW=/{print $2}' "$STATE/images/$id")"
     pwver="$(awk -F= '/^PWVER=/{print $2}' "$STATE/images/$id")"
     case "$fmt" in
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.snapshot.hash*devenv.playwright.image*) printf '%s %s\n' "$snap" "$pw" ;;
       *devenv.playwright.version*) printf '%s\n' "$pwver" ;;
       *devenv.snapshot.hash*) printf '%s\n' "$snap" ;;

@@ -480,7 +480,7 @@ cmd_build() {
 }
 
 regen_lockfile() { # $1=快照物化目录；lockgen 靶生成 lockfile 后 docker cp 导出（--lockfile-only 不拉包）
-  local dir="$1" target="lockgen"
+  local dir="$1" target="lockgen" plat
   ev step.started target="lockgen"
   # lockgen 用机器级共享资源（ne-lockgen:tmp 标签 + 同名遗留容器清理），跨 worktree
   # 互斥（#59：stack/migrate 锁 per-worktree，lockgen 机器级）；持锁期间其它 worktree
@@ -497,8 +497,12 @@ regen_lockfile() { # $1=快照物化目录；lockgen 靶生成 lockfile 后 dock
   [[ -f "$dir/pnpm-lock.yaml" ]] || target="lockgen-fresh"
   # 基础镜像经 build-arg 绑定 tools 内容寻址别名 tag（tag 名内嵌 tools 自身 ID，
   # 不可变语义与 ID 等价，#71：BuildKit 不支持 FROM 裸 image ID，见 stack.sh）
+  # --platform 取 tools 镜像自身平台（#78 Mac：arm64 宿主 + amd64-only 镜像时
+  # buildah 多阶段按宿主平台解析 FROM 会失败，见 tools_build_platform）
+  plat="$(tools_build_platform)"
   run_step "lockgen 镜像构建" \
     docker build -q -f "$dir/devenv/workspace.Dockerfile" --target "$target" -t ne-lockgen:tmp \
+      --platform "$plat" \
       --build-arg "TOOLS_IMAGE=$(tools_immutable_ref)" "$dir"
   local cid
   cid="$(docker create ne-lockgen:tmp)"

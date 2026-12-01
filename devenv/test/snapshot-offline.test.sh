@@ -90,6 +90,7 @@ case "$cmd" in
           shift 2 ;;
         --target) target="$2"; shift 2 ;;
         --build-arg) bargs="$bargs$2;"; shift 2 ;;
+        --platform) platform="$2"; shift 2 ;;
         -f) shift 2 ;;
         *) shift ;;
       esac
@@ -123,6 +124,7 @@ case "$cmd" in
     [[ -f "$STATE/images/$id" ]] || exit 1
     case "$fmt" in
       '{{.Id}}') printf '%s\n' "$id" ;;
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.snapshot.hash*devenv.base.image*)
         h="$(awk -F= '/^SNAPSHOT_HASH=/{print $2}' "$STATE/images/$id")"
         b="$(awk -F= '/^BASE_IMAGE=/{print $2}' "$STATE/images/$id")"
@@ -475,6 +477,26 @@ if [[ "$WS_LINE" != *"--build-arg TOOLS_IMAGE=$TOOLS_ID"* ]]; then
 else
   fail "S16c-d" "build-arg 传了裸 image ID——CI BuildKit 会当 registry 引用拉取：$WS_LINE"
 fi
+# S16e workspace 构建显式声明 --platform=<tools 镜像平台>（#78 Mac 冷启动实测：
+# arm64 宿主上 amd64-only 的 node/tools 镜像在多阶段构建中会被 buildah 按宿主
+# 平台过滤 → "image not known"；显式声明平台后按镜像自身平台解析）
+if [[ "$WS_LINE" == *"--platform linux/amd64"* ]]; then
+  pass "S16e workspace 构建显式声明 tools 镜像平台"
+else
+  fail "S16e" "缺 --platform：$WS_LINE"
+fi
+# S16f 平台取自 tools 镜像自身（非宿主/常量硬编码）：镜像平台变为 arm64 时
+# 解析结果随之变化（真实引擎报告 amd64 镜像 / arm64 宿主，见 #78 Mac 实测）
+TOOLS_IMAGE_EFFECTIVE="$TOOLS_ID"
+export MOCK_IMAGE_PLATFORM=linux/arm64
+PLAT_ARM="$(tools_build_platform)"
+unset MOCK_IMAGE_PLATFORM
+if [[ "$PLAT_ARM" == "linux/arm64" ]]; then
+  pass "S16f tools 平台参数跟随镜像平台（非硬编码）"
+else
+  fail "S16f" "tools_build_platform=$PLAT_ARM（期望 linux/arm64）"
+fi
+unset TOOLS_IMAGE_EFFECTIVE
 
 # S17 lockfile 缺席：lockgen-fresh 全量解析 → 导出 → 重新采集 → workspace 构建
 rm "$MINI/pnpm-lock.yaml"
@@ -493,13 +515,15 @@ if grep -q "SNAPSHOT_HASH=$(expected_tree)" "$DEVENV_STATE_DIR/workspace-image.e
 else
   fail "S17" "状态哈希未随 lockgen 更新"
 fi
-# S17b lockgen 构建同样绑定 tools（内容寻址别名 tag）；重新采集后 tools 输入未变 → 不重复建 tools
+# S17b lockgen 构建同样绑定 tools（内容寻址别名 tag）并声明 tools 镜像平台；
+# 重新采集后 tools 输入未变 → 不重复建 tools
 LOCKGEN_LINE="$(grep 'lockgen-fresh' "$LOG")"
 if [[ "$LOCKGEN_LINE" == *"--build-arg TOOLS_IMAGE=$(IMM_REF "$(cat "$TOOLS_TAG_FILE")")"* ]] \
+  && [[ "$LOCKGEN_LINE" == *"--platform linux/amd64"* ]] \
   && [[ "$(grep -cE '\-f [^ ]*devenv\/tools\.Dockerfile' "$LOG")" == "0" ]]; then
-  pass "S17b lockgen 绑定 tools 别名 tag 且重新采集后不重复建 tools"
+  pass "S17b lockgen 绑定 tools 别名 tag、声明平台且重新采集后不重复建 tools"
 else
-  fail "S17b" "lockgen 绑定/重检不符：$LOG"
+  fail "S17b" "lockgen 绑定/重检不符（tools 构建次数 $(grep -cE '\-f [^ ]*devenv\/tools\.Dockerfile' "$LOG")，wt tag=$(cat "$TOOLS_TAG_FILE" 2>/dev/null)）：$LOCKGEN_LINE"
 fi
 
 # S18 --lockgen 且 lockfile 在场：走增量 lockgen 靶

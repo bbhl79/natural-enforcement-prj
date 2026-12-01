@@ -236,7 +236,15 @@ case "$sub" in
     printf '%s\n' '{"Client":{"Version":"29.1.3"},"Server":{"Version":"6.1.4","Os":"linux","Arch":"amd64","Components":[{"Name":"Podman Engine","Version":"6.1.4"}]}}'
     ;;
   compose) exit 0 ;;
-  image)  exit 1 ;;       # 未构建：确保走 docker build 路径
+  image)
+    # tools 平台探针（#78）与"镜像未构建"模拟区分：平台探针按 fixture 应答，
+    # label 核对仍 exit 1 走 docker build 路径
+    fmt=""; prev=""
+    for a in "$@"; do [[ "$prev" == "--format" ]] && fmt="$a"; prev="$a"; done
+    if [[ "$fmt" == *Os*Architecture* ]]; then
+      printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}"; exit 0
+    fi
+    exit 1 ;;       # 未构建：确保走 docker build 路径
   tag)    exit 0 ;;
   build)
     tag=""; target=""

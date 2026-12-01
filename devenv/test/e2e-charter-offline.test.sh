@@ -448,6 +448,7 @@ case "$cmd" in
     tools="$(awk -F= '/^TOOLS=/{print $2}' "$STATE/images/$id")"
     base="$(awk -F= '/^BASE=/{print $2}' "$STATE/images/$id")"
     case "$fmt" in
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.tools.input-hash*) printf '%s\n' "$tools" ;;
       *devenv.snapshot.hash*devenv.playwright.image*) printf '%s %s\n' "$snap" "$pw" ;;
       *devenv.playwright.version*) printf '%s\n' "$pwver" ;;
