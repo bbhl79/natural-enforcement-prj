@@ -48,10 +48,25 @@ describe('CreateEnforcementPointSchema', () => {
     expect(CreateEnforcementPointSchema.safeParse({ name: '\t', lat: 0, lng: 0 }).success).toBe(false)
     expect(CreateEnforcementPointSchema.safeParse({ name: 'x\n', lat: 0, lng: 0 }).success).toBe(false)
     expect(CreateEnforcementPointSchema.safeParse({ name: '\u3000x', lat: 0, lng: 0 }).success).toBe(false)
-    // 合法名称不受影响：内部空白与非空白控制字符不属本规则（控制字符归 DEF-0003，未修复）
+    // 合法名称不受影响：内部空白照常接受（输入卫生只管首尾与控制字符）
     expect(CreateEnforcementPointSchema.safeParse({ name: '珠江 新城执法点', lat: 0, lng: 0 }).success).toBe(true)
     expect(CreateEnforcementPointSchema.safeParse({ name: 'a', lat: 0, lng: 0 }).success).toBe(true)
-    expect(CreateEnforcementPointSchema.safeParse({ name: 'a\u0001b', lat: 0, lng: 0 }).success).toBe(true)
+  })
+
+  it('拒绝控制字符与双向控制符（#134 修复 DEF-0003；与 validateOriginalName 同一 forbidden 集合）', () => {
+    // 非空白 C0/C1、行/段分隔符、双向控制符：内嵌与独占均拒
+    const forbidden = ['a\u0001b', '\u0001', 'a\u0007b', 'a\u001bb', 'a\u007fb', 'a\u0080b', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\u202Ab', 'a\u202Eb', 'a\u2066b', 'a\u2069b']
+    for (const name of forbidden) {
+      expect(
+        CreateEnforcementPointSchema.safeParse({ name, lat: 0, lng: 0 }).success,
+        `应拒绝含控制字符的名称：${JSON.stringify(name)}`,
+      ).toBe(false)
+    }
+    // NUL 仍拒（被 C0 集合覆盖，PostgreSQL text 无法存储）
+    expect(CreateEnforcementPointSchema.safeParse({ name: 'a\u0000b', lat: 0, lng: 0 }).success).toBe(false)
+    // 合法名称不受影响：普通标点/emoji/内部空格
+    expect(CreateEnforcementPointSchema.safeParse({ name: '珠江-新城_执法点 1', lat: 0, lng: 0 }).success).toBe(true)
+    expect(CreateEnforcementPointSchema.safeParse({ name: '点位🚩', lat: 0, lng: 0 }).success).toBe(true)
   })
 })
 

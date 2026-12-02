@@ -19,14 +19,19 @@ const lngSchema = z.number().min(-180).max(180)
 // 首尾空白同样入口即拒（#117 修复 DEF-0001 / 同根因收口 DEF-0002）：纯空白名无业务语义，
 // 首尾空白填充名视觉同名但字节不同、绕过 name 唯一约束的字节级查重——与证据展示名
 // validateOriginalName 的纯空白拒绝同一口径（系统内人读名称字段输入卫生一致）。
+// 控制字符/双向控制符同样入口即拒（#134 修复 DEF-0003）：与 evidence.ts
+// validateOriginalName 的 forbidden 集合一致（C0/C1、行/段分隔符、双向控制符），
+// 避免污染台账可读性、日志检索与跨系统对账；NUL 已由该集合覆盖。
 // 用 regex（而非 refine/trim-transform）以便约束进入派生的 JSON Schema / OpenAPI pattern
 // （trim 类 transform 不可派生，契约声明与运行时行为会漂移）。
 const nameSchema = z
   .string()
   .min(1)
   .max(200)
-  // eslint-disable-next-line no-control-regex -- 显式排除 NUL（U+0000）：PostgreSQL text 不接受该字节，规则此处为有意为之
-  .regex(/^(?!\s)[^\u0000]*(?<!\s)$/, { message: '名称不能包含 NUL 字节，且首尾不得为空白字符' })
+  // eslint-disable-next-line no-control-regex -- 显式排除 C0/C1 控制符：NUL 无法存入 PostgreSQL text，其余控制字符破坏人读名称；规则此处为有意为之
+  .regex(/^(?!\s)[^\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]*(?<!\s)$/, {
+    message: '名称不能包含控制字符或双向控制符，且首尾不得为空白字符',
+  })
 
 export const CreateEnforcementPointSchema = z
   .object({
@@ -45,7 +50,9 @@ export const CreateEnforcementPointResultSchema = z
   .strict()
 export type CreateEnforcementPointResult = z.infer<typeof CreateEnforcementPointResultSchema>
 
-// HTTP query 参数一律以字符串到达：coerce 到 number（原型 #11 实测事实）
+// HTTP query 参数一律以字符串到达：coerce 到 number（原型 #11 实测事实）。
+// 空串/纯空白不是数字字面量（Number('')===0 会静默落到原点）：由 API 侧
+// ZodValidationPipe 在 coerce 前按本契约声明的数值字段拒绝（#135 修复 DEF-0004）。
 export const NearbyQuerySchema = z
   .object({
     lat: z.coerce.number().min(-90).max(90),
