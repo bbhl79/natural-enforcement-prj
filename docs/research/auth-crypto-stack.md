@@ -99,7 +99,7 @@ $scrypt$ln=17,r=8,p=1$<base64_no_pad(salt)>$<base64_no_pad(derivedKey)>
 
 Node.js 自 **`v24.7.0`** 起已在 `node:crypto` 内置 **`crypto.argon2(algorithm, parameters, callback)`** 与 **`crypto.argon2Sync`**（支持 `'argon2id'`，零第三方依赖、零 `allowBuilds`）。本项目运行于 Node 26 LTS（`26.13.1`）：
 - `scrypt` 与原生 `crypto.argon2('argon2id')` 均满足**零新增依赖**要求；
-- OWASP 将 **Argon2id** 列为第一顺位（`scrypt` 为第二顺位），且 Argon2id 在同等安全强度下内存占用更低（OWASP 推荐 `19 MiB / 2 passes / 1 thread` 或 `46 MiB / 1 pass / 1 thread`，远低于 scrypt 的 `128 MiB`），在低内存容器下并发余量更大；
+- OWASP 将 **Argon2id** 列为第一顺位（`scrypt` 为第二顺位），且其列出的 Argon2id 最低基线内存配置（`19 MiB / 2 passes / 1 thread` 或 `46 MiB / 1 pass / 1 thread`）低于本文选用的 scrypt 基线（`128 MiB`），在低内存容器下并发余量更大；
 - 注意：Node 原生 `crypto.argon2` 与 `crypto.scrypt` 一样只返回原始 `Buffer`，同样需自行按 PHC 字符串格式（`$argon2id$v=19$m=...,t=...,p=...$<salt>$<hash>`）序列化落库。建议在 #144 访谈中最终拍板采用 `scrypt` 还是原生 `argon2id`。
 
 **一手来源**：
@@ -188,7 +188,7 @@ Node.js 自 **`v24.7.0`** 起已在 `node:crypto` 内置 **`crypto.argon2(algori
 核查本仓库 `apps/web/vite.config.ts` 与 Vite 官方 `server.proxy` / `preview.proxy` 文档：
 - Vite 8 的 `server.proxy` 与 `preview.proxy` 底层均基于 `http-proxy`（`http-proxy-3`），**默认原样透传**上游 `api:3000` 返回的 `Set-Cookie` 响应头，并将浏览器随同源请求携带的 `Cookie` 请求头原样转发给上游。
 - 结合本仓库无 bind 架构（`devenv web` 起 Vite 8 preview 在 `4173` 端口，`allowedHosts: ['web', 'localhost']`，`apiProxy` 自动由 `@ne/contracts` 的 `API_CONTRACT_ENDPOINTS` 生成），要保证浏览器与 Playwright e2e 零问题工作，必须遵守以下 **3 条不变量**：
-  1. **严禁显式设置 `Domain` 属性（保持 Host-only Cookie）**：不传 `domain` 选项时，浏览器将 Cookie 绑定到当前访问源（宿主机浏览器为 `localhost:4173`，e2e 容器内浏览器为 `web:4173`），无需在 `vite.config.ts` 配置 `cookieDomainRewrite`。
+  1. **严禁显式设置 `Domain` 属性（保持 Host-only Cookie）**：不传 `domain` 选项时，浏览器将 Cookie 绑定到当前主机名（宿主机浏览器为 `localhost`，e2e 容器内浏览器为 `web`），无需在 `vite.config.ts` 配置 `cookieDomainRewrite`。注意按 RFC 6265 §8.5，Cookie 不提供端口隔离（端口不参与匹配，例如同主机 `localhost:3000` 在 `Path=/auth` 匹配时也可能收到该 Cookie）。
   2. **`Path=/auth` 与同源代理路由零重写对齐**：`apps/web/vite.config.ts` 直接以 `endpoint.path` 作为代理键转发至 `apiOrigin`（不做路径前缀剥离）。只要登录、刷新、登出契约路径统一在 `/auth/*` 下（例如 `/auth/login`、`/auth/refresh`、`/auth/logout`），`Path=/auth` 在代理前后完全一致，浏览器仅向 `/auth/*` 发送 Refresh Cookie，避免向其他业务接口暴露。
   3. **`Secure` 属性必须按部署协议可配置（本仓库 e2e 关键坑点）**：
      - 生产 HTTPS 环境**必须**启用 `Secure`（`COOKIE_SECURE=true`）；
