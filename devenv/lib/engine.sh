@@ -41,7 +41,58 @@ engine_extract_rd_docker_env() {
   printf '%s' "$line"
 }
 
-# 平台默认候选端点（文档化默认值；只列存在的）。
+# 真实路径解析二进制：GNU realpath（macOS 经 coreutils 为 grealpath）；缺失返回 1。
+engine_realpath_bin() {
+  if command -v realpath >/dev/null 2>&1; then
+    printf 'realpath'
+  elif command -v grealpath >/dev/null 2>&1; then
+    printf 'grealpath'
+  else
+    return 1
+  fi
+}
+
+# 端点路径规范化：解析符号链接（同一 socket 的不同别名折叠为同值）；解析器缺失或
+# 解析失败时回退原始路径——规范化只用于判等，不改变候选本身。
+engine_canonical_endpoint() { # <unix://path>
+  local path="$1" bin canon
+  path="${path#unix://}"
+  if bin="$(engine_realpath_bin)"; then
+    canon="$("$bin" "$path" 2>/dev/null)" || canon="$path"
+  else
+    canon="$path"
+  fi
+  printf 'unix://%s\n' "$canon"
+}
+
+# 候选端点去重（stdin：每行一个 unix:// 端点）：按规范化路径判等，保留首次出现
+# 的原始表示。等价 socket 别名折叠为一个候选；折叠后仍多于一个才由 engine_resolve
+# 按「歧义即失败」处理（exit 3 并列候选）。
+engine_dedup_candidates() {
+  local endpoint canon seen=$'\n'
+  while IFS= read -r endpoint; do
+    [[ -n "$endpoint" ]] || continue
+    canon="$(engine_canonical_endpoint "$endpoint")"
+    case "$seen" in
+      *$'\n'"$canon"$'\n'*) continue ;;
+    esac
+    seen="$seen$canon"$'\n'
+    printf '%s\n' "$endpoint"
+  done
+}
+
+# 以 stdin 端点列表生成平台候选：仅保留真实存在的 socket，再做等价别名去重。
+engine_existing_candidates() {
+  local endpoint path
+  while IFS= read -r endpoint; do
+    [[ -n "$endpoint" ]] || continue
+    path="${endpoint#unix://}"
+    [[ -S "$path" ]] || continue
+    printf '%s\n' "$endpoint"
+  done | engine_dedup_candidates
+}
+
+# 平台默认候选端点（文档化默认值；只列存在的，等价别名去重）。
 engine_default_candidates() {
   local -a candidates=()
   if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -55,11 +106,7 @@ engine_default_candidates() {
   else
     candidates+=("unix:///var/run/docker.sock")
   fi
-  local c
-  for c in "${candidates[@]}"; do
-    local path="${c#unix://}"
-    [[ -S "$path" ]] && printf '%s\n' "$c"
-  done
+  printf '%s\n' "${candidates[@]}" | engine_existing_candidates
 }
 
 # 解析端点：设置 ENGINE_ENDPOINT / ENGINE_SOURCE 并导出 DOCKER_HOST。

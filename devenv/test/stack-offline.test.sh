@@ -197,6 +197,8 @@ export DEVENV_REGISTRY_ROOT="$SANDBOX/registry"  # #75：离线测试不污染�
 source "$REPO_ROOT/devenv/lib/output.sh"
 # shellcheck source=../lib/lock.sh
 source "$REPO_ROOT/devenv/lib/lock.sh"
+# shellcheck source=../lib/engine.sh
+source "$REPO_ROOT/devenv/lib/engine.sh"
 
 # T13 互斥：持锁期间第二个取得超时 → exit 6；持锁方退出（trap）后锁释放
 (
@@ -354,6 +356,136 @@ wait "$EMPTY_WRITER" 2>/dev/null || true
   || fail "T23" "rc=${rc}（期望 6；空 owner 被误判失效）"
 [[ -d "$DEVENV_LOCK_ROOT/empty.lock" ]] && pass "T23 活锁未被误删" || fail "T23" "活锁目录被误删"
 rm -rf "$DEVENV_LOCK_ROOT/empty.lock"
+
+# ---------------------------------------------------------------------------
+# 引擎端点等价别名去重（#89）
+# ---------------------------------------------------------------------------
+# 造真实 unix socket 文件（bind 后关闭，文件仍以 socket 类型保留）：生产路径的
+# [[ -S ]] 过滤必须被真实覆盖，不能只用普通文件。测试夹具优先 perl（macOS 自带、
+# 避免触发 python3 CLT 提示），退回 python3。
+make_unix_socket() { # <path>
+  if command -v perl >/dev/null 2>&1; then
+    perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0]) or exit 1' "$1"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$1" <<'PY'
+import socket, sys
+sock = socket.socket(socket.AF_UNIX)
+try:
+    sock.bind(sys.argv[1])
+finally:
+    sock.close()
+PY
+  else
+    return 1
+  fi
+}
+
+# 用给定候选覆盖平台列表后跑 engine_resolve，输出 ok/failed。候选仍经过生产
+# 管线 engine_existing_candidates（[[ -S ]] 过滤 + 等价别名去重）。
+engine_resolve_with_candidates() { # <candidate path>...
+  local -a cands=("$@")
+  (
+    HOME="$SANDBOX/home"; mkdir -p "$HOME"; export HOME
+    unset DEVENV_DOCKER_HOST DOCKER_HOST
+    engine_default_candidates() {
+      local c
+      for c in "${cands[@]}"; do printf 'unix://%s\n' "$c"; done | engine_existing_candidates
+    }
+    if engine_resolve; then
+      printf 'ok\n%s\n' "$DOCKER_HOST"
+    else
+      printf 'failed\n%s\n' "$ENGINE_ERROR"
+    fi
+  )
+}
+
+# 同上，但走引擎初始化硬失败路径（engine_init 在 resolve 失败时 die 3）。
+engine_init_with_candidates() { # <candidate path>...
+  local -a cands=("$@")
+  (
+    HOME="$SANDBOX/home"; mkdir -p "$HOME"; export HOME
+    unset DEVENV_DOCKER_HOST DOCKER_HOST
+    engine_default_candidates() {
+      local c
+      for c in "${cands[@]}"; do printf 'unix://%s\n' "$c"; done | engine_existing_candidates
+    }
+    engine_init
+  )
+}
+
+mkdir -p "$SANDBOX/endpoints"
+HAVE_SOCKETS=1
+make_unix_socket "$SANDBOX/endpoints/target.sock" && make_unix_socket "$SANDBOX/endpoints/other.sock" \
+  || HAVE_SOCKETS=0
+(( HAVE_SOCKETS )) && pass "T24 fixture：创建真实 unix socket 成功" \
+  || fail "T24 fixture" "无法创建 unix socket 夹具（需要 perl 或 python3）"
+
+if (( HAVE_SOCKETS )); then
+  ln -s "$SANDBOX/endpoints/target.sock" "$SANDBOX/endpoints/a.sock"
+  ln -s "$SANDBOX/endpoints/target.sock" "$SANDBOX/endpoints/b.sock"
+  ln -s "$SANDBOX/endpoints/other.sock" "$SANDBOX/endpoints/c.sock"
+
+  # T24 两个符号链接指向同一 socket → 规范化后折叠为单一候选
+  out24="$(printf 'unix://%s\nunix://%s\n' \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/b.sock" \
+    | engine_existing_candidates 2>/dev/null || true)"
+  if [[ "$out24" == "unix://$SANDBOX/endpoints/a.sock" ]]; then
+    pass "T24 等价 socket 别名折叠为单一候选（保留首个表示）"
+  else
+    fail "T24" "期望仅保留首个候选，实际：$out24"
+  fi
+
+  # T25 指向不同 socket 的候选不去重（歧义仍保留给 engine_resolve 判定）
+  out25="$(printf 'unix://%s\nunix://%s\n' \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/c.sock" \
+    | engine_existing_candidates 2>/dev/null || true)"
+  if [[ "$(printf '%s\n' "$out25" | wc -l | tr -d ' ')" == "2" ]]; then
+    pass "T25 不同 socket 的候选全部保留（不误折叠）"
+  else
+    fail "T25" "期望 2 个候选，实际：$out25"
+  fi
+
+  # T26 非 socket 路径被过滤，只保留真实存在的 socket
+  : > "$SANDBOX/endpoints/not-a-socket"
+  out26="$(printf 'unix://%s\nunix://%s\n' \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/not-a-socket" \
+    | engine_existing_candidates 2>/dev/null || true)"
+  if [[ "$out26" == "unix://$SANDBOX/endpoints/a.sock" ]]; then
+    pass "T26 非 socket 候选被过滤"
+  else
+    fail "T26" "期望仅保留 socket 候选，实际：$out26"
+  fi
+
+  # T27 不同 socket 的默认发现仍按「歧义即失败」处理（engine_resolve 返回非零并列候选）
+  out27="$(engine_resolve_with_candidates \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/c.sock")"
+  if [[ "$out27" == failed* && "$out27" == *a.sock* && "$out27" == *c.sock* ]]; then
+    pass "T27 不同 socket 仍判歧义并并列候选"
+  else
+    fail "T27" "期望失败且并列两候选，实际：$out27"
+  fi
+
+  # T28 两个别名经真实过滤+去重管线后仅剩单候选，默认发现成功并导出 DOCKER_HOST
+  out28="$(engine_resolve_with_candidates \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/b.sock")"
+  if [[ "$out28" == ok* && "$out28" == *"a.sock"* ]]; then
+    pass "T28 别名经真实管线去重后单候选可解析并导出 DOCKER_HOST"
+  else
+    fail "T28" "期望解析成功，实际：$out28"
+  fi
+
+  # T29 不同 socket 经引擎初始化硬失败路径 → exit 3 且错误并列候选
+  set +e
+  engine_init_with_candidates "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/c.sock" \
+    > /dev/null 2> "$OUT/t29.err"
+  rc29=$?
+  set -e
+  if [[ "$rc29" == "3" ]] && grep -q 'a.sock' "$OUT/t29.err" && grep -q 'c.sock' "$OUT/t29.err"; then
+    pass "T29 不同 socket 经 engine_init exit 3 并并列候选"
+  else
+    fail "T29" "期望 exit 3 且并列两候选，实际 rc=${rc29}：$(cat "$OUT/t29.err")"
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

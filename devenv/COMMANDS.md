@@ -197,12 +197,14 @@ AGENTS 入口指针与 worktree/会话文档。
    （`/mnt/wsl/podman-sockets/podman-machine-default/podman-root.sock`）；
    macOS = podman machine socket（`~/.local/share/containers/podman/machine/podman.sock`）
    与 `/var/run/docker.sock`；裸 Linux = `/var/run/docker.sock`。
-   候选唯一才采用；歧义即失败（exit 3）并列候选；无候选即失败。
+   候选先按规范化路径（`realpath`）去重：同一 socket 的别名折叠为一个；去重后
+   候选唯一才采用，仍多于一个即歧义失败（exit 3）并列候选；无候选即失败。
 
 **macOS 宿主前置（2026-11-27 #53 实测）**：podman machine 已启动；宿主需有 `docker`
 CLI 与 compose v2 插件（`~/.docker/cli-plugins/docker-compose` 可指向已有
-`docker-compose`），以及 coreutils（快照用 `gstat`）。当默认发现同时命中 podman
-socket 与 `/var/run/docker.sock` 时按歧义失败，须显式设置
+`docker-compose`），以及 coreutils（快照用 `gstat`）。本机 `/var/run/docker.sock`
+可能是指向 podman machine socket 的符号链接（`realpath` 相同），默认发现会把两者
+折叠为一个候选，无需显式覆盖；仅当两个候选指向不同 socket 时按歧义失败，才须显式设置
 `DEVENV_DOCKER_HOST=unix://$HOME/.local/share/containers/podman/machine/podman.sock`。
 
 矩阵校验：Podman Engine（开发机：Windows WSL2 / macOS）与 Docker Engine/moby
