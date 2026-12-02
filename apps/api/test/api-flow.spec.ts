@@ -119,13 +119,27 @@ describe('执法点位 HTTP 端点（契约校验走 zod 管道）', () => {
     })
     expect(fullwidth.status).toBe(400)
 
-    // 合法名称不受影响：内部空白照常接受（输入卫生只管首尾/NUL）
+    // 合法名称不受影响：内部空白照常接受（输入卫生只管首尾与控制字符）
     const inner = await jfetch('/enforcement-points', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: `${PREFIX}珠江 新城`, lat: 23.13, lng: 113.265 }),
     })
     expect(inner.status).toBe(201)
+  })
+
+  it('名称含控制字符/双向控制符 → 400 + ValidationErrorSchema（#134 修复 DEF-0003）', async () => {
+    // 非空白 C0/C1、行/段分隔符、双向控制符：与 evidence 展示名 validateOriginalName 同一 forbidden 集合
+    for (const ctrl of ['\u0001', '\u0007', '\u001b', '\u007f', '\u0080', '\u2028', '\u202A', '\u2066']) {
+      const res = await jfetch('/enforcement-points', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `${PREFIX}ctrl${ctrl}name`, lat: 23.13, lng: 113.265 }),
+      })
+      expect(res.status, `控制字符 U+${ctrl.codePointAt(0)?.toString(16)} 应 400`).toBe(400)
+      const err = ValidationErrorSchema.parse(await res.json())
+      expect(err.issues?.some((i) => i.path === 'name')).toBe(true)
+    }
   })
 
   it('非法 body → 400 + ValidationErrorSchema；非法 query → 400 + ValidationErrorSchema', async () => {
@@ -142,6 +156,19 @@ describe('执法点位 HTTP 端点（契约校验走 zod 管道）', () => {
     expect(badQuery.status).toBe(400)
     const queryErr = ValidationErrorSchema.parse(await badQuery.json())
     expect(queryErr.issues?.length ?? 0).toBeGreaterThan(0)
+  })
+
+  it('nearby 空坐标参数 → 400（#135 修复 DEF-0004；空串不得静默 coerce 为 0）', async () => {
+    for (const [label, query] of [
+      ['lat 空串', 'lat=&lng=113.2644&radiusM=5000'],
+      ['lng 空串', 'lat=23.1291&lng=&radiusM=5000'],
+      ['lat 纯空白', 'lat=%20&lng=113.2644&radiusM=5000'],
+    ] as const) {
+      const res = await jfetch(`/enforcement-points/nearby?${query}`)
+      expect(res.status, `${label} 应 400`).toBe(400)
+      const err = ValidationErrorSchema.parse(await res.json())
+      expect(err.issues?.length ?? 0).toBeGreaterThan(0)
+    }
   })
 
   it('自清理：按统一前缀删除本 run 全部点位，断言零残留', async () => {

@@ -3,7 +3,7 @@
   "id": "DEF-0004",
   "title": "nearby 查询空坐标参数被静默当作 0（契约数值语义的空串语义缺席）",
   "summary": "GET /enforcement-points/nearby?lat=&lng=…&radiusM=… 返回 200 且 center.lat=0：空串经 z.coerce.number() 静默当作 0（JavaScript Number(空串)===0 语义泄漏），查询静默落在原点而非 400 拒绝。对照 lat=abc → 400（NaN 被拒）——空串同样不是合法数字字面量。广州执法点位查询会静默落到几内亚湾原点（0,0），记录完整性/管辖事实基础受损。#117 毕业演练 agent 会话手工探针发现（dev 栈实测：lat= 空 → 200/center.lat=0；lat=abc → 400/invalid_type）。是否收紧契约属业务决策。",
-  "status": "graduated",
+  "status": "fixed",
   "layer": "api",
   "discoveredAt": "2026-11-29T02:43:46Z",
   "discoveredBy": "hulei815-agent",
@@ -36,6 +36,7 @@
       "uri": ".artifacts/e2e/rpt117-empty-coerce-a3/logs/api.log"
     }
   ],
+  "issue": 135,
   "graduation": {
     "at": "2026-11-29T02:49:59Z",
     "by": "hulei815-agent",
@@ -225,5 +226,8 @@
       "scriptSha256": "5e4a717709df33010ed52abd0d34cde5f472decb7bee70e2cf226000b3727b58"
     }
   },
-  "issue": 135
+  "fix": {
+    "at": "2026-12-02T08:46:41Z",
+    "by": "hulei815"
+  }
 }

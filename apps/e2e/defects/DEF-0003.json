@@ -3,7 +3,7 @@
   "id": "DEF-0003",
   "title": "点位名称非空白控制字符被接受入库（契约输入卫生规则缺席）",
   "summary": "POST /enforcement-points 接受内嵌 SOH（U+0001，非空白 C0 控制字符，#117 charter #130 收缩后最小反例 seed=676207566）的名称并入库，返回 201 + 数字 id。契约 nameSchema 正则只排除 NUL（#66 先例），其余 C0/C1 控制字符不受约束；对照证据展示名 validateOriginalName 显式拒绝 C0/C1 控制符/行段分隔符/双向控制符——同一系统两个人读名称字段口径不一致。与 DEF-0001/0002 空白族显式隔离：反例字符非空白，trim/nonblank 修复不影响本缺陷复现。发现由 #117 毕业演练 charter #130 绑定探索（E2E_CHARTER_GAPS=1 缺口探针 GAP-PT-NAME-03）产出结构化反例。是否收紧契约属业务决策，不在 e2e 票顺手改。",
-  "status": "graduated",
+  "status": "fixed",
   "layer": "api",
   "discoveredAt": "2026-11-29T02:12:23Z",
   "discoveredBy": "hulei815-agent",
@@ -48,6 +48,7 @@
       "uri": ".artifacts/e2e/rpt117-ctrl-a3/logs/api.log"
     }
   ],
+  "issue": 134,
   "graduation": {
     "at": "2026-11-29T02:17:43Z",
     "by": "hulei815-agent-B",
@@ -256,5 +257,8 @@
       "scriptSha256": "c03fd14fa22a6d37d7c9278fd39a227dcd5d7e112f22cc3d157c24fe79185eb3"
     }
   },
-  "issue": 134
+  "fix": {
+    "at": "2026-12-02T08:45:08Z",
+    "by": "hulei815"
+  }
 }
