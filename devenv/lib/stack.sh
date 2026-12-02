@@ -300,6 +300,27 @@ image_label_or_miss() { # <imageId> <label-format>
   printf '%s' "$out"
 }
 
+# tools 镜像平台（os/arch）。podman/buildah 的多阶段构建按**构建目标平台**在
+# 本地镜像存储中解析每个 FROM：本地单架构基础镜像与引擎平台不一致时（典型：
+# Apple Silicon 上 amd64-only 的 node 锁），不显式声明平台会按宿主平台过滤掉
+# 本地镜像 → "image not known"（#78 Mac 冷启动实测：workspace 双 FROM 构建
+# 失败，单 FROM 恰好走快速路径所以 tools 构建不受影响）。以 tools 为基座的
+# 构建（workspace/lockgen）因此固定声明 --platform=<tools 平台>：同平台时
+# 构建结果不变，异平台时按镜像自身平台解析。
+tools_build_platform() { # → os/arch
+  local plat rc=0
+  plat="$(docker image inspect "${TOOLS_IMAGE_EFFECTIVE:-}" \
+    --format '{{.Os}}/{{.Architecture}}' 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+      || die 3 "引擎连接异常（读取 tools 镜像平台失败且引擎探活失败）。排查：devenv doctor"
+    die 4 "无法读取 tools 镜像平台（镜像可能已被移除：${TOOLS_IMAGE_EFFECTIVE:-空}）"
+  fi
+  [[ "$plat" =~ ^[a-z0-9]+/[a-z0-9]+$ ]] \
+    || die 4 "内部错误：tools 镜像平台格式非法（${TOOLS_IMAGE_EFFECTIVE} → ${plat:-空}）"
+  printf '%s' "$plat"
+}
+
 # tools 输入哈希：tools.Dockerfile blob + 快照内 images.lock 的 NODE_IMAGE
 # （tools 镜像内容只由这两项决定——pnpm 版本 pin 在 tools.Dockerfile 内）
 tools_input_hash() { # <tree>
@@ -388,7 +409,7 @@ ensure_tools_image() { # <tree>
 # workspace 不可变 ID）；构建返回的 image ID（docker build -q 输出，免 tag 二次
 # 解析竞态）写入状态文件。
 build_workspace_from_snapshot() { # <tree> [已物化目录]
-  local s="$1" dir="${2:-}" own_dir=0
+  local s="$1" dir="${2:-}" own_dir=0 plat
   [[ -n "$TOOLS_IMAGE_EFFECTIVE" ]] || die 4 "内部错误：构建 workspace 前未绑定 tools 镜像（ensure_tools_image 未运行）"
   if [[ -z "$dir" ]]; then
     snapshot_materialize_new "$s"
@@ -405,8 +426,10 @@ build_workspace_from_snapshot() { # <tree> [已物化目录]
     *) die 2 "DEVENV_PNPM_EVIDENCE 只接受 0/1（当前：${DEVENV_PNPM_EVIDENCE}）" ;;
   esac
   ev step.started target="workspace image (snapshot build)"
+  plat="$(tools_build_platform)"
   run_step_out "workspace 镜像构建" \
     docker build -q -t "$WS_IMAGE" \
+      --platform "$plat" \
       --label "devenv.project=$DEVENV_PROJECT_ID" \
       --label "devenv.snapshot.hash=$s" \
       --label "devenv.snapshot.inputs=$(snapshot_inputs_manifest "$s")" \

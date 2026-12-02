@@ -65,7 +65,7 @@ command -v jq >/dev/null 2>&1 || { echo "缺 jq（白名单宿主工具）" >&2;
 for n in "$HTTP_NAME" "$INTERNAL_NAME"; do
   for p in "apps/api/src/$n" "packages/contracts/src/$n.ts" "packages/contracts/src/$n.spec.ts"; do
     [[ ! -e "$REPO_ROOT/$p" ]] \
-      || { echo "ERROR: 目标已存在 $p（拒绝开始，避免复原时误删既有内容）" >&2; exit 4; }
+      || { echo "ERROR: 目标已存在 ${p}（拒绝开始，避免复原时误删既有内容）" >&2; exit 4; }
   done
 done
 
@@ -128,7 +128,7 @@ tree_sig() {
     sig="$(GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" write-tree)" || rc=$?
   fi
   rm -f "$idx"
-  (( rc == 0 )) || { echo "ERROR: 工作树签名计算失败（退出码 $rc）" >&2; return 1; }
+  (( rc == 0 )) || { echo "ERROR: 工作树签名计算失败（退出码 ${rc}）" >&2; return 1; }
   printf '%s\n' "$sig"
 }
 
@@ -157,7 +157,7 @@ restore_baseline() {
 }
 cleanup() {
   local rc=$?
-  restore_baseline || { echo "ERROR: 基线复原失败——请检查 $APPMOD、$REGISTRY 与 apps/api/src/smoke-*" >&2; rc=1; }
+  restore_baseline || { echo "ERROR: 基线复原失败——请检查 ${APPMOD}、$REGISTRY 与 apps/api/src/smoke-*" >&2; rc=1; }
   exit "$rc"
 }
 
@@ -303,7 +303,7 @@ run_variant() { # <variant> <name> <spec 相对路径>
         (.paths[$p].post.requestBody.required == true)
         and (.paths[$p].post.responses | has("201") and has("400"))
         and (.paths[$p].get.responses | has("200"))' "$dir/openapi.out" >/dev/null 2>&1; then
-      check ok "$tag OpenAPI 准确表达生成端点" "$base_path：POST requestBody required + 201/400；GET 200"
+      check ok "$tag OpenAPI 准确表达生成端点" "${base_path}：POST requestBody required + 201/400；GET 200"
     else
       check fail "$tag OpenAPI 准确表达生成端点" "$base_path 的 operation 缺失或不完整（见 $dir/openapi.out）"
     fi
@@ -329,7 +329,7 @@ run_variant() { # <variant> <name> <spec 相对路径>
   if [[ "$before" == "$after" ]]; then
     check ok "$tag 复原基线" "工作树签名回到生成前 ${before:0:12}…"
   else
-    check fail "$tag 复原基线" "签名不符 $before → $after（保留现场）"
+    check fail "$tag 复原基线" "签名不符 $before → ${after}（保留现场）"
   fi
 }
 
@@ -344,9 +344,9 @@ run_negative() { # <标签> <期望码> <stderr 必含片段> <devenv 子命令�
   run_case "$dir" "$label" "$DEVENV" --json "$@"
   expect_rc "反例 $label" "$want" "$LAST_RC" "$dir/$label.err"
   if grep -qF -- "$needle" "$dir/$label.err"; then
-    check ok "反例 $label 提示" "含「$needle」"
+    check ok "反例 $label 提示" "含「${needle}」"
   else
-    check fail "反例 $label 提示" "stderr 缺少「$needle」（见 $dir/$label.err）"
+    check fail "反例 $label 提示" "stderr 缺少「${needle}」（见 $dir/$label.err）"
   fi
   after="$(tree_sig)"
   if [[ "$before" == "$after" ]]; then
@@ -379,7 +379,7 @@ END_SIG="$(tree_sig)"
 if [[ "$START_SIG" == "$END_SIG" ]]; then
   check ok "最终基线复原" "工作树签名与运行前一致 ${START_SIG:0:12}…"
 else
-  check fail "最终基线复原" "签名不符 $START_SIG → $END_SIG（保留现场）"
+  check fail "最终基线复原" "签名不符 $START_SIG → ${END_SIG}（保留现场）"
 fi
 
 {

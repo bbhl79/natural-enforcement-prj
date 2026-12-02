@@ -476,7 +476,7 @@ v2() { grep -F "sha256:$1" "$SANDBOX/t2.out" | jq -r 'select(.event == "reclaim.
   || fail "T2" "rc=$RC verdict=$(v2 "$IMG_YOUNG")"
 
 run t2b env DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" reclaim-images --min-age abc
-[[ "$RC" == 2 ]] && pass "T2b --min-age 非数字 exit 2" || fail "T2b" "rc=$RC（期望 2）"
+[[ "$RC" == 2 ]] && pass "T2b --min-age 非数字 exit 2" || fail "T2b" "rc=${RC}（期望 2）"
 
 # ---------------------------------------------------------------------------
 # T3 --apply：执行删除——可回收者删除、钉住者保留；tag 先摘后 rmi ID
@@ -528,7 +528,7 @@ fi
 IMG_FAILCASE="$(h64 failcase-img)"
 mkimg "$IMG_FAILCASE" "$OLD_ISO" 1000 "natural-enforcement/tools:wt-deadbeef"
 run t4 env MOCK_RMI_FAIL=1 DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" --json reclaim-images --apply --min-age 0
-[[ "$RC" == 4 ]] && pass "T4 rmi 失败 exit 4" || fail "T4" "rc=$RC（期望 4）"
+[[ "$RC" == 4 ]] && pass "T4 rmi 失败 exit 4" || fail "T4" "rc=${RC}（期望 4）"
 [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_FAILCASE" ]] \
   && pass "T4 rmi 失败镜像保留（绝不强删）" || fail "T4 keep" "镜像被删"
 tail -1 "$SANDBOX/t4.out" | jq -e '.status == "failed" and .exitCode == 4' >/dev/null 2>&1 \
@@ -545,7 +545,7 @@ printf '%s %s\n' "$T5_HOLDER" "$(date +%s)" > "$DEVENV_LOCK_ROOT/reclaim.lock/ow
 run t5 env DEVENV_LOCK_TIMEOUT=2 DEVENV_WORKTREE_ID="$DEVENV_WTID" "$DEVENV" reclaim-images
 kill -9 "$T5_HOLDER" 2>/dev/null; wait "$T5_HOLDER" 2>/dev/null || true
 rm -rf "$DEVENV_LOCK_ROOT/reclaim.lock"
-[[ "$RC" == 6 ]] && pass "T5 机器级 reclaim 锁冲突 exit 6" || fail "T5" "rc=$RC（期望 6）"
+[[ "$RC" == 6 ]] && pass "T5 机器级 reclaim 锁冲突 exit 6" || fail "T5" "rc=${RC}（期望 6）"
 
 # ---------------------------------------------------------------------------
 # T6 登记机制：engine 命令 upsert 登记；注入身份跳过；branch-cleanup 注销
@@ -673,7 +673,7 @@ OUT12="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT
 ' _ "$MINI" 2>/dev/null)"
 [[ "$OUT12" == scan-failed-rc1 ]] \
   && pass "T12 中间容器 inspect 引擎异常 → 扫描 fail-closed（return 1）" \
-  || fail "T12" "out=$OUT12（期望 scan-failed-rc1——漏 pin 会把引用中镜像误判无主）"
+  || fail "T12" "out=${OUT12}（期望 scan-failed-rc1——漏 pin 会把引用中镜像误判无主）"
 # 对照：确证消失（no such container）→ 跳过，其余 pin 保留
 OUT12B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_INSPECT_GONE_CONTAINER=cid-scanpin-2 bash -c '
   set -Eeuo pipefail
@@ -743,7 +743,7 @@ V14="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
 if printf '%s' "$V14" | grep -q "confirm"; then
   pass "T14 仅 imm- 别名（无归属标记）→ confirm（待确认，不删）"
 else
-  fail "T14" "verdict 行=$V14（期望 confirm）"
+  fail "T14" "verdict 行=${V14}（期望 confirm）"
 fi
 # 对照：imm- + wt-<dead> → 仍按 wt- 判定（可回收）
 WT_ROOT2="$SANDBOX/t14b"; mkdir -p "$WT_ROOT2"
@@ -760,7 +760,7 @@ V14B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
 if printf '%s' "$V14B" | grep -q "reclaim"; then
   pass "T14 对照：imm- + wt-<dead> → 按 wt- 判 reclaim（归属标记优先）"
 else
-  fail "T14b" "verdict 行=$V14B（期望 reclaim）"
+  fail "T14b" "verdict 行=${V14B}（期望 reclaim）"
 fi
 
 
@@ -782,7 +782,7 @@ OUT15="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPL
 if printf '%s' "$OUT15" | grep -q "deleted"; then
   pass "T15 摘除最后 tag 连带删除本体 → 报告 deleted（非 kept）"
 else
-  fail "T15" "out=$OUT15（期望 deleted）"
+  fail "T15" "out=${OUT15}（期望 deleted）"
 fi
 if [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_T15" ]]; then
   fail "T15b" "镜像仍存在（未被回收）"
@@ -811,7 +811,7 @@ OUT16="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPL
 if printf '%s' "$OUT16" | grep -q "kept"; then
   pass "T16 父镜像（子镜像存在）→ 引擎拒绝 → 保留（不强删）"
 else
-  fail "T16" "out=$OUT16（期望 kept）"
+  fail "T16" "out=${OUT16}（期望 kept）"
 fi
 if [[ -f "$MOCK_DOCKER_STATE/images/sha256:$IMG_T16" ]]; then
   pass "T16 父镜像本体仍在（未被误删）"
@@ -830,7 +830,7 @@ OUT17="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE
 ' _ "$MINI" 2>/dev/null)"
 [[ "$OUT17" == scan-failed-rc1 ]] \
   && pass "T17 枚举失败 → fail closed（非空候选伪装）" \
-  || fail "T17" "out=$OUT17（期望 scan-failed-rc1）"
+  || fail "T17" "out=${OUT17}（期望 scan-failed-rc1）"
 OUT17B="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" MOCK_LS_FAIL=1 bash -c '
   set -Eeuo pipefail
   REPO_ROOT="$1"; source "$1/devenv/lib/output.sh"; source "$1/devenv/lib/reclaim.sh"
@@ -841,7 +841,7 @@ RC17B="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE
 ' _ "$MINI" 2>/dev/null)"
 [[ "$RC17B" == 3 ]] \
   && pass "T17 命令级：枚举失败 → exit 3（非 0 成功）" \
-  || fail "T17b" "rc=$RC17B（期望 3——不得报告成功）"
+  || fail "T17b" "rc=${RC17B}（期望 3——不得报告成功）"
 
 # ---------------------------------------------------------------------------
 # T18 inspect 引擎异常 → fail closed；确证 No such image → 跳过（失败二分）
@@ -856,7 +856,7 @@ RC18="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
 ' _ "$MINI" 2>/dev/null)"
 [[ "$RC18" == 3 ]] \
   && pass "T18 inspect 引擎异常 → exit 3 fail closed（不把无法确定当无引用）" \
-  || fail "T18" "rc=$RC18（期望 3）"
+  || fail "T18" "rc=${RC18}（期望 3）"
 
 # ---------------------------------------------------------------------------
 # T19 登记条目损坏 → fail closed；gitDir 消失但 root 尚存 → 待确认（非 dead）
@@ -868,7 +868,7 @@ RC19="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
 ' _ "$MINI" 2>/dev/null)"
 [[ "$RC19" == 3 ]] \
   && pass "T19 登记条目损坏 → exit 3 fail closed（不静默跳过丢 pin）" \
-  || fail "T19" "rc=$RC19（期望 3）"
+  || fail "T19" "rc=${RC19}（期望 3）"
 rm -f "$REG_BROKEN"
 # gitDir 消失但 root 尚存 → 待确认（其 root 内的状态绑定仍可能钉住镜像）
 ROOT_ALIVE="$SANDBOX/root-alive"; mkdir -p "$ROOT_ALIVE/.devenv-state"
@@ -883,7 +883,7 @@ OUT19="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE
 V19="$(awk -F'\t' '$1 == "0badf001" {print $2}' "$WT_TMP" 2>/dev/null)"
 [[ "$V19" == "undetermined" ]] \
   && pass "T19 gitDir 消失但 root 尚存 → 待确认（非 dead）" \
-  || fail "T19b" "status=$V19（期望 undetermined）"
+  || fail "T19b" "status=${V19}（期望 undetermined）"
 
 # ---------------------------------------------------------------------------
 # T20 live 状态文件不可读 → fail closed（不丢 pin）
@@ -899,7 +899,7 @@ RC20="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
 chmod 644 "$ROOT_UNREAD/.devenv-state/workspace-image.env"
 [[ "$RC20" == 3 ]] \
   && pass "T20 live 状态文件不可读 → exit 3 fail closed（不丢 pin）" \
-  || fail "T20" "rc=$RC20（期望 3）"
+  || fail "T20" "rc=${RC20}（期望 3）"
 
 
 # ---------------------------------------------------------------------------
@@ -919,7 +919,7 @@ OUT21="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" RECLAIM_APPL
 if printf '%s' "$OUT21" | grep -q "kept"; then
   pass "T21 仅 ID 删除失败 → kept（tag 已摘、本体保留，绝不强删）"
 else
-  fail "T21" "out=$OUT21（期望 kept）"
+  fail "T21" "out=${OUT21}（期望 kept）"
 fi
 
 
@@ -969,7 +969,7 @@ OUT23="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
 if grep -qF "sha256:$IMG_T23" <<< "$OUT23"; then
   pass "T23 undetermined root 的状态绑定钉住共享镜像（pin 未丢失）"
 else
-  fail "T23" "pins=$(printf '%s' "$OUT23" | tr '\n' ' ')（期望含 sha256:$IMG_T23）"
+  fail "T23" "pins=$(printf '%s' "$OUT23" | tr '\n' ' ')（期望含 sha256:${IMG_T23}）"
 fi
 # 组合级端到端：分类器必须判 keep（pins 文件用扫描真实产出——分类器的 pin
 # 来源是 pins 文件而非 worktrees 文件）
@@ -993,7 +993,7 @@ OUT23B="$(DEVENV_WORKTREE_ID= MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE" bash -c '
 V23="$(printf '%s' "$OUT23B" | awk -F'\t' -v id="sha256:$IMG_T23" '$1 == id {print $2}' | head -1)"
 [[ "$V23" == keep ]] \
   && pass "T23 组合级：共享镜像（dead tag + undetermined root 绑定）→ keep" \
-  || fail "T23b" "verdict=$V23（期望 keep）"
+  || fail "T23b" "verdict=${V23}（期望 keep）"
 
 # ---------------------------------------------------------------------------
 # T24 live/待确认 worktree 状态文件含非法镜像 ID → fail closed（exit 3）
@@ -1008,7 +1008,7 @@ RC24="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
 ' _ "$MINI" 2>/dev/null)"
 [[ "$RC24" == 3 ]] \
   && pass "T24 状态文件含非法镜像 ID → exit 3 fail closed（不丢 pin）" \
-  || fail "T24" "rc=$RC24（期望 3）"
+  || fail "T24" "rc=${RC24}（期望 3）"
 
 
 # ---------------------------------------------------------------------------
@@ -1025,7 +1025,7 @@ RC25="$(DEVENV_WORKTREE_ID="$DEVENV_WTID" MOCK_DOCKER_STATE="$MOCK_DOCKER_STATE"
 ' _ "$MINI" 2>/dev/null)"
 [[ "$RC25" == 3 ]] \
   && pass "T25 e2e run images schema 异常 → exit 3 fail closed（不丢 run pin）" \
-  || fail "T25" "rc=$RC25（期望 3）"
+  || fail "T25" "rc=${RC25}（期望 3）"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

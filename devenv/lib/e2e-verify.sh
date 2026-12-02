@@ -155,11 +155,11 @@ e2e_verify_diff_against() { # <基线 ref> → 0 合法 / 7 违规 / 2 基线不
   local base="$1" bad=0 status path rest
   # 基线不可解析 → 显式错误（绝不静默跳过；CI 必须带基线参数）
   if ! git -C "$REPO_ROOT" rev-parse --verify -q "${base}^{commit}" >/dev/null 2>&1; then
-    die 2 "diff 基线不可解析：$base（CI 必须带基线参数；本地 --diff-base 需可解析的 git ref）"
+    die 2 "diff 基线不可解析：${base}（CI 必须带基线参数；本地 --diff-base 需可解析的 git ref）"
   fi
   local mb
   mb="$(git -C "$REPO_ROOT" merge-base HEAD "$base" 2>/dev/null)" || {
-    die 2 "diff 基线与 HEAD 无共同祖先：$base（不相关的历史？）"
+    die 2 "diff 基线与 HEAD 无共同祖先：${base}（不相关的历史？）"
   }
   # fail-closed（review 整改 R6）：git diff 失败必须先显式收口——进程替换里的
   # `|| true` 会把「扫描零路径」伪装成全绿（fail-open），防降级闸形同虚设。

@@ -202,6 +202,7 @@ case "$cmd" in
     fi
     [[ -f "$STATE/images/$id" ]] || exit 1
     case "$fmt" in
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.snapshot.hash*devenv.base.image*)
         h="$(awk -F= '/^SNAPSHOT_HASH=/{print $2}' "$STATE/images/$id")"
         b="$(awk -F= '/^BASE_IMAGE=/{print $2}' "$STATE/images/$id")"

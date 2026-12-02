@@ -299,7 +299,7 @@ printf 'final_tree=%s\n' "$FINAL_SIG" >> "$ART/context.txt"
 if [[ "$BASE_SIG" == "$FINAL_SIG" ]]; then
   pass "C1 夹具清理后工作树签名回到基线（夹具不入仓库）"
 else
-  fail "C1" "签名不符：base=$BASE_SIG final=$FINAL_SIG（见 $ART/context.txt）"
+  fail "C1" "签名不符：base=$BASE_SIG final=${FINAL_SIG}（见 $ART/context.txt）"
 fi
 run c2 "$DEVENV" --json e2e defect list
 if [[ "$(cat "$ART/c2.exitcode")" == 0 ]] && last_json c2 '.defects == []'; then
@@ -313,7 +313,7 @@ fi
   echo
   echo "- HEAD：$(git -C "$REPO_ROOT" rev-parse HEAD)"
   echo "- 基线/终态工作树签名：$BASE_SIG / $FINAL_SIG"
-  echo "- 通过：$PASS_COUNT；失败：$FAILURES"
+  echo "- 通过：${PASS_COUNT}；失败：$FAILURES"
   echo
   echo "## 逐项结果"
   cat "$ART/results.txt"

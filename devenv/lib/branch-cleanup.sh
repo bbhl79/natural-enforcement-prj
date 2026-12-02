@@ -136,7 +136,7 @@ bc_judge() {
     # 主工作树：git worktree remove 恒拒（主工作树不可移除）——前置判定，
     # 保持 dry-run 与 --apply 一致（跨 worktree 清理主工作树检出分支的场景）
     if [[ "$BC_WORKTREE" == "$(bc_main_worktree)" ]]; then
-      BC_REASONS+=("目标分支检出在主工作树 $BC_WORKTREE——主工作树不可移除，拒绝清理（请先在主工作树切换到 dev）")
+      BC_REASONS+=("目标分支检出在主工作树 ${BC_WORKTREE}——主工作树不可移除，拒绝清理（请先在主工作树切换到 dev）")
       return 4
     fi
     # locked worktree（git worktree lock）：worktree remove 必拒——前置判定，

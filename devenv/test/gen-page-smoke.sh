@@ -71,7 +71,7 @@ for p in \
   "packages/contracts/src/$UNREG_CONTRACT.ts" \
   "apps/web/src/pages/$UNREG_PAGE"; do
   [[ ! -e "$REPO_ROOT/$p" ]] \
-    || { echo "ERROR: 目标已存在 $p（拒绝开始，避免复原时误删既有内容）" >&2; exit 4; }
+    || { echo "ERROR: 目标已存在 ${p}（拒绝开始，避免复原时误删既有内容）" >&2; exit 4; }
 done
 
 mkdir -p "$ART"
@@ -129,7 +129,7 @@ tree_sig() {
     sig="$(GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" write-tree)" || rc=$?
   fi
   rm -f "$idx"
-  (( rc == 0 )) || { echo "ERROR: 工作树签名计算失败（退出码 $rc）" >&2; return 1; }
+  (( rc == 0 )) || { echo "ERROR: 工作树签名计算失败（退出码 ${rc}）" >&2; return 1; }
   printf '%s\n' "$sig"
 }
 
@@ -276,7 +276,7 @@ if grep -q 'name="emptyCode"' "$FORM_FILE" \
   && ! grep -q 'name="emptyCode".*required: true' "$FORM_FILE"; then
   check ok "maxLength:0 空串字段不与 required 冲突" "生成规则仅 max: 0"
 else
-  check fail "maxLength:0 空串字段 UI 规则" "生成物含 required 或缺少 max: 0（见 $FORM_FILE）"
+  check fail "maxLength:0 空串字段 UI 规则" "生成物含 required 或缺少 max: 0（见 ${FORM_FILE}）"
 fi
 
 if [[ "$(count_line "$REPO_ROOT/$APPTSX" "import SmokePagePage from './pages/$PAGE_NAME/SmokePagePage.js'")" == "1" ]] \

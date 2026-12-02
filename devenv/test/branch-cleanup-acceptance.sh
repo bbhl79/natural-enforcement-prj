@@ -101,12 +101,12 @@ archive_tag_commit() {
 expect_reject() {
   local desc="$1" rc="$2" errf="$3" reason=""
   if [[ $rc == 0 ]]; then fail "$desc" "操作竟成功（rc=0）——规则未拦截"; return 1; fi
-  if [[ $rc -ge 20 && $rc -le 23 ]]; then fail "$desc" "拒绝源于认证入口（rc=$rc）——非规则拒绝"; return 1; fi
+  if [[ $rc -ge 20 && $rc -le 23 ]]; then fail "$desc" "拒绝源于认证入口（rc=${rc}）——非规则拒绝"; return 1; fi
   if ! grep -qiE 'rejected|protected|ruleset|rule violation|GH0[0-9]{2}|HTTP 40[35]|HTTP 422' "$errf" 2>/dev/null; then
     fail "$desc" "rc=$rc 但拒绝特征不明确（须 ruleset/protected 类特征，非 generic denied/auth）——见 $(basename "$errf")，不判通过"; return 1
   fi
   reason=$(grep -ioE '(remote rejected[^)]*\)|protected[^\"]*|HTTP [0-9]+[^)]*\)|GH0[0-9]{2}[^\"]*)' "$errf" 2>/dev/null | head -1 || true)
-  pass "$desc：被拒（rc=$rc；${reason:-特征见 $(basename "$errf")}）"
+  pass "${desc}：被拒（rc=${rc}；${reason:-特征见 $(basename "$errf")}）"
 }
 
 # ---------------------------------------------------------------------------
@@ -129,9 +129,9 @@ stage_status() {
     local tag sha
     while IFS= read -r tag; do
       [[ -n "$tag" ]] || continue
-      sha=$(archive_tag_commit "$tag") && info "archive 标签 $tag → 提交哈希 $sha" || info "archive 标签 $tag（哈希读取失败）"
+      sha=$(archive_tag_commit "$tag") && info "archive 标签 $tag → 提交哈希 $sha" || info "archive 标签 ${tag}（哈希读取失败）"
     done < <(jq -r '.[].ref | sub("^refs/tags/"; "")' "$EV_DIR/tag-list.out")
-  else info "无 archive/* 标签（或读取失败 rc=$rc）"; fi
+  else info "无 archive/* 标签（或读取失败 rc=${rc}）"; fi
   info "提示：配置核对用 verify-config；archive 反例用 negatives；清理正例用 cleanup-positive"
   [[ "$FAILURES" == 0 ]]
 }
@@ -149,7 +149,7 @@ stage_prepare() {
   git -C "$REPO_ROOT" branch -f "$TEST_BRANCH" dev
   local rc=0
   ev_run push-test "$DEVENV" git-push origin "+$TEST_BRANCH:refs/heads/$TEST_BRANCH" || rc=$?
-  [[ $rc == 0 ]] || { fail "prepare" "测试分支推送失败 rc=$rc：$(tail -2 "$EV_DIR/push-test.err")"; exit 1; }
+  [[ $rc == 0 ]] || { fail "prepare" "测试分支推送失败 rc=${rc}：$(tail -2 "$EV_DIR/push-test.err")"; exit 1; }
   pass "测试分支 $TEST_BRANCH 已创建（基于 dev @ ${base:0:8}）"
 
   # 探针分支：本地 linked worktree（不切换当前工作树）+ 真实内容提交
@@ -167,7 +167,7 @@ stage_prepare() {
   rc=0
   ev_run push-probe "$DEVENV" git-push origin "+$PROBE_BRANCH:refs/heads/$PROBE_BRANCH" || rc=$?
   [[ $rc == 0 ]] || { fail "prepare" "探针分支推送失败 rc=$rc"; exit 1; }
-  pass "探针分支 $PROBE_BRANCH 已推送（head=${psha:0:8}；本地 worktree=$wt）"
+  pass "探针分支 $PROBE_BRANCH 已推送（head=${psha:0:8}；本地 worktree=${wt}）"
 
   # 探针 PR（靶=测试分支，不触碰 dev；App 创建）
   local url pr
@@ -188,8 +188,8 @@ stage_prepare() {
      && mv "$STATE.tmp" "$STATE" \
      || { echo "state.json 写入失败" >&2; rm -f "$STATE.tmp"; exit 1; }
   # 注：与既有 state merge（不覆盖 negatives 等先写键，如 archive_probe）
-  ev_log "state.json 已写入（探针 PR #$pr）"
-  human_next "① 按 docs/agents/branch-cleanup.md 在 GitHub UI 开启「Automatically delete head branches」并创建 protect-archive-tags 规则集（target=tag，include=archive/*，rules=Restrict updates+Restrict deletions，无绕过）；② 运行 ./devenv/devenv test:branch-cleanup verify-config 核对；③ 批准并以 squash 合入探针 PR #$pr（靶为测试分支）；④ 运行 ./devenv/devenv test:branch-cleanup cleanup-positive"
+  ev_log "state.json 已写入（探针 PR #${pr}）"
+  human_next "① 按 docs/agents/branch-cleanup.md 在 GitHub UI 开启「Automatically delete head branches」并创建 protect-archive-tags 规则集（target=tag，include=archive/*，rules=Restrict updates+Restrict deletions，无绕过）；② 运行 ./devenv/devenv test:branch-cleanup verify-config 核对；③ 批准并以 squash 合入探针 PR #${pr}（靶为测试分支）；④ 运行 ./devenv/devenv test:branch-cleanup cleanup-positive"
   [[ "$FAILURES" == 0 ]]
 }
 
@@ -212,14 +212,14 @@ stage_verify_config() {
   if [[ $rc == 0 ]]; then
     pass "verify-config：dev 两层 + archive 标签规则集 + 自动删除设置与保存配置一致（App 身份）"
   else
-    fail "verify-config" "rc=$rc（漂移或无法核查）——指挥者须先应用配置（见 human-steps）"
+    fail "verify-config" "rc=${rc}（漂移或无法核查）——指挥者须先应用配置（见 human-steps）"
     human_next "按 docs/agents/branch-cleanup.md 应用：开启自动删除 + 创建 protect-archive-tags 规则集；应用后重跑 verify-config"
   fi
   # App 对 archive 规则集无绕过权断言（读取失败不静默跳过——显式 fail）
   local aid cub rcf=0
   ev_run rs-list "$DEVENV" gh api "repos/$GHA_REPO/rulesets" || rcf=$?
   if [[ $rcf != 0 ]]; then
-    fail "verify-config 绕过权断言" "规则集列表读取失败 rc=$rcf——无法断言 current_user_can_bypass"
+    fail "verify-config 绕过权断言" "规则集列表读取失败 rc=${rcf}——无法断言 current_user_can_bypass"
   else
     aid=$(jq -r '.[] | select(.name == "protect-archive-tags") | .id' "$EV_DIR/rs-list.out" 2>/dev/null || true)
     if [[ -z "$aid" ]]; then
@@ -227,11 +227,11 @@ stage_verify_config() {
     else
       rc=0; ev_run archive-rs "$DEVENV" gh api "repos/$GHA_REPO/rulesets/$aid" || rc=$?
       if [[ $rc != 0 ]]; then
-        fail "verify-config 绕过权断言" "archive 规则集详情读取失败 rc=$rc——无法断言"
+        fail "verify-config 绕过权断言" "archive 规则集详情读取失败 rc=${rc}——无法断言"
       else
         cub=$(jq -r '.current_user_can_bypass // ""' "$EV_DIR/archive-rs.out")
         [[ "$cub" == "never" ]] && pass "App 对 archive 规则集 current_user_can_bypass=never（无绕过权）" \
-          || fail "archive 绕过权" "current_user_can_bypass=$cub（App 不应有绕过权）"
+          || fail "archive 绕过权" "current_user_can_bypass=${cub}（App 不应有绕过权）"
       fi
     fi
   fi
@@ -258,7 +258,7 @@ stage_negatives() {
   # fail closed 不尝试（避免双前缀坑/漏勾规则时覆写或永久删除真实归档标签）。
   local aid enf cub live_json
   rc=0; ev_run rs-list "$DEVENV" gh api "repos/$GHA_REPO/rulesets" || rc=$?
-  [[ $rc == 0 ]] || { fail "negatives" "规则集列表读取失败 rc=$rc——fail closed 不尝试"; exit 1; }
+  [[ $rc == 0 ]] || { fail "negatives" "规则集列表读取失败 rc=${rc}——fail closed 不尝试"; exit 1; }
   aid=$(jq -r '.[] | select(.name == "protect-archive-tags") | .id' "$EV_DIR/rs-list.out" 2>/dev/null || true)
   if [[ -z "$aid" ]]; then
     fail "negatives" "protect-archive-tags 规则集不存在——不尝试（无保护时尝试会误改真实归档标签）"
@@ -266,27 +266,27 @@ stage_negatives() {
     exit 1
   fi
   rc=0; ev_run archive-rs "$DEVENV" gh api "repos/$GHA_REPO/rulesets/$aid" || rc=$?
-  [[ $rc == 0 ]] || { fail "negatives" "archive 规则集详情读取失败 rc=$rc——fail closed 不尝试"; exit 1; }
+  [[ $rc == 0 ]] || { fail "negatives" "archive 规则集详情读取失败 rc=${rc}——fail closed 不尝试"; exit 1; }
   live_json=$(cat "$EV_DIR/archive-rs.out")
   enf=$(jq -r '.enforcement // ""' <<< "$live_json"); cub=$(jq -r '.current_user_can_bypass // ""' <<< "$live_json")
   local prefail="" cf
   BP_FINDINGS=(); BP_NOTES=()
   bp_compare_ruleset "protect-archive-tags" "$BP_RULESETS_DIR/protect-archive-tags.json" "$live_json" || prefail="内容与保存配置不一致"
   for cf in ${BP_FINDINGS[@]+"${BP_FINDINGS[@]}"}; do ev_log_file "前置 FINDING: $cf"; done
-  [[ "$enf" == "active" ]] || prefail="${prefail:+$prefail;}enforcement=$enf（非 active）"
-  [[ "$cub" == "never" ]] || prefail="${prefail:+$prefail;}current_user_can_bypass=$cub（App 应 never）"
+  [[ "$enf" == "active" ]] || prefail="${prefail:+$prefail;}enforcement=${enf}（非 active）"
+  [[ "$cub" == "never" ]] || prefail="${prefail:+$prefail;}current_user_can_bypass=${cub}（App 应 never）"
   if [[ -z "$prefail" ]]; then
     bp_ruleset_covers_ref "$live_json" "refs/tags/$tag" "$tag" || prefail="条件不覆盖 refs/tags/$tag"
   fi
   if [[ -n "$prefail" ]]; then
-    fail "negatives 安全前置" "$prefail——fail closed 不尝试（防误改真实归档标签）"
+    fail "negatives 安全前置" "${prefail}——fail closed 不尝试（防误改真实归档标签）"
     human_next "按 docs/agents/branch-cleanup.md 逐字段对齐 protect-archive-tags（target=tag / include=archive/* / update+deletion / 无绕过 / active）后重跑 negatives"
     exit 1
   fi
   pass "negatives 前置：archive 规则集 active + 内容与保存配置一致 + 覆盖 refs/tags/$tag + App 无绕过权（尝试被拒即零写入）"
 
   local before; before=$(archive_tag_commit "$tag") || { fail "negatives" "无法读取标签 $tag 哈希"; exit 1; }
-  info "靶 archive 标签 $tag → 提交哈希 $before（反例前后核对不动）"
+  info "靶 archive 标签 $tag → 提交哈希 ${before}（反例前后核对不动）"
   state_set --arg t "$tag" --arg h "$before" '.archive_probe = {tag: $t, commit: $h}'
 
   # 推送一致性：所推提交须与远端 dev 一致（确保确实是移动标签到新位置），
@@ -308,12 +308,12 @@ stage_negatives() {
   # 反例 2：删除标签应拒
   rc=0
   ev_run tag-delete "$DEVENV" git-push origin ":refs/tags/$tag" || rc=$?
-  expect_reject "项 11 archive 标签删除（$tag）" "$rc" "$EV_DIR/tag-delete.err" || true
+  expect_reject "项 11 archive 标签删除（${tag}）" "$rc" "$EV_DIR/tag-delete.err" || true
 
   # 零写入核对：标签仍在且哈希不动
   local after; after=$(archive_tag_commit "$tag") || after=""
-  [[ "$after" == "$before" ]] && pass "archive 标签 $tag 反例后哈希不动（$before）——零写入" \
-    || fail "archive 零写入" "标签哈希 before=$before after=$after（被改动！）"
+  [[ "$after" == "$before" ]] && pass "archive 标签 $tag 反例后哈希不动（${before}）——零写入" \
+    || fail "archive 零写入" "标签哈希 before=$before after=${after}（被改动！）"
   [[ "$FAILURES" == 0 ]]
 }
 
@@ -332,11 +332,11 @@ stage_cleanup_positive() {
   [[ $rc == 0 ]] || { fail "cleanup-positive" "PR #$pr 读取失败"; exit 1; }
   merged=$(jq -r '.merged' "$EV_DIR/pr-meta.out"); mc=$(jq -r '.merge_commit_sha // empty' "$EV_DIR/pr-meta.out"); head=$(jq -r '.head' "$EV_DIR/pr-meta.out")
   if [[ "$merged" != "true" ]]; then
-    fail "cleanup-positive" "PR #$pr 尚未合入（merged=$merged）——指挥者须先批准并 squash 合入"
-    human_next "批准并以 squash 合入探针 PR #$pr，再跑 cleanup-positive"
+    fail "cleanup-positive" "PR #$pr 尚未合入（merged=${merged}）——指挥者须先批准并 squash 合入"
+    human_next "批准并以 squash 合入探针 PR #${pr}，再跑 cleanup-positive"
     exit 1
   fi
-  pass "探针 PR #$pr 已 squash 合入（merge_commit=$mc head=$head）——以哈希定位"
+  pass "探针 PR #$pr 已 squash 合入（merge_commit=$mc head=${head}）——以哈希定位"
   state_set --arg mc "$mc" --arg h "$head" '.probe_merged = {merge_commit: $mc, head: $h}'
 
   # AC1 远端：合入后头分支自动删除（delete_branch_on_merge 生效）——必须确证 HTTP 404：
@@ -355,13 +355,13 @@ stage_cleanup_positive() {
   rc=0
   ev_run cleanup-dry "$DEVENV" branch-cleanup "$pb" || rc=$?
   [[ $rc == 0 ]] && pass "AC1 本地：branch-cleanup $pb dry-run 判定可清理（真实 PR 已合入 + 本地无未保存内容）" \
-    || fail "AC1 本地 dry-run" "rc=$rc：$(tail -3 "$EV_DIR/cleanup-dry.err")"
+    || fail "AC1 本地 dry-run" "rc=${rc}：$(tail -3 "$EV_DIR/cleanup-dry.err")"
   rc=0
   ev_run cleanup-apply "$DEVENV" branch-cleanup "$pb" --apply || rc=$?
   if [[ $rc == 0 ]] && ! git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$pb" && [[ -z "$wt" || ! -d "$wt" ]]; then
     pass "AC1 本地：branch-cleanup $pb --apply 已删除本地分支（worktree=$wt 一并移除，实测不存在）"
   else
-    fail "AC1 本地 --apply" "rc=$rc 或分支/worktree 残留（wt=$wt）：$(tail -3 "$EV_DIR/cleanup-apply.err")"
+    fail "AC1 本地 --apply" "rc=$rc 或分支/worktree 残留（wt=${wt}）：$(tail -3 "$EV_DIR/cleanup-apply.err")"
   fi
   [[ "$FAILURES" == 0 ]]
 }
@@ -380,7 +380,7 @@ stage_cleanup_test() {
   # 删测试分支（远端 + 本地）；探针分支已在 cleanup-positive 清理
   if [[ -n "$tb" ]]; then
     rc=0; ev_run del-test "$DEVENV" git-push origin ":refs/heads/$tb" || rc=$?
-    [[ $rc == 0 ]] && pass "测试分支 $tb 远端已删除" || info "测试分支 $tb 远端删除失败 rc=$rc（可能已不存在）"
+    [[ $rc == 0 ]] && pass "测试分支 $tb 远端已删除" || info "测试分支 $tb 远端删除失败 rc=${rc}（可能已不存在）"
     git -C "$REPO_ROOT" branch -D "$tb" 2>/dev/null && pass "测试分支 $tb 本地已删除" || info "测试分支 $tb 本地不存在"
   fi
   state_set '.cleaned = true'
@@ -429,7 +429,7 @@ case "$STAGE" in
   cleanup-positive) stage_cleanup_positive ;;
   cleanup-test)     stage_cleanup_test ;;
   summary)          stage_summary ;;
-  *) echo "未知阶段：$STAGE（可用：status prepare verify-config negatives cleanup-positive cleanup-test summary）" >&2; exit 2 ;;
+  *) echo "未知阶段：${STAGE}（可用：status prepare verify-config negatives cleanup-positive cleanup-test summary）" >&2; exit 2 ;;
 esac
 ev_log "阶段 $STAGE 完成：$PASS_COUNT 通过，$FAILURES 失败"
 printf '阶段 %s 完成：%s 通过，%s 失败\n' "$STAGE" "$PASS_COUNT" "$FAILURES"

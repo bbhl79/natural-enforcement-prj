@@ -79,7 +79,7 @@ for f in protect-dev-base protect-dev-approval protect-bp73-test-base protect-bp
       and has("require_code_owner_review") and has("require_last_push_approval")
       and has("required_approving_review_count") and has("required_review_thread_resolution"))))
   ' "$rs_dir/$f.json" > /dev/null 2>&1 \
-    && pass "BP0 $f：保存配置语义自检（命名/target/enforcement/条件/pull_request 必填参数）" \
+    && pass "BP0 ${f}：保存配置语义自检（命名/target/enforcement/条件/pull_request 必填参数）" \
     || fail "BP0 $f" "保存配置不满足语义约束：$(jq -c . "$rs_dir/$f.json" 2>&1 | head -c 300)"
 done
 
@@ -98,7 +98,7 @@ jq -e '.bypass_actors == [{"actor_id": 3615225, "actor_type": "User", "bypass_mo
   || fail "BP0 approval" "审批层参数与设计意图不符"
 for f in protect-bp73-test-base protect-bp73-test-approval; do
   jq -e '.conditions.ref_name.include == ["refs/heads/test/bp-73-acceptance"]' "$rs_dir/$f.json" > /dev/null \
-    && pass "BP0 $f：验收 transient 规则集只指向测试分支" \
+    && pass "BP0 ${f}：验收 transient 规则集只指向测试分支" \
     || fail "BP0 $f" "include 应为 refs/heads/test/bp-73-acceptance"
 done
 
@@ -177,7 +177,7 @@ run_case bp4 BP_FIXTURE_DIR="$FIX"
 note_count=$(grep -c "bypass_actors 对当前读取身份不可见" "$OUT/bp4.err" || true)
 [[ "$(cat "$OUT/bp4.rc")" == "0" && "$note_count" == "3" ]] \
   && pass "BP4 公开面读取缺失 bypass_actors → 跳过该字段（exit 0，不死锁 CI），三层各记 NOTE（${note_count} 项——不谎报已核对）" \
-  || fail "BP4" "rc=$(cat "$OUT/bp4.rc") notes=$note_count：$(head -5 "$OUT/bp4.err")"
+  || fail "BP4" "rc=$(cat "$OUT/bp4.rc") notes=${note_count}：$(head -5 "$OUT/bp4.err")"
 
 # BP4b：管理员强校验（--require-bypass-actors）缺失 bypass_actors → fail closed 判漂移
 run_case bp4b BP_FIXTURE_DIR="$FIX" BP_GITHUB_TOKEN=stub-admin BP_REQUIRE_BYPASS_ACTORS=1
@@ -208,7 +208,7 @@ PATH="$SANDBOX/stubbin:$PATH" env BP_FIXTURE_DIR="$FIX" BP_GITHUB_TOKEN=stub-adm
   "$DEVENV" branch-protection --require-bypass-actors > "$OUT/bp4e.out" 2> "$OUT/bp4e.err" || rc=$?
 [[ "$rc" == "0" ]] \
   && pass "BP4e CLI --require-bypass-actors + 真实管理员视角（approval current_user_can_bypass=pull_request）→ exit 0（不假漂移）" \
-  || fail "BP4e" "rc=$rc：$(head -5 "$OUT/bp4e.err")"
+  || fail "BP4e" "rc=${rc}：$(head -5 "$OUT/bp4e.err")"
 
 # BP4f：仅 base 缺失 bypass_actors（approval 字段在）——公开面两层的 NOTE 数=2；
 # 强校验模式即使 approval 字段存在，base 缺失仍 fail closed（可见性先于内容比对）
@@ -218,7 +218,7 @@ run_case bp4f BP_FIXTURE_DIR="$FIX"
 note_count=$(grep -c "bypass_actors 对当前读取身份不可见" "$OUT/bp4f.err" || true)
 [[ "$(cat "$OUT/bp4f.rc")" == "0" && "$note_count" == "1" ]] \
   && pass "BP4f 仅 base 缺失 bypass_actors（approval 字段在且严格比对）：公开面 base 记 NOTE（${note_count} 项——保存侧为 [] 也记，不静默漏检）→ exit 0" \
-  || fail "BP4f" "rc=$(cat "$OUT/bp4f.rc") notes=$note_count：$(head -5 "$OUT/bp4f.err")"
+  || fail "BP4f" "rc=$(cat "$OUT/bp4f.rc") notes=${note_count}：$(head -5 "$OUT/bp4f.err")"
 run_case bp4f2 BP_FIXTURE_DIR="$FIX" BP_GITHUB_TOKEN=stub-admin BP_REQUIRE_BYPASS_ACTORS=1
 [[ "$(cat "$OUT/bp4f2.rc")" == "1" ]] && grep -q "管理员强校验" "$OUT/bp4f2.err" \
   && pass "BP4f2 强校验模式下仅 base 缺失 bypass_actors（approval 字段在）→ 仍 fail closed（exit 1）" \

@@ -117,11 +117,11 @@ bp_compare_ruleset() {
   local label="$1" saved_file="$2" live_json="$3"
   local saved_norm live_norm
   if ! saved_norm=$(bp_norm_ruleset < "$saved_file" 2>/dev/null); then
-    bp_add_finding "$label：保存配置 $saved_file 缺失或解析失败——无法核对（fail closed）"
+    bp_add_finding "${label}：保存配置 $saved_file 缺失或解析失败——无法核对（fail closed）"
     return 3
   fi
   if ! live_norm=$(printf '%s' "$live_json" | bp_norm_ruleset 2>/dev/null); then
-    bp_add_finding "$label：实时响应解析失败（非 JSON/结构异常）——无法核对（fail closed）"
+    bp_add_finding "${label}：实时响应解析失败（非 JSON/结构异常）——无法核对（fail closed）"
     return 3
   fi
 
@@ -130,11 +130,11 @@ bp_compare_ruleset() {
   for field in name target enforcement include exclude; do
     s=$(jq -r --arg f "$field" 'getpath([$f]) | tojson' <<< "$saved_norm")
     l=$(jq -r --arg f "$field" 'getpath([$f]) | tojson' <<< "$live_norm")
-    [[ "$s" != "$l" ]] && { bp_add_finding "$label：$field 不一致（保存=$s 实际=$l）"; rc=1; }
+    [[ "$s" != "$l" ]] && { bp_add_finding "${label}：$field 不一致（保存=$s 实际=${l}）"; rc=1; }
   done
   s=$(jq -r '.rules | tojson' <<< "$saved_norm"); l=$(jq -r '.rules | tojson' <<< "$live_norm")
   if [[ "$s" != "$l" ]]; then
-    bp_add_finding "$label：规则集内容不一致——保存值：$s / 实际值：$l（含规则类型差异与参数差异）"
+    bp_add_finding "${label}：规则集内容不一致——保存值：$s / 实际值：${l}（含规则类型差异与参数差异）"
     rc=1
   fi
 
@@ -143,15 +143,15 @@ bp_compare_ruleset() {
   s=$(jq -r '.bypass_actors | tojson' <<< "$saved_norm")
   if ! printf '%s' "$live_json" | jq -e 'has("bypass_actors")' >/dev/null 2>&1; then
     if [[ "${BP_REQUIRE_BYPASS_ACTORS:-0}" == "1" ]]; then
-      bp_add_finding "$label：管理员强校验模式下实际响应不含 bypass_actors（保存配置预期 $s）——fail closed 判漂移；确认读取凭据具备 Administration"
+      bp_add_finding "${label}：管理员强校验模式下实际响应不含 bypass_actors（保存配置预期 ${s}）——fail closed 判漂移；确认读取凭据具备 Administration"
       rc=1
     else
-      bp_add_note "$label：bypass_actors 对当前读取身份不可见——该字段未核对（非管理员面）。绕过名单靠指挥者管理员核对（--require-bypass-actors）+ App current_user_can_bypass=never + 行为验收覆盖"
+      bp_add_note "${label}：bypass_actors 对当前读取身份不可见——该字段未核对（非管理员面）。绕过名单靠指挥者管理员核对（--require-bypass-actors）+ App current_user_can_bypass=never + 行为验收覆盖"
     fi
   else
     l=$(jq -r '.bypass_actors | tojson' <<< "$live_norm")
     if [[ "$s" != "$l" ]]; then
-      bp_add_finding "$label：绕过名单不一致（保存=$s 实际=$l）"
+      bp_add_finding "${label}：绕过名单不一致（保存=$s 实际=${l}）"
       rc=1
     fi
   fi
@@ -191,7 +191,7 @@ bp_check_drift() {
     id="${line%% *}"; live_target="${line#* }"; live_name="${live_target#* }"; live_target="${live_target%% *}"
     seen_names="$seen_names$live_name"$'\n'   # 列表已见即记（读取失败不产生假「未见于远端」）
     if ! live_json=$(bp_api_get "/repos/$repo/rulesets/$id"); then
-      bp_add_finding "无法读取规则集 $live_name（id=$id）——fail closed，不判一致"
+      bp_add_finding "无法读取规则集 ${live_name}（id=${id}）——fail closed，不判一致"
       rc=3; continue
     fi
     if ! jq -e . >/dev/null 2>&1 <<< "$live_json"; then
@@ -220,7 +220,7 @@ bp_check_drift() {
         printf '%s' "$live_json" | jq -e 'has("bypass_actors")' >/dev/null 2>&1 && has_field=1
         cub=$(jq -r '.current_user_can_bypass // ""' <<< "$live_json" 2>/dev/null || true)
         if [[ -n "$cub" && "$cub" != "never" && ( "$saved_bypass_n" == "0" || "$has_field" == "0" ) ]]; then
-          bp_add_finding "规则集 $live_name：当前读取身份 current_user_can_bypass=$cub（该层保存配置无绕过者，或读取身份本应不可见名单——读取身份不得持有绕过权；App 在绕过名单属配置错误）"
+          bp_add_finding "规则集 ${live_name}：当前读取身份 current_user_can_bypass=${cub}（该层保存配置无绕过者，或读取身份本应不可见名单——读取身份不得持有绕过权；App 在绕过名单属配置错误）"
           rc_drift=1
         fi
       fi
@@ -241,13 +241,13 @@ bp_check_drift() {
         fi
         bp_ruleset_covers_ref "$live_json" "$probe_ref" "$probe_bare" && crc2=0 || crc2=$?
         if [[ $crc2 == 2 ]]; then
-          bp_add_finding "规则集 $live_name（id=$id）条件解析失败——fail closed，不判一致"
+          bp_add_finding "规则集 ${live_name}（id=${id}）条件解析失败——fail closed，不判一致"
           rc=3
         elif [[ $crc2 == 0 ]]; then
           if [[ "$live_target" == "tag" ]]; then
             bp_add_finding "额外 tag 规则集 $live_name 覆盖 archive/* 命名空间（不在保存配置中）——可能削弱原型归档保护，配置漂移"
           else
-            bp_add_finding "额外规则集 $live_name 覆盖默认分支 $default_branch（不在保存配置中）——若为受控验收 transient 规则集请确认目标；否则为配置漂移"
+            bp_add_finding "额外规则集 $live_name 覆盖默认分支 ${default_branch}（不在保存配置中）——若为受控验收 transient 规则集请确认目标；否则为配置漂移"
           fi
           rc_drift=1
         fi
@@ -298,7 +298,7 @@ bp_check_repo_settings() {
   setting=$(jq -r '.delete_branch_on_merge | tostring' <<< "$json" 2>/dev/null) \
     || { bp_add_finding "delete_branch_on_merge 字段解析失败——无法核对（fail closed）"; return 3; }
   if [[ "$setting" != "true" ]]; then
-    bp_add_finding "合入后自动删除头分支未开启（delete_branch_on_merge=$setting，期望 true）——远端 PR 分支合入后不会自动删除（修复：指挥者 Settings → General → Pull Requests 勾选 Automatically delete head branches）"
+    bp_add_finding "合入后自动删除头分支未开启（delete_branch_on_merge=${setting}，期望 true）——远端 PR 分支合入后不会自动删除（修复：指挥者 Settings → General → Pull Requests 勾选 Automatically delete head branches）"
     return 1
   fi
   return 0

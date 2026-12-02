@@ -108,7 +108,7 @@ DENV_B="$B_DIR/devenv/devenv"
 GITDIR_A="$(git -C "$A_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
 GITDIR_B="$(git -C "$B_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
 [[ -z "$GITDIR_A" || -z "$GITDIR_B" || "$GITDIR_A" != "$GITDIR_B" ]] \
-  || { echo "A 与 B 解析到同一 git 目录（$GITDIR_A）；必须使用两个独立 worktree" >&2; exit 2; }
+  || { echo "A 与 B 解析到同一 git 目录（${GITDIR_A}）；必须使用两个独立 worktree" >&2; exit 2; }
 
 [[ -n "$EV_DIR" ]] || EV_DIR="$REPO_ROOT/.artifacts/60-mac-worktree-isolation"
 ev_init "$EV_DIR"
@@ -151,7 +151,7 @@ run_devenv() { # <label> <denv> <subcommand...>
 }
 
 require_ok() { # <label> —— 依赖 LAST_RC；失败即终止
-  [[ "$LAST_RC" -eq 0 ]] || fail_fatal "$1 退出码 $LAST_RC（见 $EV_DIR/$1.err）"
+  [[ "$LAST_RC" -eq 0 ]] || fail_fatal "$1 退出码 ${LAST_RC}（见 $EV_DIR/$1.err）"
 }
 
 obs() { # <file> <label> <cmd...> —— 宿主观测仪器，非验收路径
@@ -364,24 +364,24 @@ validate_a() { # <tag> —— 0=完整；1=有缺失
   webcode="$(inv_get "$inv" web_http_code)"
   websha="$(inv_get "$inv" web_body_sha256)"
 
-  [[ "$proj" =~ ^natural-enforcement-[0-9a-f]{8}$ ]] || { ev_log "探针 $tag: project 非法（$proj）"; errs=1; }
+  [[ "$proj" =~ ^natural-enforcement-[0-9a-f]{8}$ ]] || { ev_log "探针 $tag: project 非法（${proj}）"; errs=1; }
   [[ "$ws" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: workspace_image_id 非法"; errs=1; }
   [[ "$tools" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: tools_image_id 非法"; errs=1; }
   [[ "$snap" =~ ^[0-9a-f]{40}$ ]] || { ev_log "探针 $tag: snapshot_hash 非法"; errs=1; }
-  [[ "$fp" =~ ^[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: 凭据指纹非法（$fp）"; errs=1; }
-  [[ "$rfp" =~ ^[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: 运行凭据指纹非法（$rfp）"; errs=1; }
+  [[ "$fp" =~ ^[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: 凭据指纹非法（${fp}）"; errs=1; }
+  [[ "$rfp" =~ ^[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: 运行凭据指纹非法（${rfp}）"; errs=1; }
   [[ "$rfp" == "$fp" ]] || { ev_log "探针 $tag: 运行凭据与状态文件不一致"; errs=1; }
   [[ -n "$dbstart" ]] || { ev_log "探针 $tag: DB 启动时间为空"; errs=1; }
   if [[ "$rows" =~ ^[0-9]+$ ]] && (( 10#$rows > 0 )); then :; else
-    ev_log "探针 $tag: 行数非法（$rows）"; errs=1
+    ev_log "探针 $tag: 行数非法（${rows}）"; errs=1
   fi
-  [[ "$sent" == "POINT("* ]] || { ev_log "探针 $tag: 哨兵行缺失（$sent）"; errs=1; }
-  [[ "$api" == "ok" ]] || { ev_log "探针 $tag: api 不健康（$api）"; errs=1; }
+  [[ "$sent" == "POINT("* ]] || { ev_log "探针 $tag: 哨兵行缺失（${sent}）"; errs=1; }
+  [[ "$api" == "ok" ]] || { ev_log "探针 $tag: api 不健康（${api}）"; errs=1; }
   if (( DO_WEB )); then expected=3; fi
   containers="$(sed -n '/^--- containers ---$/,/^--- container bindings ---$/p' "$inv" | grep -cE '^natural-enforcement-' || true)"
   bindings="$(grep -cE '^/[^|]+\|sha256:[0-9a-f]{64}\|' "$inv" || true)"
-  (( containers >= expected )) || { ev_log "探针 $tag: 容器列表不完整（$containers < $expected）"; errs=1; }
-  (( bindings >= expected )) || { ev_log "探针 $tag: 镜像绑定不完整（$bindings < $expected）"; errs=1; }
+  (( containers >= expected )) || { ev_log "探针 $tag: 容器列表不完整（$containers < ${expected}）"; errs=1; }
+  (( bindings >= expected )) || { ev_log "探针 $tag: 镜像绑定不完整（$bindings < ${expected}）"; errs=1; }
   if (( DO_WEB )); then
     [[ "$webcode" == "200" ]] || { ev_log "探针 $tag: web HTTP=$webcode"; errs=1; }
     [[ "$websha" =~ ^[0-9a-f]{64}$ ]] || { ev_log "探针 $tag: web 正文 sha256 非法"; errs=1; }
@@ -420,7 +420,7 @@ for pair in "A:$DENV_A" "B:$DENV_B"; do
   wc="$(docker ps -q --filter "label=com.docker.compose.project=$wp" 2>/dev/null | wc -l | tr -d ' ' || true)"
   rm -f "$wstate"
   if [[ "${wc:-0}" != "0" ]]; then
-    echo "前置失败：$wlbl（project=$wp）已有 $wc 个容器在运行；请先在该 worktree 执行 devenv web --down（若起过 web）与 devenv down" >&2
+    echo "前置失败：${wlbl}（project=${wp}）已有 $wc 个容器在运行；请先在该 worktree 执行 devenv web --down（若起过 web）与 devenv down" >&2
     exit 3
   fi
 done
@@ -488,8 +488,8 @@ wait "$B_BUILD_PID" || true
 B_BUILD_END="$(date +%s)"
 B_BUILD_RC="$(cat "$EV_DIR/11-b-build.exitcode" 2>/dev/null || echo 1)"
 A_UP_RC="$(cat "$EV_DIR/09b-a-up-concurrent.exitcode" 2>/dev/null || echo 1)"
-[[ "$B_BUILD_RC" == "0" ]] || fail_fatal "11-b-build 退出码 $B_BUILD_RC（见 11-b-build.err）"
-[[ "$A_UP_RC" == "0" ]] || fail_fatal "09b-a-up-concurrent 退出码 $A_UP_RC（见 09b-a-up-concurrent.err）"
+[[ "$B_BUILD_RC" == "0" ]] || fail_fatal "11-b-build 退出码 ${B_BUILD_RC}（见 11-b-build.err）"
+[[ "$A_UP_RC" == "0" ]] || fail_fatal "09b-a-up-concurrent 退出码 ${A_UP_RC}（见 09b-a-up-concurrent.err）"
 {
   printf 'B build: start=%s end=%s rc=%s\n' "$B_BUILD_START" "$B_BUILD_END" "$B_BUILD_RC"
   printf 'A up（并发）: start=%s end=%s rc=%s\n' "$A_UP_START" "$A_UP_END" "$A_UP_RC"
@@ -550,7 +550,7 @@ fi
   printf '\n'
 } > "$EV_DIR/17-a-during-b.txt" 2>&1
 if (( DO_WEB )); then
-  [[ "$A_DURING_CODE" == "200" ]] || fail_check "B 运行期间 A web 不可达（HTTP=$A_DURING_CODE）"
+  [[ "$A_DURING_CODE" == "200" ]] || fail_check "B 运行期间 A web 不可达（HTTP=${A_DURING_CODE}）"
 fi
 
 # 两栈同时在跑时的资源归属（AC3 要求记录实际资源名/网络；B down 后网络即消失）
@@ -573,7 +573,7 @@ grep -q "natural-enforcement-${B_SUFFIX}_default" "$EV_DIR/17b-during-b-inventor
   || fail_check "B 运行中未观测到其独立网络（${BPROJ}_default）"
 grep -q "natural-enforcement-${B_SUFFIX}_pgdata" "$EV_DIR/17b-during-b-inventory.txt" \
   || fail_check "B 运行中未观测到其独立数据卷（${BPROJ}_pgdata）"
-[[ "$APROJ" != "$BPROJ" ]] || fail_check "A/B 共用 compose 项目名（$APROJ）"
+[[ "$APROJ" != "$BPROJ" ]] || fail_check "A/B 共用 compose 项目名（${APROJ}）"
 
 # 运行凭据隔离：从两端运行中的 db 容器取注入口令指纹（不落口令本体）
 B_RFP="$(runtime_cred_fingerprint "$DENV_B")"
@@ -588,7 +588,7 @@ A_RFP="$(inv_get "$EV_DIR/09-a-baseline.invariants" db_runtime_credentials_sha25
   fi
 } > "$EV_DIR/17c-runtime-credentials.txt"
 [[ "$B_RFP" =~ ^[0-9a-f]{64}$ && "$A_RFP" =~ ^[0-9a-f]{64}$ ]] || fail_check "运行凭据指纹缺失（A=${A_RFP:-none} B=${B_RFP:-none}）"
-[[ "$B_RFP" != "$A_RFP" ]] || fail_check "A/B 运行凭据指纹相同（A=$A_RFP B=$B_RFP）"
+[[ "$B_RFP" != "$A_RFP" ]] || fail_check "A/B 运行凭据指纹相同（A=$A_RFP B=${B_RFP}）"
 
 # ---------------------------------------------------------------------------
 # 3. B 拆栈：web --down → down（验 A 不受影响）
@@ -614,7 +614,7 @@ A_LEFT="$(docker ps -q --filter "label=com.docker.compose.project=$APROJ" 2>/dev
 [[ "$A_LEFT" =~ ^[0-9]+$ ]] || fail_check "无法统计 A 容器数（docker ps 失败）"
 A_MIN=2
 if (( DO_WEB )); then A_MIN=3; fi
-(( A_LEFT >= A_MIN )) || fail_check "B down 后 A 运行容器数异常（$A_LEFT < $A_MIN）"
+(( A_LEFT >= A_MIN )) || fail_check "B down 后 A 运行容器数异常（$A_LEFT < ${A_MIN}）"
 
 # ---------------------------------------------------------------------------
 # 4. B down 后 A 复验
@@ -653,7 +653,7 @@ section "隔离对照"
 FP_A="$(cred_fingerprint "$A_DIR")"
 FP_B="$(cred_fingerprint "$B_DIR")"
 [[ "$FP_A" =~ ^[0-9a-f]{64}$ && "$FP_B" =~ ^[0-9a-f]{64}$ ]] || fail_check "A/B 数据库凭据指纹缺失（A=${FP_A:-none} B=${FP_B:-none}）"
-[[ "$FP_A" != "$FP_B" ]] || fail_check "A/B 数据库凭据指纹相同（A=$FP_A B=$FP_B）"
+[[ "$FP_A" != "$FP_B" ]] || fail_check "A/B 数据库凭据指纹相同（A=$FP_A B=${FP_B}）"
 if (( DO_WEB )); then
   [[ -n "$A_PORT" && -n "$B_PORT" && "$A_PORT" != "$B_PORT" ]] \
     || fail_check "A/B web 端口相同或缺失（A=${A_PORT:-none} B=${B_PORT:-none}）"

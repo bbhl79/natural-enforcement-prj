@@ -109,7 +109,7 @@ expect_reject() { # expect_reject <描述> <rc> <errfile>
     return 1
   fi
   if [[ $rc -ge 20 && $rc -le 23 ]]; then
-    fail "$desc" "拒绝源于认证入口（rc=$rc，20–23）——非规则拒绝，不能作反例证据"
+    fail "$desc" "拒绝源于认证入口（rc=${rc}，20–23）——非规则拒绝，不能作反例证据"
     return 1
   fi
   if ! grep -qiE 'rejected|not mergeable|HTTP 40[35]|HTTP 422|protected|ruleset|rule violation|GH0[0-9]{2}' "$errf" 2>/dev/null; then
@@ -121,7 +121,7 @@ expect_reject() { # expect_reject <描述> <rc> <errfile>
   reason=$(grep -ioE '(remote rejected[^)]*\)|not mergeable[^\"]*|HTTP [0-9]+[^)]*\))' "$errf" 2>/dev/null | head -1 || true)
   [[ -z "$reason" ]] && reason=$(grep -io 'http [0-9]*' "$errf" 2>/dev/null | head -1 || true)
   [[ -z "$reason" ]] && reason=$(grep -io 'rejected[^\"]*' "$errf" 2>/dev/null | head -1 || true)
-  pass "$desc：被拒（rc=$rc；${reason:-特征见 $(basename "$errf")}）"
+  pass "${desc}：被拒（rc=${rc}；${reason:-特征见 $(basename "$errf")}）"
   return 0
 }
 
@@ -196,7 +196,7 @@ stage_status() {
     if [[ $rc == 0 ]]; then
       info "分支 $b 实际生效规则（rules/branches 联合视图）：$(jq -r '[.[].type] | unique | join("+")' "$EV_DIR/$lbl.out")"
     else
-      info "分支 $b 无生效规则（或读取失败 rc=$rc）"
+      info "分支 $b 无生效规则（或读取失败 rc=${rc}）"
     fi
   done
   local st g r
@@ -208,7 +208,7 @@ stage_status() {
     rc=0
     ev_run "pr-$pr" "$DEVENV" gh api "repos/$GHA_REPO/pulls/$pr" \
       --jq '{number, state, merged, merged_by: .merged_by.login, head: .head.sha[0:8]}' || rc=$?
-    [[ $rc == 0 ]] && info "探针 PR #$pr：$(cat "$EV_DIR/pr-$pr.out")" || info "探针 PR #$pr 读取失败"
+    [[ $rc == 0 ]] && info "探针 PR #${pr}：$(cat "$EV_DIR/pr-$pr.out")" || info "探针 PR #$pr 读取失败"
   done
   info "提示：配置核对用 verify-config；反例执行用 negatives / negatives-dev --pr N"
   [[ "$FAILURES" == 0 ]]
@@ -234,7 +234,7 @@ stage_prepare() {
   local rc=0
   ev_run push-test-branch "$tmp/repo/devenv/devenv" git-push origin \
     "+$TEST_BRANCH:refs/heads/$TEST_BRANCH" || rc=$?
-  [[ $rc == 0 ]] || { fail "prepare" "测试分支推送失败 rc=$rc：$(tail -2 "$EV_DIR/push-test-branch.err")"; rm -rf "$tmp"; exit 1; }
+  [[ $rc == 0 ]] || { fail "prepare" "测试分支推送失败 rc=${rc}：$(tail -2 "$EV_DIR/push-test-branch.err")"; rm -rf "$tmp"; exit 1; }
   pass "测试分支 $TEST_BRANCH 已创建（基于 dev @ ${base:0:8}）"
 
   # 绿探针：空提交（CI 走正常质量门 → 绿）
@@ -299,7 +299,7 @@ YML
          probe_green: {branch: $gb, pr: $gp, sha: $gs},
          probe_red:  {branch: $rb, pr: $rp, sha: $rs},
          prepared_at: (now | todateiso8601)}' > "$STATE"
-  ev_log "state.json 已写入（green PR #$gpr / red PR #$pr）"
+  ev_log "state.json 已写入（green PR #$gpr / red PR #${pr}）"
   human_next "在 GitHub Web UI 按保存配置创建 4 个规则集（字段映射见 docs/agents/branch-protection.md「首次应用」；JSON 即 devenv/rulesets/*.json）：先建 dev 两层（protect-dev-base、protect-dev-approval），再建测试分支 transient 对（protect-bp73-test-base、protect-bp73-test-approval），最后删除旧规则集 protect-dev。应用后运行：./devenv/devenv test:branch-protection verify-config"
   [[ "$FAILURES" == 0 ]]
 }
@@ -327,7 +327,7 @@ stage_verify_config() {
   case "$rc" in
     0) [[ $FAILURES == 0 ]] && pass "verify-config：4 个保存规则集与实时一致（${notes} 项 bypass 名单未核对面提示——绕过名单的核对归管理员强校验与行为验收）" ;;
     1) fail "verify-config" "漂移（rc=1，见上各发现；修复后重跑）" ;;
-    *) fail "verify-config" "无法核查（rc=$rc；fetch/解析失败，fail closed 不判一致）" ;;
+    *) fail "verify-config" "无法核查（rc=${rc}；fetch/解析失败，fail closed 不判一致）" ;;
   esac
 
   # 证据 dump + App 绕过面正断言（current_user_can_bypass 逐规则集 = never）
@@ -351,14 +351,14 @@ stage_verify_config() {
         if [[ "$cub" == "never" ]]; then
           pass "verify-config：$name 对 App 身份 current_user_can_bypass=never（App 不在绕过名单）"
         else
-          fail "verify-config：$name" "App 的 current_user_can_bypass=$cub（预期 never——App 不得有绕过权）"
+          fail "verify-config：$name" "App 的 current_user_can_bypass=${cub}（预期 never——App 不得有绕过权）"
         fi
       else
-        fail "verify-config" "规则集 $name 证据 dump 读取失败（rc=$r3）"
+        fail "verify-config" "规则集 $name 证据 dump 读取失败（rc=${r3}）"
       fi
     done < <(jq -r '[.[] | select(.target == "branch")] | .[] | "\(.id) \(.name)"' "$EV_DIR/vc-dump-list.out")
   else
-    fail "verify-config" "证据 dump 的规则集列表读取失败（rc=$rc2）"
+    fail "verify-config" "证据 dump 的规则集列表读取失败（rc=${rc2}）"
   fi
   if [[ "$FAILURES" == 0 ]]; then
     human_next "verify-config 全绿。绕过名单的强校验（可选但建议）：BP_GITHUB_TOKEN=<管理员令牌> ./devenv/devenv branch-protection --require-bypass-actors（缺失 bypass_actors 即 fail closed）。下一步：./devenv/devenv test:branch-protection negatives"
@@ -394,8 +394,8 @@ probe_conclusion() { # probe_conclusion <pr> <sha> <期望(success|failure)> <�
     --jq '[.check_runs[] | select(.name == "quality-gate") | .conclusion] | join(",")' || rc=$?
   local got; got=$(cat "$EV_DIR/conc-$pr.out" 2>/dev/null)
   [[ $rc == 0 && "$got" == "$want" ]] \
-    && pass "$desc（quality-gate conclusion=$got）" \
-    || fail "$desc" "quality-gate conclusion=$got（期望 $want；rc=$rc）"
+    && pass "${desc}（quality-gate conclusion=${got}）" \
+    || fail "$desc" "quality-gate conclusion=${got}（期望 ${want}；rc=${rc}）"
 }
 
 # 前置断言：分支实际生效规则含必需检查与两层 PR 要求（rules/branches 联合视图）
@@ -501,9 +501,9 @@ stage_negatives_dev() {
   merged=$(jq -r .merged "$EV_DIR/nd-pr.out"); state=$(jq -r .state "$EV_DIR/nd-pr.out")
   base=$(jq -r .base "$EV_DIR/nd-pr.out")
   [[ "$state" == "open" && "$merged" == "false" ]] \
-    || { fail "negatives-dev" "PR #$pr 非开放状态（$state/merged=$merged）——b/c 需在批准与合入之前运行"; exit 1; }
+    || { fail "negatives-dev" "PR #$pr 非开放状态（$state/merged=${merged}）——b/c 需在批准与合入之前运行"; exit 1; }
   [[ "$base" == "dev" ]] \
-    || { fail "negatives-dev" "PR #$pr base=$base（应为 dev——dev 反例须指向 dev）"; exit 1; }
+    || { fail "negatives-dev" "PR #$pr base=${base}（应为 dev——dev 反例须指向 dev）"; exit 1; }
   # 前置：不得存在已批准评审（否则合入会成功）
   rc=0
   ev_run nd-reviews "$DEVENV" gh api "repos/$GHA_REPO/pulls/$pr/reviews" \
@@ -568,10 +568,10 @@ stage_g() {
   pstate=$(jq -r .state "$EV_DIR/g-pr.out"); pbase=$(jq -r .base "$EV_DIR/g-pr.out")
   head_ref=$(jq -r .head_ref "$EV_DIR/g-pr.out")
   [[ "$pstate" == "open" && "$pbase" == "dev" ]] \
-    || { fail "项 g 前置" "PR #$pr state=$pstate base=$pbase（须开放且指向 dev）"; exit 1; }
+    || { fail "项 g 前置" "PR #$pr state=$pstate base=${pbase}（须开放且指向 dev）"; exit 1; }
   local branch; branch=$(git -C "$REPO_ROOT" branch --show-current)
   [[ -n "$branch" && "$branch" != "dev" && "$branch" == "$head_ref" ]] \
-    || { fail "项 g 前置" "当前分支=$branch，PR #$pr head=$head_ref（g 会向当前分支推空提交——切到 PR head 分支再跑，且不得是 dev）"; exit 1; }
+    || { fail "项 g 前置" "当前分支=${branch}，PR #$pr head=${head_ref}（g 会向当前分支推空提交——切到 PR head 分支再跑，且不得是 dev）"; exit 1; }
   [[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ]] \
     || { fail "项 g" "工作树不干净（先提交/贮藏再跑 g）"; exit 1; }
 
@@ -579,14 +579,14 @@ stage_g() {
   rc=0
   ev_run g-reviews0 "$DEVENV" gh api "repos/$GHA_REPO/pulls/$pr/reviews" \
     --jq '[.[] | select(.state == "APPROVED") | {id, user: .user.login}]' || rc=$?
-  [[ $rc == 0 ]] || { fail "项 g 前置" "PR #$pr 评审读取失败（rc=$rc）——不判「无批准」，先修读取再跑"; exit 1; }
+  [[ $rc == 0 ]] || { fail "项 g 前置" "PR #$pr 评审读取失败（rc=${rc}）——不判「无批准」，先修读取再跑"; exit 1; }
   local approved_json approved_ids approvers
   approved_json=$(cat "$EV_DIR/g-reviews0.out" 2>/dev/null || printf '[]')
   approved_ids=$(jq -c '[.[].id]' <<< "$approved_json" 2>/dev/null || printf '[]')
   approvers=$(jq -r 'map(.user) | join(",")' <<< "$approved_json" 2>/dev/null || true)
   [[ "$approvers" != "" && "$approvers" != "null" ]] \
     || { fail "项 g 前置" "PR #$pr 无批准（先由指挥者批准再跑 g）"; exit 1; }
-  pass "项 g 前置：PR #$pr 已有批准（$approvers；评审 ID $approved_ids）"
+  pass "项 g 前置：PR #$pr 已有批准（${approvers}；评审 ID ${approved_ids}）"
 
   local dev_before
   dev_before=$(remote_ref_sha dev) || { fail "项 g" "读 dev HEAD 失败（fail closed）"; exit 1; }
@@ -623,7 +623,7 @@ stage_g() {
     sleep 10
   done
   if (( dismissed )); then
-    pass "项 g：旧批准评审已因新推送失效（评审 $approved_ids → $states——合入的须是被看过的版本）"
+    pass "项 g：旧批准评审已因新推送失效（评审 $approved_ids → ${states}——合入的须是被看过的版本）"
   else
     fail "项 g" "新推送后未观察到既有批准评审转为 DISMISSED（dismiss_stale 未生效？）"
   fi
@@ -637,9 +637,9 @@ stage_g() {
   dev_after=$(remote_ref_sha dev) || dev_after=""
   [[ -n "$dev_after" && "$dev_before" == "$dev_after" ]] \
     && pass "项 g 全程 dev HEAD 未动（${dev_after:0:8}）" \
-    || fail "项 g" "dev HEAD 读取失败或变化（$dev_before → $dev_after；若为合法合入属预期，否则为无效写入）"
+    || fail "项 g" "dev HEAD 读取失败或变化（$dev_before → ${dev_after}；若为合法合入属预期，否则为无效写入）"
 
-  human_next "项 g 收尾（人类步骤）：重新批准 PR #$pr（旧批准已失效），然后正常合入（squash/merge 均在允许列表）；或以绕过方式合入（项 d）。合入后可运行：./devenv/devenv test:branch-protection probe-audit --pr $pr"
+  human_next "项 g 收尾（人类步骤）：重新批准 PR #${pr}（旧批准已失效），然后正常合入（squash/merge 均在允许列表）；或以绕过方式合入（项 d）。合入后可运行：./devenv/devenv test:branch-protection probe-audit --pr $pr"
   [[ "$FAILURES" == 0 ]]
 }
 
@@ -653,7 +653,7 @@ stage_probe_audit() {
     --jq '{number, state, merged, merged_by: .merged_by.login, merge_commit_sha: .merge_commit_sha[0:10],
             author: .user.login, head: .head.sha[0:8], base: .base.ref}' || rc=$?
   [[ $rc == 0 ]] || { fail "probe-audit" "PR #$pr 读取失败"; exit 1; }
-  info "PR #$pr：$(cat "$EV_DIR/pa-pr.out")"
+  info "PR #${pr}：$(cat "$EV_DIR/pa-pr.out")"
 
   local author merged merged_by base
   author=$(jq -r .author "$EV_DIR/pa-pr.out")
@@ -662,7 +662,7 @@ stage_probe_audit() {
   base=$(jq -r .base "$EV_DIR/pa-pr.out")
   [[ "$author" == "${GHA_APP_SLUG}[bot]" ]] \
     && pass "项 h：PR #$pr 作者为 ${author}（App bot；默认身份路径=GitHub App）" \
-    || info "项 h：PR #$pr 作者为 $author（本项对 App 建的 PR 断言；人类建的 PR 记录为人工面）"
+    || info "项 h：PR #$pr 作者为 ${author}（本项对 App 建的 PR 断言；人类建的 PR 记录为人工面）"
 
   ev_run pa-reviews "$DEVENV" gh api "repos/$GHA_REPO/pulls/$pr/reviews" \
     --jq '[.[] | {id, user: .user.login, state}]' || true
@@ -676,7 +676,7 @@ stage_probe_audit() {
   # gh api 的 --jq 不支持 --arg 注入：base 值（分支名，安全字符集）shell 插值进过滤串
   ev_run "$lbl" "$DEVENV" gh api "repos/$GHA_REPO/activity?per_page=50" \
     --jq '[.[] | select(.ref == "refs/heads/'"$base"'" or .ref == null) | {activity_type, actor: .actor.login, after: (.after // null | if . then .[0:8] else null end), timestamp}]' || true
-  info "仓库活动事件（含 refs/heads/$base）：$(cat "$EV_DIR/$lbl.out")"
+  info "仓库活动事件（含 refs/heads/${base}）：$(cat "$EV_DIR/$lbl.out")"
 
   if [[ "$merged" == "true" ]]; then
     local approvals_at_merge
@@ -687,7 +687,7 @@ stage_probe_audit() {
       info "PR #$pr 合入时有 $approvals_at_merge 个批准（正常批准路径，非 bypass 面）"
     fi
     [[ "$merged_by" == "bbhl79" ]] \
-      && info "合并者 $merged_by（指挥者本人账号——绕过权仅点名该账号）" \
+      && info "合并者 ${merged_by}（指挥者本人账号——绕过权仅点名该账号）" \
       || info "合并者 $merged_by"
   else
     info "PR #$pr 未合入（e' 拒绝面：未合入 + 检查红 即拒绝证据；人工面见 human-actions.md）"
@@ -700,7 +700,7 @@ stage_probe_audit() {
   if [[ $rc == 0 ]]; then
     info "项 i：rule-suites 对 App 可读（意外——如实记录内容）：$(head -c 400 "$EV_DIR/pa-rulesuites.out")"
   elif [[ $rc -ge 20 && $rc -le 23 ]]; then
-    fail "项 i（边界）" "rule-suites 读取失败源于认证入口（rc=$rc，20–23）——不是权限边界证据，不判通过"
+    fail "项 i（边界）" "rule-suites 读取失败源于认证入口（rc=${rc}，20–23）——不是权限边界证据，不判通过"
   else
     pass "项 i（边界）：rule-suites 端点对 App 拒绝（$(grep -o 'HTTP [0-9]*' "$EV_DIR/pa-rulesuites.err" 2>/dev/null | head -1 || true)——App 无 Administration 读权限，规范刻意如此；管理员读取归指挥者）"
   fi
@@ -745,7 +745,7 @@ stage_cleanup_test() {
     rc=0
     ev_run "$lbl" "$tmp/repo/devenv/devenv" git-push origin ":refs/heads/$b" || rc=$?
     [[ $rc == 0 ]] && pass "分支 $b 已删除" \
-      || fail "cleanup-test" "分支 $b 删除失败 rc=$rc：$(tail -2 "$EV_DIR/$lbl.err")"
+      || fail "cleanup-test" "分支 $b 删除失败 rc=${rc}：$(tail -2 "$EV_DIR/$lbl.err")"
   done
   rm -rf "$tmp"
   state_set '.cleaned = true'
@@ -793,7 +793,7 @@ case "$STAGE" in
   probe-audit)    stage_probe_audit ;;
   cleanup-test)   stage_cleanup_test ;;
   summary)        stage_summary ;;
-  *) echo "未知阶段：$STAGE（可用：status prepare verify-config negatives negatives-dev g probe-audit cleanup-test summary）" >&2; exit 2 ;;
+  *) echo "未知阶段：${STAGE}（可用：status prepare verify-config negatives negatives-dev g probe-audit cleanup-test summary）" >&2; exit 2 ;;
 esac
 ev_log "阶段 $STAGE 完成：$PASS_COUNT 通过，$FAILURES 失败"
 printf '阶段 %s 完成：%s 通过，%s 失败\n' "$STAGE" "$PASS_COUNT" "$FAILURES"

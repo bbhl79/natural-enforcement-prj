@@ -40,7 +40,7 @@ expect_rc() {  # expect_rc <用例名> <期望 rc>
   if [[ "$RC" == "$2" ]]; then
     pass "$1"
   else
-    fail "$1" "期望 rc=$2 实际 rc=$RC；输出：$(printf '%s' "$OUT" | tail -3)"
+    fail "$1" "期望 rc=$2 实际 rc=${RC}；输出：$(printf '%s' "$OUT" | tail -3)"
   fi
 }
 

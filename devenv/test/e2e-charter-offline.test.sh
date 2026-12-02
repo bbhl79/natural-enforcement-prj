@@ -223,12 +223,12 @@ for elem in 业务场景 操作角色 被检验的规则 高风险边界 预期�
       [[ "$reason" == *"$other"* ]] && others_ok=0
     done
     if (( others_ok )); then
-      pass "缺「$elem」→ exit 8 且只点名该要素"
+      pass "缺「${elem}」→ exit 8 且只点名该要素"
     else
-      fail "缺「$elem」→ 只点名该要素" "reason=$reason"
+      fail "缺「${elem}」→ 只点名该要素" "reason=$reason"
     fi
   else
-    fail "缺「$elem」→ exit 8 且点名该要素" "rc=$RC reason=$reason"
+    fail "缺「${elem}」→ exit 8 且点名该要素" "rc=$RC reason=$reason"
   fi
 done
 
@@ -448,6 +448,7 @@ case "$cmd" in
     tools="$(awk -F= '/^TOOLS=/{print $2}' "$STATE/images/$id")"
     base="$(awk -F= '/^BASE=/{print $2}' "$STATE/images/$id")"
     case "$fmt" in
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.tools.input-hash*) printf '%s\n' "$tools" ;;
       *devenv.snapshot.hash*devenv.playwright.image*) printf '%s %s\n' "$snap" "$pw" ;;
       *devenv.playwright.version*) printf '%s\n' "$pwver" ;;

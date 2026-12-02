@@ -94,12 +94,12 @@ CA="$(cat "$EVID/conc-a.rc")"; CB="$(cat "$EVID/conc-b.rc")"
 if { [[ "$CA" == 0 ]] && [[ "$CB" != 0 ]]; } || { [[ "$CB" == 0 ]] && [[ "$CA" != 0 ]]; }; then
   pass "并发确认实证：两进程同令牌 → 恰好一个 exit 0（另一 rc=$CA/$CB 锁冲突或令牌失效）"
 else
-  fail "并发确认" "rc=$CA/$CB（期望恰好一个 0）"
+  fail "并发确认" "rc=$CA/${CB}（期望恰好一个 0）"
 fi
 [[ "$(jq -r '.status' "$E2E/defects/$FIX.json")" == "graduated" ]] \
   && jq -e '.graduation.confirmation.token.verifyRunId=="tok111-s2"' "$E2E/defects/$FIX.json" >/dev/null 2>&1 \
   && pass "并发恰好一个落账（graduated + confirmation 六元组 verifyRunId 一致）" || fail "并发落账" "落账数/确认记录不符"
 
 echo "------------------------------------------------------------"
-echo "确认令牌真跑演练完成：证据 $EVID（失败 $FAILURES）"
+echo "确认令牌真跑演练完成：证据 ${EVID}（失败 ${FAILURES}）"
 [[ "$FAILURES" == 0 ]]

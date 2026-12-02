@@ -142,10 +142,10 @@ gen_spec_validate() { # <specRel> <name> <mode: http|internal|page>
     || die 2 "spec 路径不得包含 . 段（请写规范化的仓库相对路径）：$spec"
   [[ "$spec" != *'/../'* && "$spec" != ../* && "$spec" != *'/..' && "$spec" != '..' ]] \
     || die 2 "spec 路径不得包含 ..：$spec"
-  [[ -f "$abs" ]] || die 2 "spec 不存在：$spec（--spec 须为仓库相对路径）"
+  [[ -f "$abs" ]] || die 2 "spec 不存在：${spec}（--spec 须为仓库相对路径）"
   [[ ! -L "$abs" ]] || die 2 "spec 不得为符号链接（请使用仓库内普通文件）：$spec"
   if git -C "$REPO_ROOT" check-ignore -q -- "$spec" 2>/dev/null; then
-    die 2 "spec 被 .gitignore 忽略，不会进入生成器输入快照：$spec（请放到未被忽略的仓库路径）"
+    die 2 "spec 被 .gitignore 忽略，不会进入生成器输入快照：${spec}（请放到未被忽略的仓库路径）"
   fi
   jq -e 'type == "object"' "$abs" >/dev/null 2>&1 \
     || die 2 "spec 不是合法 JSON 对象：$spec"

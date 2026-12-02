@@ -52,12 +52,17 @@ e2e_lifecycle_cli() { # <args...> → 返回 CLI 退出码（不 die；协议输
   # exec 决策引擎；人类可读摘要走 stderr（不污染协议通道）。
   local inner='mkdir -p /tmp/in && tar -x -C /tmp/in && exec node /workspace/apps/e2e/dist/main.js --root /tmp/in "$@"'
   local rc=0
+  # COPYFILE_DISABLE=1：macOS bsdtar 默认把扩展属性（如 com.apple.provenance）
+  # 写成 AppleDouble 成员；容器内 GNU tar 解包时会落成 `._<name>` 旁文件，污染
+  # 事实源树（#78 Mac 验收实测：defects/._DEF-*.json → 生命周期校验 JSON 解析失败、
+  # tests/repro/._def-*.spec.ts → index:unexpected）。该环境变量在 Linux/GNU tar
+  # 下无副作用；其它宿主 tar → 容器通道同样遵守。
   if (( ${#tar_paths[@]} > 0 )); then
-    (cd "$E2E_LIFECYCLE_DIR" && tar -cf - "${tar_paths[@]}") \
+    (cd "$E2E_LIFECYCLE_DIR" && COPYFILE_DISABLE=1 tar -cf - "${tar_paths[@]}") \
       | compose run --rm -T tools bash -c "$inner" _ "$@" > "$E2E_LIFECYCLE_OPS" || rc=$?
   else
     # 空树（绿地无缺陷记录）：空 tar 仍进容器，CLI 以空树工作
-    tar -cf - -T /dev/null \
+    COPYFILE_DISABLE=1 tar -cf - -T /dev/null \
       | compose run --rm -T tools bash -c "$inner" _ "$@" > "$E2E_LIFECYCLE_OPS" || rc=$?
   fi
   return "$rc"
@@ -83,13 +88,13 @@ e2e_lifecycle_payload_bridge() { # <payload-file> <member-name> <out-var> <args.
     if [[ -e "$E2E_LIFECYCLE_DIR/$p" ]]; then tar_paths+=("$p"); fi
   done
   if (( ${#tar_paths[@]} > 0 )); then
-    (cd "$E2E_LIFECYCLE_DIR" && tar -cf "$tarfile" "${tar_paths[@]}") \
+    (cd "$E2E_LIFECYCLE_DIR" && COPYFILE_DISABLE=1 tar -cf "$tarfile" "${tar_paths[@]}") \
       || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期事实源树打包失败"; }
   else
-    tar -cf "$tarfile" -T /dev/null \
+    COPYFILE_DISABLE=1 tar -cf "$tarfile" -T /dev/null \
       || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期空树打包失败"; }
   fi
-  (cd "$stagedir" && tar -rf "$tarfile" "$member") \
+  (cd "$stagedir" && COPYFILE_DISABLE=1 tar -rf "$tarfile" "$member") \
     || { rm -rf "$stagedir"; rm -f "$tarfile"; die 4 "生命周期载荷入 tar 失败"; }
   rm -rf "$stagedir"
   local outfile
@@ -249,11 +254,11 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
     IFS=$'\t' read -r op f1 f2 <<<"$line"
     case "$op" in W|D) ;; *) continue ;; esac
     if ! e2e_ops_path_check "$f1" || ! e2e_ops_path_symlink_check "$f1"; then
-      E2E_LIFECYCLE_REFUSAL="op 路径越界或含符号链接（只允许 apps/e2e 内相对路径）：$f1——工作区零改动"
+      E2E_LIFECYCLE_REFUSAL="op 路径越界或含符号链接（只允许 apps/e2e 内相对路径）：${f1}——工作区零改动"
       return 4
     fi
     if [[ "$op" == "W" && ! "${f2:-}" =~ ^[A-Za-z0-9+/]*={0,2}$ ]]; then
-      E2E_LIFECYCLE_REFUSAL="op 载荷非 base64：$f1——工作区零改动"
+      E2E_LIFECYCLE_REFUSAL="op 载荷非 base64：${f1}——工作区零改动"
       return 4
     fi
     kinds+=("$op"); paths+=("$f1"); payloads+=("${f2:-}")
@@ -283,7 +288,7 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       mkdir -p "$stage/$(dirname "$rel")" 2>/dev/null || { rm -rf "$stage" "$opdir"; E2E_LIFECYCLE_REFUSAL="op 暂存目录创建失败：$rel"; return 4; }
       if ! printf '%s' "${payloads[$i]}" | openssl base64 -d -A > "$stage/$rel" 2>/dev/null; then
         rm -rf "$stage" "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 载荷解码失败：$rel——工作区零改动"
+        E2E_LIFECYCLE_REFUSAL="op 载荷解码失败：${rel}——工作区零改动"
         return 4
       fi
     fi
@@ -298,7 +303,7 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       existed+=("1")
       mkdir -p "$backup/$(dirname "$rel")" 2>/dev/null && cp -p "$target" "$backup/$rel" 2>/dev/null || {
         rm -rf "$stage" "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 备份失败：$rel——工作区零改动"
+        E2E_LIFECYCLE_REFUSAL="op 备份失败：${rel}——工作区零改动"
         return 4
       }
     else
@@ -351,9 +356,9 @@ e2e_ops_apply() { # <opsfile> → 0 已应用 / 非 0 拒绝码（原因入 E2E_
       rm -rf "$stage"
       if (( restored == 1 )); then
         rm -rf "$opdir"
-        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——工作区已全量还原（原子性：不留半成品）"
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（${rel}）——工作区已全量还原（原子性：不留半成品）"
       else
-        E2E_LIFECYCLE_REFUSAL="op 应用失败（$rel）——还原不完整，请人工核对（备份与操作日志：$opdir）"
+        E2E_LIFECYCLE_REFUSAL="op 应用失败（${rel}）——还原不完整，请人工核对（备份与操作日志：${opdir}）"
       fi
       return 4
     fi
@@ -448,7 +453,7 @@ e2e_verdict_verify_run() { # <label> <vid> <expect> <b64> → 0 结果已导出 
   fi
   ev step.started target="$label verify-run" defect="$vid" expect="$expect" runId="$E2E_ACTIVE_RUN_ID"
   local rc=0
-  (cd "$tmpd" && tar -cf - .) \
+  (cd "$tmpd" && COPYFILE_DISABLE=1 tar -cf - .) \
     | e2e_compose run --rm -T e2e bash -c \
       'mkdir -p /workspace/apps/e2e/.verify-run && tar -x -C /workspace/apps/e2e/.verify-run && cd /workspace/apps/e2e && pnpm --filter @ne/e2e exec playwright test --config=playwright.verify.config.ts' >&2 || rc=$?
   rm -rf "$tmpd"

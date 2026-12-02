@@ -730,6 +730,7 @@ case "$cmd" in
     tools="$(awk -F= '/^TOOLS=/{print $2}' "$STATE/images/$id")"
     base="$(awk -F= '/^BASE=/{print $2}' "$STATE/images/$id")"
     case "$fmt" in
+      *Os*Architecture*) printf '%s\n' "${MOCK_IMAGE_PLATFORM:-linux/amd64}" ;;
       *devenv.tools.input-hash*) printf '%s\n' "$tools" ;;
       *devenv.snapshot.hash*devenv.playwright.image*) printf '%s %s\n' "$snap" "$pw" ;;
       *devenv.playwright.version*) printf '%s\n' "$pwver" ;;
@@ -862,7 +863,7 @@ tree_fingerprint() { (cd "$E2E_DIR" && find . -type f -exec sha256sum {} \; | so
 last_json() { jq -s -e '.[-1] | '"$2" "$1" >/dev/null 2>&1; }
 has_event() { jq -s -e "any(.[]; .event == \"$2\"${3:-})" "$1" >/dev/null 2>&1; }
 
-echo "沙箱 worktree 身份：$DEVENV_WORKTREE_ID（suffix=$MOCK_STACK_SUFFIX）"
+echo "沙箱 worktree 身份：${DEVENV_WORKTREE_ID}（suffix=${MOCK_STACK_SUFFIX}）"
 
 # ---------------------------------------------------------------------------
 # L1 defect list：--json 终值可解析（查询数据经容器 stdout → 宿主包装）
@@ -903,7 +904,7 @@ run_cmd l2h "$DEVENV" e2e defect show DEF-0001
 # L3 未知 ID → exit 10；拒绝原因透出（END 诊断不被 set -e 吞掉）
 # ---------------------------------------------------------------------------
 run_cmd l3 "$DEVENV" --json e2e defect show DEF-9999
-[[ "$RC" == 10 ]] && pass "L3 未知 ID exit 10" || fail "L3" "rc=$RC（期望 10）err=$(tail -3 "$SANDBOX/l3.err")"
+[[ "$RC" == 10 ]] && pass "L3 未知 ID exit 10" || fail "L3" "rc=${RC}（期望 10）err=$(tail -3 "$SANDBOX/l3.err")"
 grep -q '缺陷不存在：DEF-9999' "$SANDBOX/l3.err" \
   && pass "L3 拒绝原因透出到 stderr（END 行诊断未被吞）" || fail "L3" "stderr 缺原因：$(tail -3 "$SANDBOX/l3.err")"
 last_json "$SANDBOX/l3.out" '.status == "failed" and .exitCode == 10' \
@@ -916,7 +917,7 @@ run_cmd l3h "$DEVENV" e2e defect show DEF-9999
 # ---------------------------------------------------------------------------
 printf '{"schemaVersion":1,"id":"DEF-0001"\n' > "$E2E_DIR/defects/DEF-0001.json"
 run_cmd l4 "$DEVENV" --json e2e defect list
-[[ "$RC" == 10 ]] && pass "L4 非法记录 exit 10" || fail "L4" "rc=$RC（期望 10）"
+[[ "$RC" == 10 ]] && pass "L4 非法记录 exit 10" || fail "L4" "rc=${RC}（期望 10）"
 grep -q 'schema 不符' "$SANDBOX/l4.err" \
   && pass "L4 schema 拒绝原因透出" || fail "L4" "stderr 缺原因：$(tail -3 "$SANDBOX/l4.err")"
 git -C "$MINI" checkout -- apps/e2e/defects/DEF-0001.json
@@ -977,7 +978,7 @@ git -C "$MINI" checkout -- apps/e2e/replay/DEF-0001.mjs apps/e2e/tests/repro/.gi
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l8 fixture-v-in-commit
-[[ "$RC" == 4 ]] && pass "L8 落账流含 V 行 → exit 4（协议异常 fail-closed）" || fail "L8" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l8.err")"
+[[ "$RC" == 4 ]] && pass "L8 落账流含 V 行 → exit 4（协议异常 fail-closed）" || fail "L8" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/l8.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] \
   && pass "L8 协议异常零落盘（同批 W 未应用）" || fail "L8" "协议异常仍写盘"
 grep -q 'V 校验载荷出现在落账流' "$SANDBOX/l8.err" \
@@ -994,7 +995,7 @@ last_json "$SANDBOX/l8.out" '.status == "failed" and .exitCode == 4' \
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l9 fixture-end-error
-[[ "$RC" == 8 ]] && pass "L9 END error 透传退出码 8" || fail "L9" "rc=$RC（期望 8）"
+[[ "$RC" == 8 ]] && pass "L9 END error 透传退出码 8" || fail "L9" "rc=${RC}（期望 8）"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] \
   && pass "L9 END error 零落盘" || fail "L9" "END error 仍写盘"
 grep -q '重复毕业被拒' "$SANDBOX/l9.err" \
@@ -1005,7 +1006,7 @@ grep -q '重复毕业被拒' "$SANDBOX/l9.err" \
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l10 fixture-crash
-[[ "$RC" == 4 ]] && pass "L10 无 END 行崩溃 → exit 4（不外逸子进程码）" || fail "L10" "rc=$RC（期望 4）"
+[[ "$RC" == 4 ]] && pass "L10 无 END 行崩溃 → exit 4（不外逸子进程码）" || fail "L10" "rc=${RC}（期望 4）"
 last_json "$SANDBOX/l10.out" '.status == "failed" and .exitCode == 4 and .taskRc == "3"' \
   && pass "L10 终值含 taskRc=3（诊断可追）" || fail "L10" "终值不符：$(tail -1 "$SANDBOX/l10.out")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L10 崩溃零落盘" || fail "L10" "崩溃仍写盘"
@@ -1015,7 +1016,7 @@ last_json "$SANDBOX/l10.out" '.status == "failed" and .exitCode == 4 and .taskRc
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l11 fixture-bad-path
-[[ "$RC" != 0 ]] && pass "L11 越界路径 op 被拒绝（rc=$RC）" || fail "L11" "越界 op 未被拒绝"
+[[ "$RC" != 0 ]] && pass "L11 越界路径 op 被拒绝（rc=${RC}）" || fail "L11" "越界 op 未被拒绝"
 [[ ! -f "$MINI/apps/escape.txt" && ! -f "$SANDBOX/escape.txt" ]] \
   && pass "L11 越界零落盘" || fail "L11" "越界文件被写入"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L11 事实源树未变" || fail "L11" "树被改动"
@@ -1025,7 +1026,7 @@ lifecycle_write l11 fixture-bad-path
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l12 fixture-apply-fail
-[[ "$RC" != 0 ]] && pass "L12 应用失败非零退出（rc=$RC）" || fail "L12" "应用失败仍 exit 0"
+[[ "$RC" != 0 ]] && pass "L12 应用失败非零退出（rc=${RC}）" || fail "L12" "应用失败仍 exit 0"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] \
   && pass "L12 失败后工作区全量还原（先写的 DEF-0009 已回滚）" \
   || fail "L12" "残留半成品：$(cd "$E2E_DIR" && find . -type f | sort)"
@@ -1037,21 +1038,21 @@ lifecycle_write l12 fixture-apply-fail
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l17 fixture-no-end
-[[ "$RC" == 4 ]] && pass "L17 截断流（无 END，rc=0）→ exit 4" || fail "L17" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l17.err")"
+[[ "$RC" == 4 ]] && pass "L17 截断流（无 END，rc=0）→ exit 4" || fail "L17" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/l17.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L17 截断流零落盘" || fail "L17" "截断流仍写盘"
 grep -q '缺 END 终值行' "$SANDBOX/l17.err" \
   && pass "L17 拒绝原因透出（缺 END）" || fail "L17" "stderr 缺原因：$(tail -3 "$SANDBOX/l17.err")"
 
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l18 fixture-early-end
-[[ "$RC" == 4 ]] && pass "L18 END 之后仍有数据行 → exit 4" || fail "L18" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l18.err")"
+[[ "$RC" == 4 ]] && pass "L18 END 之后仍有数据行 → exit 4" || fail "L18" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/l18.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L18 END 后数据行零落盘" || fail "L18" "仍写盘"
 grep -q 'END 必须是最后一条有效行' "$SANDBOX/l18.err" \
   && pass "L18 拒绝原因透出（END 非末行）" || fail "L18" "stderr 缺原因：$(tail -3 "$SANDBOX/l18.err")"
 
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l19 fixture-multi-end
-[[ "$RC" == 4 ]] && pass "L19 多行 END → exit 4" || fail "L19" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l19.err")"
+[[ "$RC" == 4 ]] && pass "L19 多行 END → exit 4" || fail "L19" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/l19.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L19 多 END 零落盘" || fail "L19" "仍写盘"
 grep -q 'END 终值' "$SANDBOX/l19.err" \
   && pass "L19 拒绝原因透出（多 END）" || fail "L19" "stderr 缺原因：$(tail -3 "$SANDBOX/l19.err")"
@@ -1061,7 +1062,7 @@ grep -q 'END 终值' "$SANDBOX/l19.err" \
 # ---------------------------------------------------------------------------
 BEFORE_FP="$(tree_fingerprint)"
 lifecycle_write l20 fixture-glob-path
-[[ "$RC" == 4 ]] && pass "L20 含通配符的 op 路径被拒 → exit 4" || fail "L20" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/l20.err")"
+[[ "$RC" == 4 ]] && pass "L20 含通配符的 op 路径被拒 → exit 4" || fail "L20" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/l20.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L20 通配符路径零落盘" || fail "L20" "仍写盘"
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1120,7 @@ set +e
 ) > "$SANDBOX/l21.out" 2> "$SANDBOX/l21.err"
 RC=$?
 set -e
-[[ "$RC" == 4 ]] && pass "L21 落账失败非零退出（rc=$RC）" || fail "L21" "rc=$RC（期望 4）err=$(tail -5 "$SANDBOX/l21.err")"
+[[ "$RC" == 4 ]] && pass "L21 落账失败非零退出（rc=${RC}）" || fail "L21" "rc=${RC}（期望 4）err=$(tail -5 "$SANDBOX/l21.err")"
 grep -q '还原不完整，请人工核对' "$SANDBOX/l21.err" \
   && pass "L21 还原不完整显式报错（不宣称成功）" || fail "L21" "stderr 缺「还原不完整」：$(tail -4 "$SANDBOX/l21.err")"
 if grep -q '原子性：不留半成品' "$SANDBOX/l21.err"; then
@@ -1145,7 +1146,7 @@ BEFORE_FP="$(tree_fingerprint)"
 run_cmd l13 "$DEVENV" --json e2e registry rebuild
 kill -9 "$LOCK_HOLDER" 2>/dev/null; wait "$LOCK_HOLDER" 2>/dev/null || true
 rm -rf "$DEVENV_LOCK_ROOT/e2e-lifecycle-$MOCK_STACK_SUFFIX.lock"
-[[ "$RC" == 6 ]] && pass "L13 生命周期写锁被占 → exit 6" || fail "L13" "rc=$RC（期望 6）err=$(tail -3 "$SANDBOX/l13.err")"
+[[ "$RC" == 6 ]] && pass "L13 生命周期写锁被占 → exit 6" || fail "L13" "rc=${RC}（期望 6）err=$(tail -3 "$SANDBOX/l13.err")"
 grep -q 'e2e-lifecycle' "$SANDBOX/l13.err" \
   && pass "L13 冲突诊断含锁名与持有者" || fail "L13" "stderr 缺锁名：$(tail -3 "$SANDBOX/l13.err")"
 [[ "$(tree_fingerprint)" == "$BEFORE_FP" ]] && pass "L13 锁冲突零落盘" || fail "L13" "锁冲突仍写盘"
@@ -1204,7 +1205,7 @@ L15_FAIL_RC=0
 ) > "$SANDBOX/l15-fail.out" 2> "$SANDBOX/l15-fail.err" || L15_FAIL_RC=$?
 [[ "$L15_FAIL_RC" != 0 ]] \
   && pass "L15 远端读失败如实非零返回（调用方 best-effort 回退本地）" \
-  || fail "L15fail" "远端失败被吞（rc=$L15_FAIL_RC）"
+  || fail "L15fail" "远端失败被吞（rc=${L15_FAIL_RC}）"
 # 命令面：--remote 且远端不可用 → 回退本地 + WARN（不硬失败）
 run_cmd l15r "$DEVENV" --json e2e defect next-id --remote
 if [[ "$RC" == 0 ]] && last_json "$SANDBOX/l15r.out" '.id == "DEF-0003" and .remoteStatus == "unavailable"' \
@@ -1278,7 +1279,7 @@ unset MOCK_ASSERT_LEASE
 # R2 未复现 → exit 4 + 语义反转提示（诊断与修复确认共用同一命令）
 export MOCK_REPLAY_RC=1
 run_cmd r2 "$DEVENV" --json e2e replay DEF-0002 --run-id rep-r2
-[[ "$RC" == 4 ]] && pass "R2 未复现 → exit 4" || fail "R2" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/r2.err")"
+[[ "$RC" == 4 ]] && pass "R2 未复现 → exit 4" || fail "R2" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/r2.err")"
 grep -q '环境漂移或已修复' "$SANDBOX/r2.err" \
   && pass "R2 语义反转提示「环境漂移或已修复？」透出 stderr" || fail "R2hint" "缺提示：$(tail -3 "$SANDBOX/r2.err")"
 last_json "$SANDBOX/r2.out" '.status == "failed" and .exitCode == 4 and .reproduced == false and (.hint | contains("环境漂移或已修复"))' \
@@ -1289,7 +1290,7 @@ has_event "$SANDBOX/r2.out" "step.completed" ' and .verdict == "not-reproduced"'
 # R3 未知 ID → exit 10，且零资源创建（不起栈、不建网络/库）
 CALLS_BEFORE="$(wc -l < "$STATE/calls.log")"
 run_cmd r3 "$DEVENV" --json e2e replay DEF-9999
-[[ "$RC" == 10 ]] && pass "R3 未知 ID → exit 10" || fail "R3" "rc=$RC（期望 10）"
+[[ "$RC" == 10 ]] && pass "R3 未知 ID → exit 10" || fail "R3" "rc=${RC}（期望 10）"
 last_json "$SANDBOX/r3.out" '.status == "failed" and .exitCode == 10' \
   && pass "R3 终值 failed/10 + 拒绝原因" || fail "R3final" "终值不符：$(tail -1 "$SANDBOX/r3.out")"
 if tail -n +"$((CALLS_BEFORE + 1))" "$STATE/calls.log" | grep -q 'network create\|compose.*up -d'; then
@@ -1301,7 +1302,7 @@ fi
 # R4 基础设施错误（脚本 exit 2）→ exit 3，**不是**「未复现」
 export MOCK_REPLAY_RC=2
 run_cmd r4 "$DEVENV" --json e2e replay DEF-0002 --run-id rep-r4
-[[ "$RC" == 3 ]] && pass "R4 基础设施错误 → exit 3（环境未就绪，与未复现区分）" || fail "R4" "rc=$RC（期望 3）err=$(tail -4 "$SANDBOX/r4.err")"
+[[ "$RC" == 3 ]] && pass "R4 基础设施错误 → exit 3（环境未就绪，与未复现区分）" || fail "R4" "rc=${RC}（期望 3）err=$(tail -4 "$SANDBOX/r4.err")"
 last_json "$SANDBOX/r4.out" '.exitCode == 3 and (.runs[0].verdict == "infrastructure")' \
   && pass "R4 终值 verdict=infrastructure（两档错误类别可机器消费）" || fail "R4final" "终值不符：$(tail -1 "$SANDBOX/r4.out")"
 grep -q '不是「未复现」' "$SANDBOX/r4.err" \
@@ -1315,8 +1316,8 @@ if [[ "$RC" == 0 ]] && last_json "$SANDBOX/r5.out" '.attempts == 3 and .reproduc
 else
   fail "R5" "rc=$RC out=$(tail -2 "$SANDBOX/r5.out") err=$(tail -6 "$SANDBOX/r5.err")"
 fi
-DBS="$(jq -r '.database' "$MINI/.devenv-state/e2e-runs/rep-r5-a1.json" "$MINI/.devenv-state/e2e-runs/rep-r5-a2.json" "$MINI/.devenv-state/e2e-runs/rep-r5-a3.json" 2>/dev/null | sort -u | wc -l)"
-[[ "$DBS" == 3 ]] && pass "R5 每轮独立数据库键空间（replay 写数据，同库重复 attempt 会撞唯一约束）" || fail "R5db" "独立库数=$DBS（期望 3）"
+DBS="$(jq -r '.database' "$MINI/.devenv-state/e2e-runs/rep-r5-a1.json" "$MINI/.devenv-state/e2e-runs/rep-r5-a2.json" "$MINI/.devenv-state/e2e-runs/rep-r5-a3.json" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
+[[ "$DBS" == 3 ]] && pass "R5 每轮独立数据库键空间（replay 写数据，同库重复 attempt 会撞唯一约束）" || fail "R5db" "独立库数=${DBS}（期望 3）"
 [[ "$(grep -c 'DROP DATABASE' "$STATE/calls.log")" -ge 3 ]] \
   && pass "R5 每轮从明确前置状态开始（幂等 DROP FORCE 重建 + migrate）" || fail "R5purge" "未见逐轮建库"
 jq -e '(.baseline.assertionId == "post-enforcement-points.whitespace-name") and (.candidates | length == 2)' \
@@ -1328,7 +1329,7 @@ has_event "$SANDBOX/r5.out" "replay.signatures" ' and .allMatched == "true"' \
 # R6 多轮签名不一致 → exit 4（不是同一断言同一原因，不得判稳定复现）
 export MOCK_SIG_ALL_MATCHED=false
 run_cmd r6 "$DEVENV" --json e2e replay DEF-0002 --attempts 3 --run-id rep-r6
-[[ "$RC" == 4 ]] && pass "R6 多轮签名不一致 → exit 4" || fail "R6" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/r6.err")"
+[[ "$RC" == 4 ]] && pass "R6 多轮签名不一致 → exit 4" || fail "R6" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/r6.err")"
 last_json "$SANDBOX/r6.out" '.reproduced == true and .signatureMatched == false and (.hint | contains("同一断言"))' \
   && pass "R6 终值区分「各轮都复现」与「签名不一致」（hint 指向约定标记）" || fail "R6final" "终值不符：$(tail -1 "$SANDBOX/r6.out")"
 unset MOCK_SIG_ALL_MATCHED
@@ -1339,7 +1340,7 @@ run_cmd r7a "$DEVENV" --json e2e replay DEF-0002 --run-id rep-r7a
 [[ "$RC" == 0 ]] && last_json "$SANDBOX/r7a.out" '.reproduced == true and .runs[0].signature == null' \
   && pass "R7 无标记单轮：退出码仍是判定权威，signature=null（不编造）" || fail "R7a" "rc=$RC out=$(tail -1 "$SANDBOX/r7a.out")"
 run_cmd r7b "$DEVENV" --json e2e replay DEF-0002 --attempts 2 --run-id rep-r7b
-[[ "$RC" == 4 ]] && pass "R7 无标记多轮：无法机器判同一原因 → exit 4" || fail "R7b" "rc=$RC（期望 4）"
+[[ "$RC" == 4 ]] && pass "R7 无标记多轮：无法机器判同一原因 → exit 4" || fail "R7b" "rc=${RC}（期望 4）"
 jq -e '(.baseline == null) and (.candidates | length == 1) and (.candidates[0] == null)' \
   "$STATE/compare-payload.json" >/dev/null 2>&1 \
   && pass "R7 无标记轮次仍逐轮送比对（candidates 长度=轮次-1，null 不被 // 折叠）" \
@@ -1422,7 +1423,7 @@ fi
 [[ "$(jq -r '.issue // "absent"' "$E2E_DIR/defects/$P1_ID.json" 2>/dev/null)" == "absent" ]] \
   && pass "P1 issue 回链位留空（写入归 #114）" || fail "P1issue" "issue 字段被写入"
 P1_DBS="$(jq -r '.database' "$MINI/.devenv-state/e2e-runs"/rpt-p1-a*.json 2>/dev/null | sort -u | wc -l | tr -d ' ')"
-[[ "$P1_DBS" == 3 ]] && pass "P1 每轮独立数据库键空间（3 个不同库名）" || fail "P1db" "独立库数=$P1_DBS（期望 3）"
+[[ "$P1_DBS" == 3 ]] && pass "P1 每轮独立数据库键空间（3 个不同库名）" || fail "P1db" "独立库数=${P1_DBS}（期望 3）"
 P1_ASSOC="$(jq -r '.defectId // "absent"' "$MINI/.devenv-state/e2e-runs/rpt-p1-a1.json" 2>/dev/null)"
 [[ "$P1_ASSOC" == "$P1_ID" ]] \
   && pass "P1 运行登记册关联 defectId（记录 ↔ run 可互查）" || fail "P1assoc" "defectId=$P1_ASSOC id=$P1_ID"
@@ -1446,7 +1447,7 @@ report_reset
 printf '1\n' > "$STATE/replay-round-2.rc"
 P2_FP="$(tree_fingerprint)"
 run_cmd p2 "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --run-id rpt-p2
-[[ "$RC" == 8 ]] && pass "P2 某轮未复现 → exit 8（门禁未过）" || fail "P2" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/p2.err")"
+[[ "$RC" == 8 ]] && pass "P2 某轮未复现 → exit 8（门禁未过）" || fail "P2" "rc=${RC}（期望 8）err=$(tail -4 "$SANDBOX/p2.err")"
 last_json "$SANDBOX/p2.out" '.status == "failed" and .exitCode == 8 and .registered == false and .gate.reason == "round-not-reproduced"' \
   && pass "P2 终值 registered=false + gate.reason 机器可消费" || fail "P2json" "终值不符：$(tail -1 "$SANDBOX/p2.out")"
 [[ "$(tree_fingerprint)" == "$P2_FP" ]] \
@@ -1489,7 +1490,7 @@ fi
 # P6 --attempts 低于被测路径下限 → exit 2（次数是检查预算，不得下调）
 report_reset
 run_cmd p6 "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --attempts 2
-[[ "$RC" == 2 ]] && pass "P6 --attempts 2 < external-state 下限 3 → exit 2" || fail "P6" "rc=$RC（期望 2）"
+[[ "$RC" == 2 ]] && pass "P6 --attempts 2 < external-state 下限 3 → exit 2" || fail "P6" "rc=${RC}（期望 2）"
 report_reset
 run_cmd p6b "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --attempts 5
 [[ "$RC" == 0 ]] && last_json "$SANDBOX/p6b.out" '.attempts == 5' \
@@ -1524,7 +1525,7 @@ P9_FP="$(tree_fingerprint)"
 run_cmd p9 "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --run-id rpt-p9
 kill -9 "$P9_HOLDER" 2>/dev/null; wait "$P9_HOLDER" 2>/dev/null || true
 rm -rf "$DEVENV_LOCK_ROOT/e2e-lifecycle-$MOCK_STACK_SUFFIX.lock"
-[[ "$RC" == 6 ]] && pass "P9 登记阶段生命周期写锁被占 → exit 6" || fail "P9" "rc=$RC（期望 6）err=$(tail -3 "$SANDBOX/p9.err")"
+[[ "$RC" == 6 ]] && pass "P9 登记阶段生命周期写锁被占 → exit 6" || fail "P9" "rc=${RC}（期望 6）err=$(tail -3 "$SANDBOX/p9.err")"
 [[ "$(tree_fingerprint)" == "$P9_FP" ]] && pass "P9 锁冲突零落盘" || fail "P9zero" "锁冲突仍写盘"
 
 # P10 非 JSON 模式：stdout 无终值 JSON（人类摘要走 stderr，输出协议三类）
@@ -1547,7 +1548,7 @@ P11_FP="$(tree_fingerprint)"
 export MOCK_EXPORT_FAIL_AT=2
 run_cmd p11 "$DEVENV" --json e2e report --finding "$REPORT_FINDING" --run-id rpt-p11
 unset MOCK_EXPORT_FAIL_AT
-[[ "$RC" != 0 && "$RC" != 2 ]] && pass "P11 第 2/3 轮导出失败 → 非零退出（rc=$RC）" || fail "P11" "rc=$RC（期望非 0）err=$(tail -6 "$SANDBOX/p11.err")"
+[[ "$RC" != 0 && "$RC" != 2 ]] && pass "P11 第 2/3 轮导出失败 → 非零退出（rc=${RC}）" || fail "P11" "rc=${RC}（期望非 0）err=$(tail -6 "$SANDBOX/p11.err")"
 last_json "$SANDBOX/p11.out" '.status == "failed" and .registered == false' \
   && pass "P11 终值 registered=false（未登记）" || fail "P11" "终值不符：$(tail -1 "$SANDBOX/p11.out")"
 [[ "$(tree_fingerprint)" == "$P11_FP" ]] \
@@ -1571,7 +1572,7 @@ fi
 # P13（review2 P15）：参数缺值 → exit 2 + [devenv] ERROR 前缀（旧口径 ${2:?} 报 exit 1）
 # ---------------------------------------------------------------------------
 run_cmd p13 "$DEVENV" e2e retire DEF-0001 --reason
-[[ "$RC" == 2 ]] && pass "P13 参数缺值 → exit 2" || fail "P13" "rc=$RC（期望 2）err=$(tail -3 "$SANDBOX/p13.err")"
+[[ "$RC" == 2 ]] && pass "P13 参数缺值 → exit 2" || fail "P13" "rc=${RC}（期望 2）err=$(tail -3 "$SANDBOX/p13.err")"
 grep -q '\[devenv\] ERROR:' "$SANDBOX/p13.err" \
   && pass "P13 缺参诊断带 [devenv] ERROR 前缀" || fail "P13" "stderr 前缀不符：$(tail -3 "$SANDBOX/p13.err")"
 
@@ -1589,13 +1590,13 @@ jq -cn --arg rid "pin-guard-1" --arg proj "$P14_PROJECT-e2e-pin-guard-1" \
     pin:{pinned:true,reason:"explore 默认钉住",since:"x",expires:"2099-01-01T00:00:00Z",by:"seed",history:[],registeredDefects:[],abandoned:null}}' \
   > "$MINI/.devenv-state/e2e-runs/pin-guard-1.json"
 run_cmd p14 "$DEVENV" down --volumes
-[[ "$RC" != 0 ]] && pass "P14 down --volumes 遇钉住 run → 拒绝（rc=$RC）" || fail "P14" "rc=$RC（期望非 0）"
+[[ "$RC" != 0 ]] && pass "P14 down --volumes 遇钉住 run → 拒绝（rc=${RC}）" || fail "P14" "rc=${RC}（期望非 0）"
 grep -q '钉住' "$SANDBOX/p14.err" \
   && pass "P14 stderr 说明钉住 run 的取证数据环境会被清掉" || fail "P14" "stderr 缺说明：$(tail -4 "$SANDBOX/p14.err")"
 grep -q 'WARN' "$SANDBOX/p14.err" \
   && pass "P14 先 WARN 再拒绝" || fail "P14" "缺 WARN：$(tail -4 "$SANDBOX/p14.err")"
 run_cmd p14b "$DEVENV" down --volumes --force
-[[ "$RC" == 0 ]] && pass "P14 显式 --force 后放行" || fail "P14b" "rc=$RC（期望 0）err=$(tail -4 "$SANDBOX/p14b.err")"
+[[ "$RC" == 0 ]] && pass "P14 显式 --force 后放行" || fail "P14b" "rc=${RC}（期望 0）err=$(tail -4 "$SANDBOX/p14b.err")"
 rm -f "$MINI/.devenv-state/e2e-runs/pin-guard-1.json"
 
 # ---------------------------------------------------------------------------
@@ -1658,7 +1659,7 @@ graduate_reset
 G2_FP="$(tree_fingerprint)"
 export MOCK_GRAD_VERDICT_JSON='{"ok":false,"verdict":"did-not-fail","reason":"缺陷已修或环境漂移","signature":null,"executed":false,"errorClass":null}'
 run_cmd g2 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g2
-[[ "$RC" == 9 ]] && pass "G2 真跑判定不符 → exit 9" || fail "G2" "rc=$RC（期望 9）err=$(tail -4 "$SANDBOX/g2.err")"
+[[ "$RC" == 9 ]] && pass "G2 真跑判定不符 → exit 9" || fail "G2" "rc=${RC}（期望 9）err=$(tail -4 "$SANDBOX/g2.err")"
 [[ "$(tree_fingerprint)" == "$G2_FP" ]] && pass "G2 判定不符零落盘（事实源树逐字节不变）" || fail "G2zero" "工作区被改动"
 last_json "$SANDBOX/g2.out" '.status == "failed" and .exitCode == 9 and .landed == "false"' \
   && pass "G2 --json 终值 failed/9/landed=false（机器可解析）" || fail "G2json" "终值不符"
@@ -1669,7 +1670,7 @@ graduate_reset
 G3_FP="$(tree_fingerprint)"
 export MOCK_GRAD_VERDICT_JSON='{"ok":false,"verdict":"not-executed","reason":"缺执行回执——断言未真实行使被测路径","signature":null,"executed":false,"errorClass":"assertion"}'
 run_cmd g3 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g3
-[[ "$RC" == 9 ]] && pass "G3 空转伪过（not-executed）→ exit 9（回执兜底）" || fail "G3" "rc=$RC（期望 9）"
+[[ "$RC" == 9 ]] && pass "G3 空转伪过（not-executed）→ exit 9（回执兜底）" || fail "G3" "rc=${RC}（期望 9）"
 [[ "$(tree_fingerprint)" == "$G3_FP" ]] && pass "G3 空转伪过零落盘" || fail "G3zero" "工作区被改动"
 unset MOCK_GRAD_VERDICT_JSON
 
@@ -1708,22 +1709,22 @@ graduate_reset
 mkdir -p "$E2E_DIR/tests/repro/_drafts"
 printf '// defect: DEF-0002\nexpect(true, "占位断言：补完前不可转正").toBe(false)\n// test.fail()\n' > "$E2E_DIR/tests/repro/_drafts/def-0002.draft.spec.ts"
 run_cmd g6 "$DEVENV" --json e2e graduate DEF-0002 --run-id grad-g6
-[[ "$RC" == 8 ]] && pass "G6 草稿占位断言未替换 → exit 8（不可转正）" || fail "G6" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g6.err")"
+[[ "$RC" == 8 ]] && pass "G6 草稿占位断言未替换 → exit 8（不可转正）" || fail "G6" "rc=${RC}（期望 8）err=$(tail -3 "$SANDBOX/g6.err")"
 
 # G7 重复毕业（graduated）→ 第一段 exit 8；未知 ID → exit 10
 graduate_reset
 jq '.status = "graduated"' "$E2E_DIR/defects/DEF-0001.json" > "$SANDBOX/g7.tmp" && mv "$SANDBOX/g7.tmp" "$E2E_DIR/defects/DEF-0001.json"
 run_cmd g7a "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g7a
-[[ "$RC" == 8 ]] && pass "G7 重复毕业（graduated）→ exit 8" || fail "G7a" "rc=$RC（期望 8）"
+[[ "$RC" == 8 ]] && pass "G7 重复毕业（graduated）→ exit 8" || fail "G7a" "rc=${RC}（期望 8）"
 run_cmd g7b "$DEVENV" --json e2e graduate DEF-9999
-[[ "$RC" == 10 ]] && pass "G7 未知 ID → exit 10" || fail "G7b" "rc=$RC（期望 10）"
+[[ "$RC" == 10 ]] && pass "G7 未知 ID → exit 10" || fail "G7b" "rc=${RC}（期望 10）"
 
 # G8 收集核对失败（用例未被复现配置收集）→ 第一段 exit 4 零落盘
 graduate_reset
 G8_FP="$(tree_fingerprint)"
 export MOCK_REPRO_NOT_COLLECTED=1
 run_cmd g8 "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g8
-[[ "$RC" == 4 ]] && pass "G8 用例未被复现配置收集 → exit 4" || fail "G8" "rc=$RC（期望 4）err=$(tail -4 "$SANDBOX/g8.err")"
+[[ "$RC" == 4 ]] && pass "G8 用例未被复现配置收集 → exit 4" || fail "G8" "rc=${RC}（期望 4）err=$(tail -4 "$SANDBOX/g8.err")"
 [[ "$(tree_fingerprint)" == "$G8_FP" ]] && pass "G8 收集失败零落盘" || fail "G8zero" "工作区被改动"
 unset MOCK_REPRO_NOT_COLLECTED
 
@@ -1743,7 +1744,7 @@ run_cmd g10s "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g10
 G10_TOKEN="$(grad_token g10s)"
 printf '// invalidated-by-111-drill（改一行源码）\n' >> "$E2E_DIR/replay/DEF-0001.mjs"
 run_cmd g10c "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G10_TOKEN"
-[[ "$RC" == 8 ]] && pass "G10 改一行代码后旧令牌确认被拒 exit 8" || fail "G10" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/g10c.err")"
+[[ "$RC" == 8 ]] && pass "G10 改一行代码后旧令牌确认被拒 exit 8" || fail "G10" "rc=${RC}（期望 8）err=$(tail -4 "$SANDBOX/g10c.err")"
 last_json "$SANDBOX/g10c.out" '.status == "failed" and .exitCode == 8 and .landed == "false" and (.reason | contains("sourceTreeHash"))' \
   && pass "G10 拒绝定位 sourceTreeHash（树哈希不符）+ landed=false" || fail "G10reason" "终值不符：$(tail -1 "$SANDBOX/g10c.out")"
 [[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] && [[ ! -f "$E2E_DIR/tests/repro/def-0001.spec.ts" ]] \
@@ -1761,7 +1762,7 @@ G11A="$(cat "$SANDBOX/g11a.rc")"; G11B="$(cat "$SANDBOX/g11b.rc")"
 if { [[ "$G11A" == 0 ]] && [[ "$G11B" != 0 ]]; } || { [[ "$G11B" == 0 ]] && [[ "$G11A" != 0 ]]; }; then
   pass "G11 两进程同令牌并发确认 → 恰好一个 exit 0（另一个 rc=$G11A/$G11B 锁冲突或令牌失效）"
 else
-  fail "G11" "两进程 rc=$G11A/$G11B（期望恰好一个 0）"
+  fail "G11" "两进程 rc=$G11A/${G11B}（期望恰好一个 0）"
 fi
 [[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "graduated" ]] \
   && pass "G11 恰好一个落账（记录 graduated，确认记录在场）" || fail "G11land" "落账数不符"
@@ -1775,7 +1776,7 @@ G12_TOKEN_A="$(grad_token g12a)"
 sleep 1
 run_cmd g12b "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g12b
 run_cmd g12c "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G12_TOKEN_A"
-[[ "$RC" == 8 ]] && pass "G12 存在更新 verify-run → 旧令牌 confirm 被拒 exit 8" || fail "G12" "rc=$RC（期望 8）err=$(tail -4 "$SANDBOX/g12c.err")"
+[[ "$RC" == 8 ]] && pass "G12 存在更新 verify-run → 旧令牌 confirm 被拒 exit 8" || fail "G12" "rc=${RC}（期望 8）err=$(tail -4 "$SANDBOX/g12c.err")"
 # 新 run 重写第一段提案（按缺陷键控）→ 旧令牌与提案不符即失效；宿主「无更新运行」扫描亦命中
 last_json "$SANDBOX/g12c.out" '.landed == "false" and (.reason | test("verifyRunId|令牌"))' \
   && pass "G12 旧令牌失效拒绝（更新运行重绑提案/无更新运行扫描）+ 零落账" || fail "G12reason" "终值不符：$(tail -1 "$SANDBOX/g12c.out")"
@@ -1785,12 +1786,12 @@ jq -e '.live.newerVerifyRuns | index("grad-g12b")' "$STATE/graduate-confirm-payl
 # G13 令牌形态非法 / 第一段提案缺失 → exit 8 要求重跑
 graduate_reset
 run_cmd g13a "$DEVENV" --json e2e graduate DEF-0001 --confirm "bogus.token"
-[[ "$RC" == 8 ]] && pass "G13 令牌形态非法（非 grd1.）→ exit 8" || fail "G13a" "rc=$RC（期望 8）"
+[[ "$RC" == 8 ]] && pass "G13 令牌形态非法（非 grd1.）→ exit 8" || fail "G13a" "rc=${RC}（期望 8）"
 run_cmd g13s "$DEVENV" --json e2e graduate DEF-0001 --run-id grad-g13
 G13_TOKEN="$(grad_token g13s)"
 rm -f "$MINI/.devenv-state/e2e-graduate/DEF-0001.json"
 run_cmd g13b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G13_TOKEN"
-[[ "$RC" == 8 ]] && pass "G13 第一段提案缺失 → exit 8 要求重跑" || fail "G13b" "rc=$RC（期望 8）err=$(tail -3 "$SANDBOX/g13b.err")"
+[[ "$RC" == 8 ]] && pass "G13 第一段提案缺失 → exit 8 要求重跑" || fail "G13b" "rc=${RC}（期望 8）err=$(tail -3 "$SANDBOX/g13b.err")"
 
 # G14（review2 P5）：登记册 JSON 损坏 → 「无更新运行」无法判定 → 拒绝确认（exit 8）
 #     （旧口径 `|| printf '[]'` 把「读不到」静默当成「没有更新运行」，令牌照放行）
@@ -1801,7 +1802,7 @@ G14_REGFILES="$(ls "$MINI/.devenv-state/e2e-runs"/*.json 2>/dev/null | tr '\n' '
 if [[ -n "${G14_REGFILES// /}" ]]; then
   for f in $G14_REGFILES; do printf '{broken\n' > "$f"; done
   run_cmd g14b "$DEVENV" --json e2e graduate DEF-0001 --confirm "$G14_TOKEN"
-  [[ "$RC" == 8 ]] && pass "G14 登记册损坏 → 无法判定更新运行 → 拒绝确认 exit 8" || fail "G14" "rc=$RC（期望 8）err=$(tail -5 "$SANDBOX/g14b.err")"
+  [[ "$RC" == 8 ]] && pass "G14 登记册损坏 → 无法判定更新运行 → 拒绝确认 exit 8" || fail "G14" "rc=${RC}（期望 8）err=$(tail -5 "$SANDBOX/g14b.err")"
   grep -q '无法判定更新运行状态' "$SANDBOX/g14b.err" \
     && pass "G14 拒绝原因点明「无法判定更新运行状态」" || fail "G14reason" "stderr：$(tail -4 "$SANDBOX/g14b.err")"
   [[ "$(jq -r '.status' "$E2E_DIR/defects/DEF-0001.json")" == "reported" ]] \

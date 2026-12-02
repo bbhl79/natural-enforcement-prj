@@ -234,7 +234,7 @@ cmd_e2e_confirm_fix() { # e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]
   final ok 0 defectId="$id" defectStatus=fixed runId="$run_id" \
     specPath="apps/e2e/$E2E_CF_SPEC_REL" recordPath="apps/e2e/defects/${id}.json" \
     hint="已确认修复 ${id}（fixed）：预期失败注解已摘除，用例进入常绿回归；用例 + 记录同一 commit 入库（由人合入）；devenv ci 应真绿"
-  note "修复确认落账：${id} → fixed；用例 apps/e2e/$E2E_CF_SPEC_REL（预期失败行已摘除）"
+  note "修复确认落账：${id} → fixed；用例 apps/e2e/${E2E_CF_SPEC_REL}（预期失败行已摘除）"
   note "进入常绿回归：此后该用例必须真通过（devenv ci 判定）；失败即红，不再有预期失败豁免"
   note "不自动 commit：用例与缺陷记录同一 commit 由人合入；证据 .artifacts/e2e/${run_id}/"
 }
