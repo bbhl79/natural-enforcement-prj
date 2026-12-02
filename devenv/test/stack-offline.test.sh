@@ -380,7 +380,8 @@ PY
   fi
 }
 
-# 用给定候选覆盖 engine_default_candidates 后跑 engine_resolve，输出 ok/failed。
+# 用给定候选覆盖平台列表后跑 engine_resolve，输出 ok/failed。候选仍经过生产
+# 管线 engine_existing_candidates（[[ -S ]] 过滤 + 等价别名去重）。
 engine_resolve_with_candidates() { # <candidate path>...
   local -a cands=("$@")
   (
@@ -388,13 +389,27 @@ engine_resolve_with_candidates() { # <candidate path>...
     unset DEVENV_DOCKER_HOST DOCKER_HOST
     engine_default_candidates() {
       local c
-      for c in "${cands[@]}"; do printf 'unix://%s\n' "$c"; done
+      for c in "${cands[@]}"; do printf 'unix://%s\n' "$c"; done | engine_existing_candidates
     }
     if engine_resolve; then
       printf 'ok\n%s\n' "$DOCKER_HOST"
     else
       printf 'failed\n%s\n' "$ENGINE_ERROR"
     fi
+  )
+}
+
+# 同上，但走引擎初始化硬失败路径（engine_init 在 resolve 失败时 die 3）。
+engine_init_with_candidates() { # <candidate path>...
+  local -a cands=("$@")
+  (
+    HOME="$SANDBOX/home"; mkdir -p "$HOME"; export HOME
+    unset DEVENV_DOCKER_HOST DOCKER_HOST
+    engine_default_candidates() {
+      local c
+      for c in "${cands[@]}"; do printf 'unix://%s\n' "$c"; done | engine_existing_candidates
+    }
+    engine_init
   )
 }
 
@@ -450,12 +465,25 @@ if (( HAVE_SOCKETS )); then
     fail "T27" "期望失败且并列两候选，实际：$out27"
   fi
 
-  # T28 去重后仅剩单候选时默认发现成功并导出 DOCKER_HOST
-  out28="$(engine_resolve_with_candidates "$SANDBOX/endpoints/a.sock")"
+  # T28 两个别名经真实过滤+去重管线后仅剩单候选，默认发现成功并导出 DOCKER_HOST
+  out28="$(engine_resolve_with_candidates \
+    "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/b.sock")"
   if [[ "$out28" == ok* && "$out28" == *"a.sock"* ]]; then
-    pass "T28 去重后单一候选可解析并导出 DOCKER_HOST"
+    pass "T28 别名经真实管线去重后单候选可解析并导出 DOCKER_HOST"
   else
     fail "T28" "期望解析成功，实际：$out28"
+  fi
+
+  # T29 不同 socket 经引擎初始化硬失败路径 → exit 3 且错误并列候选
+  set +e
+  engine_init_with_candidates "$SANDBOX/endpoints/a.sock" "$SANDBOX/endpoints/c.sock" \
+    > /dev/null 2> "$OUT/t29.err"
+  rc29=$?
+  set -e
+  if [[ "$rc29" == "3" ]] && grep -q 'a.sock' "$OUT/t29.err" && grep -q 'c.sock' "$OUT/t29.err"; then
+    pass "T29 不同 socket 经 engine_init exit 3 并并列候选"
+  else
+    fail "T29" "期望 exit 3 且并列两候选，实际 rc=${rc29}：$(cat "$OUT/t29.err")"
   fi
 fi
 
