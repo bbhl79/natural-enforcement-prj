@@ -1,8 +1,9 @@
-# 调研索引与结论汇总（2026-11 批次）
+# 调研索引与结论汇总
 
-本目录是地图 [#1（工程基座与e2e体系SPEC制定）](https://github.com/bbhl79/natural-enforcement-prj/issues/1) 下七张 research 子票（#2–#8）的产物沉淀位（对应 `ai-native-repo.md` 可借鉴清单 D7）。报告全文经 `--no-ff` 合并入库，原始 commit（作者/时间/调研会话证据）保留在 git 历史；原 `research/*` 分支已清理。
+本目录集中沉淀各 wayfinder 地图下的前置调研报告（对应 `ai-native-repo.md` 可借鉴清单 D7）：
 
-- 调研时点：2026-11-16/17；复核时点：2026-11-19（复核结果见下）
+- **§一至 §七（2026-11 批次）**：地图 [#1（工程基座与e2e体系SPEC制定）](https://github.com/bbhl79/natural-enforcement-prj/issues/1) 下七张 research 子票（#2–#8）及阶段 0 增补的产物沉淀；调研时点 2026-11-16/17、复核时点 2026-11-19，该批次原 `research/*` 分支已清理。
+- **§八（2026-12 批次）**：地图 [#141（用户管理与认证体系SPEC制定）](https://github.com/bbhl79/natural-enforcement-prj/issues/141) 下两张 research 子票（#142、#143）的产物沉淀；调研时点 2026-12-02。
 - 各报告只对「调研时点」负责；本索引的速览表是当前唯一有效的决策口径，与报告正文冲突时以本索引（含勘误）为准。
 
 ## 一、锁定决策速览（供 SPEC 与原型直接引用）
@@ -94,3 +95,12 @@
 - **供应链**：Kartoza 维护、PGDG GPG 签名 apt、GitHub Actions 构建、镜像内记录 PG/PostGIS/base digest；以 digest pin 可接受，正式登记归 #63。
 - **未决**：Mac 等待预算待指挥者核定；`images.lock` 未改；Rosetta 未装未测；macOS 正式支持验收归 #78（本结论不声称已支持）。
 - 详情与证据：[macos-arm-db-route.md §七](macos-arm-db-route.md) · Issue #53 / PR #88（历史原始输出留存于 `8a625aa`）
+
+## 八、用户管理与认证体系调研（2026-12，Map #141）
+
+地图 [#141（用户管理与认证体系SPEC制定）](https://github.com/bbhl79/natural-enforcement-prj/issues/141) 下两张前置 research 子票（#142、#143）的产物沉淀：
+
+| 领域 | 结论摘要 | 详情 |
+| --- | --- | --- |
+| JWT 与加密技术栈（#142） | JWT 唯一选用纯 ESM 零依赖零脚本的 `jose@6.2.19`（支持 HS256/EdDSA，满足 1440min 冷却期）；密码哈希可零依赖使用 Node 26 内置 `scrypt` 或内置 `crypto.argon2("argon2id")`（供 #144 拍板）；TOTP 走纯 `node:crypto` + Redis 原子防重放 + `AES-256-GCM` 落库；Cookie 走 Express 5 原生 `res.cookie/clearCookie` + 轻量手写解析，兼容 Vite 8 同源代理 | [auth-crypto-stack.md](auth-crypto-stack.md) |
+| 国家等保三级安全基线（#143） | 依据现行《网络安全法》（2025 年修正，2026-01-01 起施行）第二十三条第（三）项与 GB/T 22239-2019 第三级（8.1.4.1–8.1.4.3、8.1.5），锁定口令复杂度与定期更换（推荐普通 ≥8 位/180 天、管理员 ≥12 位/90 天、≥3 类字符、近 5 次防重）、5 次失败锁定与服务端空闲超时（15–30 分钟）、管理员强制双因素（纯等保支持 TOTP，若同步过密评须升级 SM3 GM/T 0021）、三员分立强互斥及只追加防篡改安全审计（必含四要素、留存不少于六个月） | [mlps-level3-auth.md](mlps-level3-auth.md) |
