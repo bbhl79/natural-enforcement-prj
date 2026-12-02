@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import NearbyTable from '../src/components/NearbyTable.js'
 import type { EnforcementPointDto } from '@ne/contracts'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(cleanup)
 
@@ -18,7 +19,7 @@ describe('NearbyTable（纯展示组件）', () => {
     expect(screen.getByText('越秀公园执法点')).toBeInTheDocument()
     expect(screen.getByText('沙面执法点')).toBeInTheDocument()
     expect(screen.getByText('2.93 km')).toBeInTheDocument()
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('无距离数据（异常态）渲染占位符', () => {
     render(<NearbyTable points={POINTS} loading={false} />)

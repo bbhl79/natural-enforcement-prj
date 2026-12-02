@@ -8,6 +8,7 @@ import CreatePointForm from '../src/components/CreatePointForm.js'
 import { createWebRoot, WebProviders, type WebRootHandle } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { assertFormIdsAndLabels, collectDomIds } from './form-assertions.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const POINT_LABELS = ['名称', '纬度', '经度'] as const
 const mountedRoots: Array<{ root: WebRootHandle; host: HTMLDivElement }> = []
@@ -40,7 +41,7 @@ describe('表单实例唯一性（React useId + 多 React 根前缀）', () => {
     const secondNameInput = within(forms[1]!).getByLabelText('名称')
     expect(firstNameInput).not.toBe(secondNameInput)
     expect(firstNameInput.id).not.toBe(secondNameInput.id)
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('多 React 根显式 identifierPrefix：跨根 DOM id 带各自根级前缀且全局唯一、无串扰', () => {
     const hostA = document.createElement('div')
@@ -73,7 +74,7 @@ describe('表单实例唯一性（React useId + 多 React 根前缀）', () => {
     expect(idsB.every((id) => id.includes('root-b-'))).toBe(true)
 
     assertFormIdsAndLabels([formA, formB], POINT_LABELS)
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('多 React 根省略 identifierPrefix 时自动分配不同根前缀，跨根 DOM id 仍唯一', () => {
     const hostA = document.createElement('div')
@@ -94,5 +95,5 @@ describe('表单实例唯一性（React useId + 多 React 根前缀）', () => {
     const formA = hostA.querySelector<HTMLFormElement>('form')!
     const formB = hostB.querySelector<HTMLFormElement>('form')!
     assertFormIdsAndLabels([formA, formB], POINT_LABELS)
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 })
