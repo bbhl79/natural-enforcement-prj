@@ -45,7 +45,15 @@ const zodPipe = new ZodValidationPipe()
 
 interface ZoneRequest {
   socket?: { remoteAddress?: string }
-  headers: { 'x-network-zone'?: string | string[] }
+  headers: { 'x-network-zone'?: string | string[]; 'x-forwarded-for'?: string | string[] }
+}
+
+function clientZone(req: ZoneRequest): { peer?: string; header?: string; forwardedFor?: string } {
+  return {
+    peer: req.socket?.remoteAddress,
+    header: headerValue(req.headers['x-network-zone']),
+    forwardedFor: headerValue(req.headers['x-forwarded-for']),
+  }
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {
@@ -82,10 +90,7 @@ export class AuthController {
     @Req() req: ZoneRequest,
     @Res({ passthrough: true }) res: RefreshCookieResponse,
   ): Promise<LoginResult> {
-    const outcome = await this.loginService.login(body, {
-      peer: req.socket?.remoteAddress,
-      header: headerValue(req.headers['x-network-zone']),
-    })
+    const outcome = await this.loginService.login(body, clientZone(req))
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }
@@ -131,9 +136,10 @@ export class AuthController {
   })
   async secondFactor(
     @Body({ schema: SecondFactorRequestSchema, pipes: [zodPipe] }) body: SecondFactorRequest,
+    @Req() req: ZoneRequest,
     @Res({ passthrough: true }) res: RefreshCookieResponse,
   ): Promise<LoginResult> {
-    const outcome = await this.loginService.submitSecondFactor(body)
+    const outcome = await this.loginService.submitSecondFactor(body, clientZone(req))
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }
@@ -216,8 +222,9 @@ export class AuthController {
   changePasswordVoluntary(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: VoluntaryPasswordRequestSchema, pipes: [zodPipe] }) body: VoluntaryPasswordRequest,
+    @Req() req: ZoneRequest,
   ): Promise<PasswordChanged> {
-    return this.loginService.changePassword(authorization, body).catch((error: unknown) => {
+    return this.loginService.changePassword(authorization, body, clientZone(req)).catch((error: unknown) => {
       if (error instanceof PasswordRejected) throw new BadRequestException('新口令未通过')
       throw error
     })

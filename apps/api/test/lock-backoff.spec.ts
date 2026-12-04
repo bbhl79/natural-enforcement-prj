@@ -1,0 +1,577 @@
+// 登录锁定与地址退避（#161）。
+// 锁定只用临时用户。拨过的时钟在用例结束前恢复。不清理审计表。
+import { randomInt, randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Controller, Get, Module, type INestApplication } from '@nestjs/common'
+import { NestFactory } from '@nestjs/core'
+import { Redis } from 'ioredis'
+import { createApp } from '../src/bootstrap.js'
+import { CountingAuditFailure } from '../src/auth/audit-failure.js'
+import { CLOCK, MutableClock } from '../src/auth/clock.js'
+import { LoginService } from '../src/auth/login.service.js'
+import { StepCredentialGuard } from '../src/auth/step-credential.guard.js'
+import { totpCode, totpStep } from '../src/auth/totp.js'
+import { createPasswordHasher } from '../src/identity/password-hasher.js'
+import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
+import { PrismaModule } from '../src/prisma/prisma.module.js'
+import { PrismaService } from '../src/prisma/prisma.service.js'
+
+const TEMP_PASSWORD = 'Temp-Passw0rd!'
+const LOCK_MS = 15 * 60 * 1000
+const ctx: { app?: INestApplication; baseUrl?: string } = {}
+
+beforeAll(async () => {
+  ctx.app = await createApp({ logger: false })
+  await ctx.app.listen(0)
+  ctx.baseUrl = await ctx.app.getUrl()
+  await clearLoopbackBackoff()
+})
+
+afterAll(async () => {
+  await ctx.app?.close()
+})
+
+describe('登录失败对外同一句', () => {
+  it('用户不存在、口令错误、锁定中三次都是同一句 401', async () => {
+    const issuedAt = 1_700_100_100_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      const wrong = await postLogin(baseUrl, user.loginName, 'wrong-password')
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+      const unknown = await postLogin(baseUrl, unknownLogin, user.password)
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      const locked = await postLogin(baseUrl, user.loginName, user.password)
+      expect(wrong.status).toBe(401)
+      expect(unknown.status).toBe(401)
+      expect(locked.status).toBe(401)
+      const wrongBody = await wrong.json()
+      expect(await unknown.json()).toEqual(wrongBody)
+      expect(await locked.json()).toEqual(wrongBody)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('失败计数要等全部分鉴别通过才清零', () => {
+  it('口令已通过、双因素还没完成时不清零；动态口令错误计入，全部通过后才清零', async () => {
+    const issuedAt = 1_700_100_200_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock, entryMode: 'static-internet' })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryBoundUser(app)
+      const wrong = await postLogin(baseUrl, user.loginName, 'wrong-password')
+      expect(wrong.status).toBe(401)
+      expect(await failureCount(redis, user.loginName)).toBe(1)
+
+      const step = await loginSecondFactor(baseUrl, user)
+      expect(await failureCount(redis, user.loginName)).toBe(1)
+
+      const bad = await fetch(`${baseUrl}/auth/login/second-factor`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, totp: '000000' }),
+      })
+      expect(bad.status).toBe(401)
+      expect(await failureCount(redis, user.loginName)).toBe(2)
+
+      const again = await loginSecondFactor(baseUrl, user)
+      const accepted = await fetch(`${baseUrl}/auth/login/second-factor`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          stepToken: again.stepToken,
+          totp: totpCode(user.secret, totpStep(issuedAt)),
+        }),
+      })
+      expect(accepted.status).toBe(200)
+      expect(await failureCount(redis, user.loginName)).toBe(0)
+
+      // 恢复码兑换是阶段 3，没有 HTTP 入口。失败仍走登录失败这一条。
+      await app.get(LoginService).recordAuthenticationFailure(user.loginName)
+      expect(await failureCount(redis, user.loginName)).toBe(1)
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
+})
+
+describe('同一地址的鉴别退避', () => {
+  const client = '198.51.100.61'
+  const elsewhere = '198.51.100.62'
+
+  it('越过 60 次的那一次返回 429，不锁被点名的用户，也不增加该用户的失败计数', async () => {
+    const previous = process.env.TRUSTED_PROXIES
+    process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
+    const app = await createApp({ logger: false })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0, '0.0.0.0')
+      const baseUrl = await app.getUrl()
+      const prefix = process.env.AUTH_REDIS_PREFIX
+      if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+      await redis.del(`${prefix}:auth:address-failures:${client}`, `${prefix}:auth:address-backoff:${client}`)
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password', elsewhere)).status).toBe(401)
+      }
+      expect(await failureCount(redis, user.loginName)).toBe(4)
+
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+      for (let attempt = 0; attempt < 59; attempt += 1) {
+        const failed = await postLogin(baseUrl, unknownLogin, user.password, client)
+        expect(failed.status).toBe(401)
+      }
+
+      const crossed = await postLogin(baseUrl, user.loginName, 'wrong-password', client)
+      expect(crossed.status).toBe(429)
+      expect(await failureCount(redis, user.loginName)).toBe(4)
+      const stored = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(stored.lockedUntil).toBeNull()
+
+      const during = await postLogin(baseUrl, user.loginName, user.password, client)
+      expect(during.status).toBe(429)
+
+      const otherAddress = await postLogin(baseUrl, user.loginName, user.password, elsewhere)
+      expect(otherAddress.status).toBe(200)
+      const still = await postLogin(baseUrl, user.loginName, 'wrong-password', client)
+      expect(still.status).toBe(429)
+    } finally {
+      if (previous === undefined) delete process.env.TRUSTED_PROXIES
+      else process.env.TRUSTED_PROXIES = previous
+      redis.disconnect()
+      await app.close()
+    }
+  })
+
+  it('口令错误、动态口令错误、当前口令错误和用户不存在计入；复杂度不通过不计入', async () => {
+    const issuedAt = 1_700_100_400_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const previous = process.env.TRUSTED_PROXIES
+    process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
+    const app = await createApp({ logger: false, clock, entryMode: 'static-internet' })
+    const intranet = await createApp({ logger: false, clock })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0, '0.0.0.0')
+      const baseUrl = await app.getUrl()
+      await intranet.listen(0, '0.0.0.0')
+      const intranetUrl = await intranet.getUrl()
+      const prefix = process.env.AUTH_REDIS_PREFIX
+      if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+      const address = '198.51.100.63'
+      await redis.del(`${prefix}:auth:address-failures:${address}`, `${prefix}:auth:address-backoff:${address}`)
+      const user = await temporaryBoundUser(app)
+      const session = await loginAt(baseUrl, user, address)
+      expect(session.accessToken).toBeUndefined()
+      expect(session.step).toBe('secondFactor')
+
+      expect((await postLogin(baseUrl, user.loginName, 'wrong-password', address)).status).toBe(401)
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+      expect((await postLogin(baseUrl, unknownLogin, user.password, address)).status).toBe(401)
+      const badTotp = await fetch(`${baseUrl}/auth/login/second-factor`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': address,
+        },
+        body: JSON.stringify({ stepToken: session.stepToken, totp: '000000' }),
+      })
+      expect(badTotp.status).toBe(401)
+
+      const plain = await temporaryUser(app, { mustChangePassword: false })
+      const established = await loginBusiness(intranetUrl, plain, address)
+      const wrongCurrent = await changePassword(baseUrl, established.accessToken, 'wrong-password', address)
+      expect(wrongCurrent.status).toBe(401)
+      const complex = await changePassword(baseUrl, established.accessToken, TEMP_PASSWORD, address, 'short')
+      expect(complex.status).toBe(400)
+
+      const raw = await redis.get(`${prefix}:auth:address-failures:${address}`)
+      const events = raw ? (JSON.parse(raw) as unknown[]) : []
+      expect(events).toHaveLength(4)
+    } finally {
+      clock.set({ epochMs: null })
+      if (previous === undefined) delete process.env.TRUSTED_PROXIES
+      else process.env.TRUSTED_PROXIES = previous
+      redis.disconnect()
+      await intranet.close()
+      await app.close()
+    }
+  })
+})
+
+describe('自愿改密的当前口令错误', () => {
+  it('计入这 5 次；数满时拒绝继续尝试，并只结束这一条会话', async () => {
+    const issuedAt = 1_700_100_300_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      const current = await loginBusiness(baseUrl, user)
+      const other = await loginBusiness(baseUrl, user)
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const rejected = await changePassword(baseUrl, current.accessToken, 'wrong-password')
+        expect(rejected.status).toBe(401)
+      }
+      expect(await failureCount(redis, user.loginName)).toBe(5)
+      const stored = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(stored.lockedUntil?.getTime()).toBe(issuedAt + LOCK_MS)
+
+      const ended = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${current.accessToken}` },
+      })
+      expect(ended.status).toBe(401)
+      const stays = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${other.accessToken}` },
+      })
+      expect(stays.status).toBe(200)
+
+      const again = await changePassword(baseUrl, other.accessToken, 'wrong-password')
+      expect(again.status).toBe(401)
+      expect(await failureCount(redis, user.loginName)).toBe(5)
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
+})
+
+describe('记下的解锁时刻', () => {
+  it('注入时钟拨过之后，新的登录不再因这场锁定被拒绝', async () => {
+    const issuedAt = 1_700_100_500_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, clock, auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      expect((await postLogin(baseUrl, user.loginName, user.password)).status).toBe(401)
+
+      audit.arm(1)
+      clock.set({ epochMs: issuedAt + LOCK_MS })
+      const after = await postLogin(baseUrl, user.loginName, user.password)
+      expect(after.status).toBe(200)
+      expect(typeof ((await after.json()) as { accessToken?: string }).accessToken).toBe('string')
+      const released = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(released.lockedUntil).toBeNull()
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('登录失败审计写不进去', () => {
+  it('失败仍然计入，锁定仍然生效', async () => {
+    const issuedAt = 1_700_100_600_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock, auditFailure: { times: 6 } })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      expect(await failureCount(redis, user.loginName)).toBe(5)
+      const stored = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(stored.lockedUntil?.getTime()).toBe(issuedAt + LOCK_MS)
+      expect((await postLogin(baseUrl, user.loginName, user.password)).status).toBe(401)
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
+})
+
+describe('连续鉴别失败锁定', () => {
+  it('失败 5 次后锁定 15 分钟；已建立的会话仍可调用，未用完的步骤凭证被拒绝', async () => {
+    const issuedAt = 1_700_100_000_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      const established = await loginBusiness(baseUrl, user)
+      const changing = await temporaryUser(app, { mustChangePassword: true })
+      const pending = await loginChangePassword(baseUrl, changing)
+
+      const bodies: unknown[] = []
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const failed = await postLogin(baseUrl, user.loginName, 'wrong-password')
+        expect(failed.status).toBe(401)
+        bodies.push(await failed.json())
+      }
+      expect(bodies[4]).toEqual(bodies[0])
+
+      const stored = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(stored.lockedUntil?.getTime()).toBe(issuedAt + LOCK_MS)
+      expect(await failureCount(redis, user.loginName)).toBe(5)
+
+      const whileLocked = await postLogin(baseUrl, user.loginName, user.password)
+      expect(whileLocked.status).toBe(401)
+      expect(await whileLocked.json()).toEqual(bodies[0])
+
+      const still = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${established.accessToken}` },
+      })
+      expect(still.status).toBe(200)
+
+      await app.get(PrismaService).user.update({
+        where: { id: changing.id },
+        data: { lockedUntil: new Date(issuedAt + LOCK_MS) },
+      })
+      const guarded = await NestFactory.create(stepProbeModule(clock), { logger: false })
+      guarded.useGlobalGuards(guarded.get(StepCredentialGuard))
+      try {
+        await guarded.listen(0)
+        const probe = await fetch(`${await guarded.getUrl()}/_test-only/step-read`, {
+          headers: { authorization: `Bearer ${pending.stepToken}` },
+        })
+        expect(probe.status).toBe(401)
+      } finally {
+        await guarded.close()
+      }
+
+      const submitted = await fetch(`${baseUrl}/auth/login/password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: pending.stepToken, password: 'Next-Passw0rd!' }),
+      })
+      expect(submitted.status).toBe(401)
+      expect(((await submitted.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
+})
+
+function stepProbeModule(clock: MutableClock) {
+  @Controller('/_test-only/step-read')
+  class StepReadController {
+    @Get()
+    read(): { ok: true } {
+      return { ok: true }
+    }
+  }
+
+  @Module({
+    imports: [PrismaModule],
+    controllers: [StepReadController],
+    providers: [StepCredentialGuard, { provide: CLOCK, useValue: clock }],
+  })
+  class StepProbeModule {}
+
+  return StepProbeModule
+}
+
+async function temporaryUser(
+  app: INestApplication,
+  options: { mustChangePassword: boolean },
+): Promise<{ id: string; loginName: string; password: string }> {
+  const db = app.get(PrismaService)
+  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+  if (!root) throw new Error('根组织不存在')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(TEMP_PASSWORD),
+      mustChangePassword: options.mustChangePassword,
+      passwordChangedAt: new Date(),
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: {
+            create: {
+              role: {
+                create: {
+                  code: `t161-${loginName}`,
+                  displayName: `临时${loginName}`,
+                  preset: false,
+                  clearance: 'routine',
+                  categories: [],
+                  enabled: true,
+                  permissions: { create: [{ permissionId: 'business:enter' }] },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  return { id, loginName, password: TEMP_PASSWORD }
+}
+
+function changePassword(
+  baseUrl: string,
+  accessToken: string,
+  currentPassword: string,
+  forwardedFor?: string,
+  password = 'Next-Passw0rd!',
+): Promise<Response> {
+  return fetch(`${baseUrl}/auth/password`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${accessToken}`,
+      ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+    },
+    body: JSON.stringify({ currentPassword, password }),
+  })
+}
+
+async function loginAt(
+  baseUrl: string,
+  user: { loginName: string; password: string },
+  forwardedFor: string,
+): Promise<{ accessToken?: string; stepToken?: string; step?: string }> {
+  const res = await postLogin(baseUrl, user.loginName, user.password, forwardedFor)
+  expect(res.status).toBe(200)
+  return (await res.json()) as { accessToken?: string; stepToken?: string; step?: string }
+}
+
+function postLogin(
+  baseUrl: string,
+  loginName: string,
+  password: string,
+  forwardedFor?: string,
+): Promise<Response> {
+  return fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+    },
+    body: JSON.stringify({ loginName, password, portal: 'business' }),
+  })
+}
+
+async function clearLoopbackBackoff(): Promise<void> {
+  const prefix = process.env.AUTH_REDIS_PREFIX
+  if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+  const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+  try {
+    const peers = ['127.0.0.1', '::1', '::ffff:127.0.0.1']
+    await redis.del(
+      ...peers.flatMap((peer) => [
+        `${prefix}:auth:address-failures:${peer}`,
+        `${prefix}:auth:address-backoff:${peer}`,
+      ]),
+    )
+  } finally {
+    redis.disconnect()
+  }
+}
+
+async function loginBusiness(
+  baseUrl: string,
+  user: { loginName: string; password: string },
+  forwardedFor?: string,
+): Promise<{ accessToken: string }> {
+  const res = await postLogin(baseUrl, user.loginName, user.password, forwardedFor)
+  expect(res.status).toBe(200)
+  const body = (await res.json()) as { accessToken?: string }
+  expect(typeof body.accessToken).toBe('string')
+  return { accessToken: body.accessToken! }
+}
+
+async function temporaryBoundUser(
+  app: INestApplication,
+): Promise<{ loginName: string; password: string; secret: Uint8Array }> {
+  const created = await temporaryUser(app, { mustChangePassword: false })
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
+  const secret = new TextEncoder().encode('12345678901234567890')
+  await app.get(PrismaService).user.update({
+    where: { id: created.id },
+    data: { totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), created.id) },
+  })
+  return { loginName: created.loginName, password: created.password, secret }
+}
+
+async function loginSecondFactor(
+  baseUrl: string,
+  user: { loginName: string; password: string },
+): Promise<{ stepToken: string }> {
+  const res = await postLogin(baseUrl, user.loginName, user.password)
+  expect(res.status).toBe(200)
+  const body = (await res.json()) as { stepToken?: string; step?: string; accessToken?: string }
+  expect(body.accessToken).toBeUndefined()
+  expect(body.step).toBe('secondFactor')
+  expect(typeof body.stepToken).toBe('string')
+  return { stepToken: body.stepToken! }
+}
+
+async function loginChangePassword(
+  baseUrl: string,
+  user: { loginName: string; password: string },
+): Promise<{ stepToken: string }> {
+  const res = await postLogin(baseUrl, user.loginName, user.password)
+  expect(res.status).toBe(200)
+  const body = (await res.json()) as { stepToken?: string; step?: string }
+  if (body.step === 'changePassword' && body.stepToken) return { stepToken: body.stepToken }
+  throw new Error('这一次登录没有发出改密步骤凭证')
+}
+
+async function failureCount(redis: Redis, loginName: string): Promise<number> {
+  const prefix = process.env.AUTH_REDIS_PREFIX
+  if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+  const raw = await redis.get(`${prefix}:auth:login-failures:${loginName}`)
+  return raw === null ? 0 : Number(raw)
+}

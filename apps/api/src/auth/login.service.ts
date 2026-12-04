@@ -1,7 +1,7 @@
 // 口令登录（#157，路径 1 与需要后续步骤时只发步骤凭证）。
 // 登录成功与审计同一事务，提交之后才发令牌。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
+import { HttpException, HttpStatus, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
 import type {
   ChangePasswordRequest,
   LoginRequest,
@@ -25,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service.js'
 import { accessIssuer, authRunId, jwtIssuerName, jwtSecret, type AccessTokenIssuer } from './access-token.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
+import { clientAddress } from './client-address.js'
 import { ENTRY_MODE, classifyZone } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
 import { SessionService } from './session.service.js'
@@ -40,6 +41,8 @@ const ADMIN_IDLE_MS = 15 * 60 * 1000
 const BUSINESS_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000
 const ADMIN_ABSOLUTE_MS = 12 * 60 * 60 * 1000
 const LOGIN_FAILED = '登录失败'
+const LOCK_AFTER = 5
+const LOCK_MS = 15 * 60 * 1000
 
 export class PasswordRejected extends Error {
   constructor() {
@@ -94,29 +97,37 @@ export class LoginService {
 
   async login(
     input: LoginRequest,
-    zone?: { peer?: string; header?: string },
+    zone?: { peer?: string; header?: string; forwardedFor?: string },
   ): Promise<{ body: LoginResult; refresh: string | null }> {
+    await this.rejectBackoff(zone)
     const user = await this.findQualified(input.loginName)
+    if (user && (await this.observeUnlock(user))) user.lockedUntil = null
     const passwordCheck = await this.hasher.verify(input.password, user?.passwordHash ?? null)
+    if (user?.lockedUntil && user.lockedUntil.getTime() > this.clock.now()) {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
     if (!user || !user.enabled || !passwordCheck.ok) {
-      await this.recordFailure(user, input.loginName)
+      await this.failAuthentication(user, input.loginName, zone)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const qualified = input.portal === 'admin' ? user.admin : user.business
     if (!qualified) {
-      await this.recordFailure(user, input.loginName)
+      await this.failAuthentication(user, input.loginName, zone)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const fresh = await this.applyPasswordAge(user)
     if (passwordCheck.needsRehash && !fresh.mustChangePassword) await this.rehash(fresh.id, input.password)
     const step = this.nextStep(fresh, input.portal, zone)
     if (step) return { body: await this.issueStep(fresh, input.portal, step), refresh: null }
+    await this.failures.clear(fresh.loginName)
     return this.establish(fresh, input.portal)
   }
 
   async submitSecondFactor(
     input: SecondFactorRequest,
+    zone?: { peer?: string; forwardedFor?: string },
   ): Promise<{ body: LoginResult; refresh: string | null }> {
+    await this.rejectBackoff(zone)
     const now = this.clock.now()
     const credential = await this.db.stepCredential.findFirst({
       where: { tokenHash: sha256(input.stepToken), step: 'secondFactor' },
@@ -164,25 +175,38 @@ export class LoginService {
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const match = verifyTotp(secret, input.totp, now)
-    if (!match.ok) throw new UnauthorizedException(LOGIN_FAILED)
+    if (!match.ok) {
+      await this.failAuthentication(qualified, qualified.loginName, zone)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
     const fresh = await this.totpReplay.claim(qualified.id, match.step)
-    if (!fresh) throw new UnauthorizedException(LOGIN_FAILED)
+    if (!fresh) {
+      await this.failAuthentication(qualified, qualified.loginName, zone)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
     await this.db.stepCredential.delete({ where: { id: credential.id } })
     const aged = await this.applyPasswordAge(qualified)
     if (aged.mustChangePassword) return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
+    await this.failures.clear(qualified.loginName)
     return this.establish(aged, portal)
   }
 
   async changePassword(
     authorization: string | undefined,
     input: VoluntaryPasswordRequest,
+    zone?: { peer?: string; forwardedFor?: string },
   ): Promise<PasswordChanged> {
+    await this.rejectBackoff(zone)
     const session = await this.sessions.openForPassword(authorization)
     const user = await this.findQualified(session.loginName)
     if (!user || user.id !== session.userId) throw new UnauthorizedException(LOGIN_FAILED)
+    if (await this.observeUnlock(user)) user.lockedUntil = null
+    if (user.lockedUntil && user.lockedUntil.getTime() > this.clock.now()) {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
     const current = await this.hasher.verify(input.currentPassword, user.passwordHash)
     if (!current.ok) {
-      await this.recordFailure(user, user.loginName)
+      await this.failAuthentication(user, user.loginName, zone, session.id)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const tier: PasswordTier = user.admin ? 'admin' : 'field'
@@ -288,6 +312,7 @@ export class LoginService {
       })
       await tx.stepCredential.delete({ where: { id: credential.id } })
     })
+    await this.failures.clear(user.loginName)
     return this.establish(user, portal)
   }
 
@@ -305,6 +330,35 @@ export class LoginService {
   private async rehash(userId: string, password: string): Promise<void> {
     const passwordHash = await this.hasher.hash(password)
     await this.db.user.update({ where: { id: userId }, data: { passwordHash } })
+  }
+
+  private async rejectBackoff(zone: { peer?: string; forwardedFor?: string } | undefined): Promise<void> {
+    const address = this.addressOf(zone)
+    if (address && (await this.failures.backingOff(address, this.clock.now()))) {
+      throw new HttpException('请求过于频繁', HttpStatus.TOO_MANY_REQUESTS)
+    }
+  }
+
+  /** 地址累计到 60 次时这次不计入用户，也不锁定。已经在退避中的请求同样不计入。 */
+  private async failAuthentication(
+    user: QualifiedUser | null,
+    loginName: string,
+    zone: { peer?: string; forwardedFor?: string } | undefined,
+    endSessionId?: string,
+  ): Promise<void> {
+    const address = this.addressOf(zone)
+    if (address && (await this.failures.noteAddress(address, this.clock.now())) === 'backoff') {
+      throw new HttpException('请求过于频繁', HttpStatus.TOO_MANY_REQUESTS)
+    }
+    await this.recordFailure(user, loginName, endSessionId)
+  }
+
+  private addressOf(zone: { peer?: string; forwardedFor?: string } | undefined): string | undefined {
+    return clientAddress({
+      trustedProxies: process.env.TRUSTED_PROXIES,
+      peer: zone?.peer,
+      forwardedFor: zone?.forwardedFor,
+    })
   }
 
   private nextStep(
@@ -520,7 +574,17 @@ export class LoginService {
     await this.db.stepCredential.delete({ where: { id } }).catch(() => undefined)
   }
 
-  private async recordFailure(user: QualifiedUser | null, loginName: string): Promise<void> {
+  /** 恢复码兑换还没有 HTTP 入口。这一类失败和口令、动态口令走同一个计数。 */
+  async recordAuthenticationFailure(loginName: string): Promise<void> {
+    const user = await this.findQualified(loginName)
+    await this.recordFailure(user, loginName)
+  }
+
+  private async recordFailure(
+    user: QualifiedUser | null,
+    loginName: string,
+    endSessionId?: string,
+  ): Promise<void> {
     const now = this.clock.now()
     try {
       if (this.auditFailure.failNext()) throw new AuditWriteFailed()
@@ -538,7 +602,59 @@ export class LoginService {
     } catch (error) {
       this.logger.error(`登录失败审计未写入：${error instanceof Error ? error.message : String(error)}`)
     }
-    await this.failures.increment(loginName)
+    const count = await this.failures.increment(loginName)
+    if (user && count >= LOCK_AFTER) {
+      await this.lockUser(user)
+      if (endSessionId) await this.sessions.endOne(endSessionId)
+    }
+  }
+
+  /** 第 5 次失败记下解锁时刻。审计写不进去，锁定仍然生效。 */
+  private async lockUser(user: QualifiedUser): Promise<void> {
+    const until = new Date(this.clock.now() + LOCK_MS)
+    user.lockedUntil = until
+    await this.db.user.update({ where: { id: user.id }, data: { lockedUntil: until } })
+    try {
+      if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      await this.db.auditRecord.create({
+        data: {
+          occurredAt: new Date(this.clock.now()),
+          eventType: 'login.locked',
+          success: false,
+          actorLogin: user.loginName,
+          actorDisplay: user.displayName,
+          targetLogin: user.loginName,
+          targetDisplay: user.displayName,
+          afterSnapshot: { lockedUntil: until.toISOString() },
+        },
+      })
+    } catch (error) {
+      this.logger.error(`锁定审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** 记下的解锁时刻已经到了就放开。解开与否只比这个时刻和当前时钟。 */
+  private async observeUnlock(user: QualifiedUser): Promise<boolean> {
+    if (!user.lockedUntil || user.lockedUntil.getTime() > this.clock.now()) return false
+    await this.db.user.update({ where: { id: user.id }, data: { lockedUntil: null } })
+    await this.failures.clear(user.loginName)
+    try {
+      if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      await this.db.auditRecord.create({
+        data: {
+          occurredAt: new Date(this.clock.now()),
+          eventType: 'login.unlocked',
+          success: true,
+          actorLogin: user.loginName,
+          actorDisplay: user.displayName,
+          targetLogin: user.loginName,
+          targetDisplay: user.displayName,
+        },
+      })
+    } catch (error) {
+      this.logger.error(`解锁审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+    return true
   }
 }
 

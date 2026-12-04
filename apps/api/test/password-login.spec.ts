@@ -21,7 +21,7 @@ import {
 import { Redis } from 'ioredis'
 import { SignJWT, decodeJwt, exportJWK, importJWK, type JWK } from 'jose'
 import { createApp } from '../src/bootstrap.js'
-import { MutableClock } from '../src/auth/clock.js'
+import { CLOCK, MutableClock, SystemClock } from '../src/auth/clock.js'
 import { StepCredentialGuard } from '../src/auth/step-credential.guard.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
@@ -435,7 +435,11 @@ describe('步骤凭证不能当访问令牌', () => {
     }
   }
 
-  @Module({ imports: [PrismaModule], controllers: [TestBusinessController], providers: [StepCredentialGuard] })
+  @Module({
+    imports: [PrismaModule],
+    controllers: [TestBusinessController],
+    providers: [StepCredentialGuard, { provide: CLOCK, useClass: SystemClock }],
+  })
   class TestBusinessModule {}
 
   it('把步骤凭证放进 Authorization 调用只存在于测试文件的业务路由，被拒绝', async () => {

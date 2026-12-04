@@ -30,9 +30,17 @@ export class SessionService implements OnModuleDestroy {
   /** 自愿改密认的是已建立的会话。两端都接受，不查权限点，也不更新空闲。 */
   async openForPassword(
     authorization: string | undefined,
-  ): Promise<{ userId: string; loginName: string }> {
+  ): Promise<{ id: string; userId: string; loginName: string }> {
     const session = await this.openSession(authorization)
-    return { userId: session.userId, loginName: session.user.loginName }
+    return { id: session.id, userId: session.userId, loginName: session.user.loginName }
+  }
+
+  /** 数满 5 次时只结束这一条。其他会话留到它们自己的寿命。 */
+  async endOne(sessionId: string): Promise<void> {
+    await this.db.session.update({
+      where: { id: sessionId },
+      data: { revokedAt: new Date(this.clock.now()) },
+    })
   }
 
   async currentUser(authorization: string | undefined): Promise<CurrentUser> {
