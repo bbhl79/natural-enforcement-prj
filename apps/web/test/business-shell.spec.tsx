@@ -58,13 +58,13 @@ describe('业务壳', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(screen.getByTestId('login-form')).toBeInTheDocument()
     expect(accessToken()).toBeNull()
-    expect(seen).toEqual([
+    await waitFor(() => expect(seen).toEqual([
       {
         url: '/auth/logout',
         body: { portal: 'business' },
         authorization: 'Bearer access-this-session',
       },
-    ])
+    ]))
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('退出全部结束该用户全部会话', async () => {
@@ -90,6 +90,6 @@ describe('业务壳', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(accessToken()).toBeNull()
-    expect(seen).toEqual(['POST /auth/logout-all'])
+    await waitFor(() => expect(seen).toEqual(['POST /auth/logout-all']))
   }, SLOW_QEMU_TIMEOUT_MS)
 })

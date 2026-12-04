@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
-import { setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
+import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
 import { LoginScreen } from './LoginScreen.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 
@@ -40,7 +40,7 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     forgetAccessToken()
     window.history.pushState(null, '', '/login')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    void (fetchImpl ?? fetch)(path, {
+    void (fetchImpl ?? fetch)(new URL(path, resolveApiBaseUrl()), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
