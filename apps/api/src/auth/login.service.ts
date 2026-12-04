@@ -217,7 +217,14 @@ export class LoginService {
     })
     const { tokens, run } = this.issuer()
     const accessToken = await tokens.issue(
-      { sub: user.id, sid: sessionId, ver: 0, run, portal },
+      {
+        sub: user.id,
+        sid: sessionId,
+        ver: 0,
+        run,
+        portal,
+        expMs: Math.min(now + 5 * 60 * 1000, now + idle, now + absolute),
+      },
       now,
     )
     return { body: { accessToken }, refresh }

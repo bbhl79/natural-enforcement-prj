@@ -11,6 +11,8 @@ export interface AccessClaims {
   ver: number
   run: string
   portal: Portal
+  /** 当前时钟加 5 分钟、最后活动加空闲、绝对寿命，三者中最早的那个，毫秒。 */
+  expMs: number
 }
 
 export interface AccessTokenIssuer {
@@ -21,6 +23,7 @@ export function accessIssuer(secret: Uint8Array, issuer: string, run: string): A
   return {
     async issue(claims, nowMs): Promise<string> {
       if (claims.run !== run) throw new Error('访问令牌 run 必须是当前进程')
+      const capped = Math.min(nowMs + ACCESS_TTL_MS, claims.expMs)
       return new SignJWT({
         sid: claims.sid,
         ver: claims.ver,
@@ -29,7 +32,7 @@ export function accessIssuer(secret: Uint8Array, issuer: string, run: string): A
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject(claims.sub)
         .setIssuedAt(Math.floor(nowMs / 1000))
-        .setExpirationTime(Math.floor((nowMs + ACCESS_TTL_MS) / 1000))
+        .setExpirationTime(Math.floor(capped / 1000))
         .setIssuer(issuer)
         .setAudience(ACCESS_AUDIENCE)
         .sign(secret)
@@ -60,11 +63,13 @@ export async function verifyAccessToken(
   secret: Uint8Array,
   issuer: string,
   run: string,
+  nowMs: number = Date.now(),
 ): Promise<{ sub: string; sid: string; ver: number; run: string }> {
   const { payload, protectedHeader } = await jwtVerify(token, secret, {
     algorithms: ['HS256'],
     issuer,
     audience: ACCESS_AUDIENCE,
+    currentDate: new Date(nowMs),
   })
   if (protectedHeader.alg !== 'HS256') throw new Error('算法不在白名单')
   if (payload.run !== run) throw new Error('run 对不上当前进程')

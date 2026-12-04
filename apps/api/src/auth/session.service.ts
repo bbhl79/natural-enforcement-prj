@@ -45,7 +45,7 @@ export class SessionService {
     const token = bearer(authorization)
     let verified: { sub: string; sid: string; ver: number }
     try {
-      verified = await verifyAccessToken(token, jwtSecret(), jwtIssuerName(), authRunId())
+      verified = await verifyAccessToken(token, jwtSecret(), jwtIssuerName(), authRunId(), this.clock.now())
     } catch {
       throw new UnauthorizedException('访问令牌无效')
     }
