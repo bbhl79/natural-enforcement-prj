@@ -45,14 +45,22 @@ export async function createApp(opts: CreateAppOptions = {}): Promise<INestAppli
   // 运行时响应契约校验：消费 @SerializeOptions({ schema })（含 create 类 {id} 响应，Spec §9 / #66）
   app.useGlobalInterceptors(new StandardSchemaSerializerInterceptor(app.get(Reflector)))
 
-  // 挂在底层 HTTP adapter 而非 Controller：供消费者/Schemathesis 拉取，同时不污染 OpenAPI paths
-  let cachedDoc: ReturnType<typeof buildOpenApiDocument> | undefined
-  app.getHttpAdapter().get('/openapi.json', (_req: unknown, res: { json: (body: unknown) => void }) => {
-    cachedDoc ??= buildOpenApiDocument(app)
-    res.json(cachedDoc)
-  })
+  // 只在入口被认定为内网时挂上。不进契约注册表，因此也不进 OpenAPI paths。
+  // 代理模式要等请求才能认定，启动时无法认定为内网，所以不挂。
+  if (openApiEnabled(opts.entryMode)) {
+    let cachedDoc: ReturnType<typeof buildOpenApiDocument> | undefined
+    app.getHttpAdapter().get('/openapi.json', (_req: unknown, res: { json: (body: unknown) => void }) => {
+      cachedDoc ??= buildOpenApiDocument(app)
+      res.json(cachedDoc)
+    })
+  }
 
   return app
+}
+
+function openApiEnabled(entryMode: string | null | undefined): boolean {
+  const mode = entryMode === undefined ? process.env.AUTH_ENTRY_MODE : entryMode
+  return mode === 'static-intranet'
 }
 
 function resolveAuditFailure(
