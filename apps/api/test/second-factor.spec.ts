@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { createApp } from '../src/bootstrap.js'
-import { CLOCK, SystemClock, MutableClock } from '../src/auth/clock.js'
+import { CLOCK, MutableClock } from '../src/auth/clock.js'
 import { portalGuard } from '../src/auth/portal.guard.js'
 import { SessionService } from '../src/auth/session.service.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
@@ -21,6 +21,11 @@ import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
+
+/** 种子系统管理员的已用时间步会留在 Redis。每次另取一步，避免重跑撞上上次用过的。 */
+function freshStep(): number {
+  return 1_800_000_000_000 + randomInt(0, 100_000) * 30_000
+}
 
 function seedSysadmin(): { loginName: string; password: string; secret: Uint8Array } {
   const loginName = process.env.NE_SEED_SYSADMIN_LOGIN
@@ -43,7 +48,7 @@ afterAll(async () => {
 
 describe('POST /auth/login/second-factor', () => {
   it('系统管理员交出口令后再交当前动态口令，得到管理会话', async () => {
-    const issuedAt = 1_700_000_330_000
+    const issuedAt = freshStep()
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
@@ -91,7 +96,7 @@ describe('POST /auth/login/second-factor', () => {
   })
 
   it('把注入时钟拨出前后各 1 步之后，拨钟前的动态口令被拒绝', async () => {
-    const issuedAt = 1_700_000_400_000
+    const issuedAt = freshStep()
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
@@ -125,7 +130,7 @@ describe('POST /auth/login/second-factor', () => {
   })
 
   it('同一枚动态口令在允许窗口内不能再交一次', async () => {
-    const issuedAt = 1_700_000_530_000
+    const issuedAt = freshStep()
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
@@ -253,17 +258,24 @@ describe('管理资格与端隔离', () => {
       }
     }
 
+    const issuedAt = freshStep()
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+
     @Module({
       imports: [PrismaModule],
       controllers: [TestBusinessController, TestAdminController],
-      providers: [SessionService, { provide: CLOCK, useClass: SystemClock }],
+      providers: [SessionService, { provide: CLOCK, useValue: clock }],
     })
     class TestPortalModule {}
 
-    const admin = await adminSession(ctx.baseUrl!)
-    const business = await businessSession()
+    const loginApp = await createApp({ logger: false, clock })
     const app = await NestFactory.create(TestPortalModule, { logger: false })
     try {
+      await loginApp.listen(0)
+      const loginUrl = await loginApp.getUrl()
+      const admin = await adminSession(loginUrl, issuedAt)
+      const business = await businessSession(loginApp, loginUrl)
       await app.listen(0)
       const baseUrl = await app.getUrl()
       expect((await callPortal(baseUrl, '/_test-only/business', admin.accessToken)).status).toBe(403)
@@ -271,7 +283,9 @@ describe('管理资格与端隔离', () => {
       expect((await callPortal(baseUrl, '/_test-only/business', business.accessToken)).status).toBe(200)
       expect((await callPortal(baseUrl, '/_test-only/admin', admin.accessToken)).status).toBe(200)
     } finally {
+      clock.set({ epochMs: null })
       await app.close()
+      await loginApp.close()
     }
   })
 })
@@ -280,7 +294,7 @@ function callPortal(baseUrl: string, path: string, accessToken: string): Promise
   return fetch(`${baseUrl}${path}`, { headers: { authorization: `Bearer ${accessToken}` } })
 }
 
-async function adminSession(baseUrl: string): Promise<{ accessToken: string }> {
+async function adminSession(baseUrl: string, nowMs: number): Promise<{ accessToken: string }> {
   const admin = seedSysadmin()
   const login = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
@@ -293,7 +307,7 @@ async function adminSession(baseUrl: string): Promise<{ accessToken: string }> {
   const submitted = await submitFactor(
     baseUrl,
     step.stepToken!,
-    totpCode(admin.secret, totpStep(Date.now())),
+    totpCode(admin.secret, totpStep(nowMs)),
   )
   expect(submitted.status).toBe(200)
   const body = (await submitted.json()) as { accessToken?: string }
@@ -301,9 +315,9 @@ async function adminSession(baseUrl: string): Promise<{ accessToken: string }> {
   return { accessToken: body.accessToken! }
 }
 
-async function businessSession(): Promise<{ accessToken: string }> {
-  const user = await temporaryBusiness(ctx.app!)
-  const res = await fetch(`${ctx.baseUrl}/auth/login`, {
+async function businessSession(app: INestApplication, baseUrl: string): Promise<{ accessToken: string }> {
+  const user = await temporaryBusiness(app)
+  const res = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
