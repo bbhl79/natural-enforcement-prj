@@ -23,9 +23,10 @@ describe('业务会话的请求', () => {
     const seen: Array<{ url: string; authorization: string | null; method: string }> = []
     let meAttempts = 0
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      const headers = new Headers(init?.headers)
-      const method = init?.method ?? 'GET'
+      const request = new Request(input, init)
+      const url = request.url
+      const headers = request.headers
+      const method = request.method
       seen.push({ url, authorization: headers.get('authorization'), method })
       if (url.endsWith('/health')) {
         return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {

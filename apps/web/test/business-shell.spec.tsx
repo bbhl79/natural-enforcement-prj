@@ -28,19 +28,25 @@ describe('业务壳', () => {
   it('登出只结束这一条会话并回到 /login', async () => {
     const seen: Array<{ url: string; body: unknown; authorization: string | null }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      const path = new URL(url, 'http://localhost').pathname
-      if (path !== '/auth/logout') {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/health') {
         return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         })
       }
-      const headers = new Headers(init?.headers)
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (path !== '/auth/logout') return new Response('{}', { status: 200 })
       seen.push({
         url: path,
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-        authorization: headers.get('authorization'),
+        body: JSON.parse(await request.clone().text()) as unknown,
+        authorization: request.headers.get('authorization'),
       })
       return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
     }
@@ -64,9 +70,15 @@ describe('业务壳', () => {
   it('退出全部结束该用户全部会话', async () => {
     const seen: string[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      const path = new URL(url, 'http://localhost').pathname
-      if (path === '/auth/logout-all') seen.push(`${init?.method ?? 'GET'} ${path}`)
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/logout-all') seen.push(`${request.method} ${path}`)
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
       return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
