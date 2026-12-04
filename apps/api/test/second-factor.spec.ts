@@ -1,10 +1,14 @@
 // 动态口令、管理资格与端隔离（#158）。
-// 种子用户只做登录。拨过的时钟在用例结束前恢复。
+// 种子用户只做登录。停用、重置口令和锁定都用临时用户。拨过的时钟在用例结束前恢复。
+import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
 import { MutableClock } from '../src/auth/clock.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
+import { createPasswordHasher } from '../src/identity/password-hasher.js'
+import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
+import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
@@ -135,6 +139,113 @@ describe('POST /auth/login/second-factor', () => {
     }
   })
 })
+
+describe('提交动态口令时重查用户', () => {
+  const issuedAt = 1_700_000_600_000
+
+  it('用户已停用时拒绝，并作废这张步骤凭证', async () => {
+    await expectRecheckRejects(issuedAt, async (db, userId) => {
+      await db.user.update({ where: { id: userId }, data: { enabled: false } })
+    })
+  })
+
+  it('口令被重置后世代号对不上，拒绝并作废这张步骤凭证', async () => {
+    await expectRecheckRejects(issuedAt + 30_000, async (db, userId) => {
+      await db.user.update({ where: { id: userId }, data: { generation: { increment: 1 } } })
+    })
+  })
+
+  it('管理后台资格已经没有时拒绝，并作废这张步骤凭证', async () => {
+    await expectRecheckRejects(issuedAt + 60_000, async (db, userId) => {
+      await db.roleGrant.deleteMany({ where: { affiliation: { userId } } })
+    })
+  })
+
+  it('记下的解锁时刻还没到时拒绝，并作废这张步骤凭证', async () => {
+    await expectRecheckRejects(issuedAt + 90_000, async (db, userId) => {
+      await db.user.update({
+        where: { id: userId },
+        data: { lockedUntil: new Date(issuedAt + 90_000 + 15 * 60 * 1000) },
+      })
+    })
+  })
+})
+
+async function expectRecheckRejects(
+  issuedAt: number,
+  change: (db: PrismaService, userId: string) => Promise<void>,
+): Promise<void> {
+  const clock = new MutableClock()
+  clock.set({ epochMs: issuedAt })
+  const app = await createApp({ logger: false, clock })
+  try {
+    await app.listen(0)
+    const baseUrl = await app.getUrl()
+    const user = await temporaryAdmin(app)
+    const login = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
+    })
+    expect(login.status).toBe(200)
+    const step = (await login.json()) as { stepToken?: string; accessToken?: string }
+    expect(step.accessToken).toBeUndefined()
+    expect(typeof step.stepToken).toBe('string')
+
+    const db = app.get(PrismaService)
+    await change(db, user.id)
+    const submitted = await submitFactor(
+      baseUrl,
+      step.stepToken!,
+      totpCode(user.secret, totpStep(issuedAt)),
+    )
+    expect(submitted.status).toBe(401)
+    expect(((await submitted.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+    const left = await db.stepCredential.findMany({ where: { userId: user.id } })
+    expect(left).toHaveLength(0)
+  } finally {
+    clock.set({ epochMs: null })
+    await app.close()
+  }
+}
+
+const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
+
+async function temporaryAdmin(
+  app: INestApplication,
+): Promise<{ id: string; loginName: string; password: string; secret: Uint8Array }> {
+  const db = app.get(PrismaService)
+  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+  if (!root) throw new Error('根组织不存在')
+  const preset = await db.role.findUnique({ where: { code: 'sysadmin' }, select: { id: true } })
+  if (!preset) throw new Error('系统管理员角色不存在')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
+  const secret = new TextEncoder().encode('12345678901234567890')
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(TEMP_PASSWORD),
+      mustChangePassword: false,
+      totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), id),
+      generation: 0,
+      lockedUntil: null,
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: { create: { roleId: preset.id } },
+        },
+      },
+    },
+  })
+  return { id, loginName, password: TEMP_PASSWORD, secret }
+}
 
 async function loginStep(
   baseUrl: string,

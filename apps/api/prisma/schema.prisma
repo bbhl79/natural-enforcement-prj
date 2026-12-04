@@ -68,6 +68,10 @@ model User {
   passwordHash       String
   mustChangePassword Boolean  @default(false)
   totpSecret         String?
+  // 结束全部会话时加一。步骤凭证记下签发时的值，提交时对不上就作废。
+  generation         Int      @default(0)
+  // 锁定解开的时刻。空表示未锁定。到期与否拿它和当前时钟比，不在这一票实现锁定策略。
+  lockedUntil        DateTime?
   createdAt          DateTime @default(now())
   affiliations       OrganizationAffiliation[]
   sessions           Session[]
@@ -99,6 +103,8 @@ model StepCredential {
   tokenHash String
   expiresAt DateTime
   createdAt DateTime
+  // 签发时的用户世代号。停用、重置口令或管理资格变化会让它和用户对不上。
+  generation Int
 
   @@unique([userId, portal])
 }

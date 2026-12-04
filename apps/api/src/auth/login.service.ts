@@ -38,6 +38,8 @@ interface QualifiedUser {
   mustChangePassword: boolean
   totpSecret: string | null
   enabled: boolean
+  generation: number
+  lockedUntil: Date | null
   business: boolean
   admin: boolean
 }
@@ -152,6 +154,8 @@ export class LoginService {
         mustChangePassword: true,
         totpSecret: true,
         enabled: true,
+        generation: true,
+        lockedUntil: true,
         affiliations: {
           where: { organization: { enabled: true } },
           select: {
@@ -177,6 +181,8 @@ export class LoginService {
       mustChangePassword: row.mustChangePassword,
       totpSecret: row.totpSecret,
       enabled: row.enabled,
+      generation: row.generation,
+      lockedUntil: row.lockedUntil,
       business: permissions.has(BUSINESS_ENTER),
       admin: permissions.has(ADMIN_ENTER),
     }
@@ -250,12 +256,14 @@ export class LoginService {
         tokenHash: sha256(token),
         expiresAt: new Date(now + STEP_TTL_MS),
         createdAt: new Date(now),
+        generation: user.generation,
       },
       update: {
         step,
         tokenHash: sha256(token),
         expiresAt: new Date(now + STEP_TTL_MS),
         createdAt: new Date(now),
+        generation: user.generation,
       },
     })
     return { stepToken: token, step }
