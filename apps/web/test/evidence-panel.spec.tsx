@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { EvidenceRecordDto } from '@ne/contracts'
 import { EvidenceDetails } from '../src/components/EvidencePanel.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(cleanup)
 
@@ -35,7 +36,7 @@ describe('EvidenceDetails（同源文件证据展示）', () => {
     expect(link.getAttribute('href')).not.toMatch(/^[a-z]+:\/\//i)
     expect(document.body.innerHTML).not.toContain('rustfs')
     expect(document.body.innerHTML).not.toContain('9000')
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('ready 状态展示 sha256 与字节数；pending 显示处理中', () => {
     render(<EvidenceDetails record={record()} />)

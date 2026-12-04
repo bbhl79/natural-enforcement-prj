@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema } from '@ne/contracts'
+import { rememberAccessToken } from './memory.js'
 
 export interface LoginScreenProps {
   fetchImpl?: typeof fetch
@@ -23,6 +24,7 @@ export function LoginScreen({ fetchImpl = fetch }: LoginScreenProps) {
       setBlocked(true)
       return
     }
+    rememberAccessToken(result.accessToken)
     window.history.pushState(null, '', '/')
     window.dispatchEvent(new PopStateEvent('popstate'))
   }

@@ -1,10 +1,12 @@
 // 业务登录屏（#165，规格 §22）：只提交 portal=business 与口令。
 // 直接建会话进入 /；响应若是 stepToken，停在 login-step-blocked，不建立会话，也不按 step 跳转。
 import { afterEach, describe, expect, it } from 'vitest'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
-import { LoginScreen } from '../src/session/LoginScreen.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { accessToken } from '../src/session/memory.js'
 
 const LOGIN_NAME = 'typed-on-the-login-screen'
 const PASSWORD = 'typed-on-the-login-screen'
@@ -14,12 +16,11 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
-function renderLogin(fetchImpl: typeof fetch): void {
-  window.history.replaceState(null, '', '/login')
-  const store = createAppStore()
+function renderAt(path: string, fetchImpl: typeof fetch = fetch): void {
+  window.history.replaceState(null, '', path)
   render(
-    <WebProviders store={store}>
-      <LoginScreen fetchImpl={fetchImpl} />
+    <WebProviders store={createAppStore()}>
+      <BusinessApp fetchImpl={fetchImpl} />
     </WebProviders>,
   )
 }
@@ -36,20 +37,25 @@ describe('业务登录屏', () => {
       })
     }
 
-    renderLogin(fetchImpl)
+    renderAt('/login', fetchImpl)
     fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
     fireEvent.click(screen.getByTestId('login-submit'))
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
     expect(screen.queryByTestId('login-step-blocked')).not.toBeInTheDocument()
+    expect(accessToken()).toBe('access-from-login')
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    expect(document.cookie).toBe('')
+    expect(window.location.href).not.toContain('access-from-login')
     expect(seen).toEqual([
       {
         url: '/auth/login',
         body: { loginName: LOGIN_NAME, password: PASSWORD, portal: 'business' },
       },
     ])
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('响应是 stepToken 时停在 login-step-blocked，不建会话，也不按 step 跳转', async () => {
     const fetchImpl: typeof fetch = async () =>
@@ -58,13 +64,38 @@ describe('业务登录屏', () => {
         headers: { 'content-type': 'application/json' },
       })
 
-    renderLogin(fetchImpl)
+    renderAt('/login', fetchImpl)
     fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
     fireEvent.click(screen.getByTestId('login-submit'))
 
     expect(await screen.findByTestId('login-step-blocked')).toBeInTheDocument()
+    expect(accessToken()).toBeNull()
     expect(window.location.pathname).toBe('/login')
     expect(window.location.pathname).not.toBe('/login/password')
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('未登录打开 / 时进入 /login', async () => {
+    renderAt('/')
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('已持有业务会话时再打开 /login 去 /', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(JSON.stringify({ accessToken: 'access-already' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    renderAt('/login', fetchImpl)
+    fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
+    fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
+    fireEvent.click(screen.getByTestId('login-submit'))
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+
+    window.history.pushState(null, '', '/login')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(screen.queryByTestId('login-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
 })
