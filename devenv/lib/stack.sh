@@ -143,6 +143,182 @@ db_credentials_ensure() {
   return 0
 }
 
+# --- per-worktree 认证与种子凭据（#155，规格 §19 / §24）----------------------
+# JWT_SECRET、TOTP_ENCRYPTION_KEY 与全部 NE_SEED_* 每 worktree 随机生成，
+# 落在 .devenv-state/auth-credentials.env（0600，gitignored）。登录名只在这里写死。
+# 口令与密钥不含 $、= 和空白，compose 插值与 awk -F= 都安全。
+AUTH_CREDENTIALS_LOADED=0
+JWT_SECRET_EFFECTIVE=""
+TOTP_ENCRYPTION_KEY_EFFECTIVE=""
+NE_SEED_FIELD_LOGIN_EFFECTIVE=""
+NE_SEED_SYSADMIN_LOGIN_EFFECTIVE=""
+NE_SEED_SECADMIN_LOGIN_EFFECTIVE=""
+NE_SEED_AUDITADMIN_LOGIN_EFFECTIVE=""
+NE_SEED_FIELD_PASSWORD_EFFECTIVE=""
+NE_SEED_SYSADMIN_PASSWORD_EFFECTIVE=""
+NE_SEED_SECADMIN_PASSWORD_EFFECTIVE=""
+NE_SEED_AUDITADMIN_PASSWORD_EFFECTIVE=""
+NE_SEED_SYSADMIN_TOTP_EFFECTIVE=""
+NE_SEED_SECADMIN_TOTP_EFFECTIVE=""
+NE_SEED_AUDITADMIN_TOTP_EFFECTIVE=""
+
+auth_base32_from_hex() { # 40 hex（20 字节）→ RFC 4648 Base32 无填充，恰好 32 字符
+  local hex="$1" alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+  [[ "$hex" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+  local bits="" i byte b
+  for ((i = 0; i < 40; i += 2)); do
+    byte=$((16#${hex:i:2}))
+    for ((b = 7; b >= 0; b--)); do
+      bits+="$(((byte >> b) & 1))"
+    done
+  done
+  local out="" g val k
+  for ((g = 0; g < 32; g++)); do
+    val=0
+    for ((k = 0; k < 5; k++)); do
+      val=$((val * 2 + ${bits:$((g * 5 + k)):1}))
+    done
+    out+="${alphabet:val:1}"
+  done
+  printf '%s' "$out"
+}
+
+auth_cred_get() { # <file> <key>
+  awk -F= -v k="$2" '$1 == k { print substr($0, index($0, "=") + 1); exit }' "$1"
+}
+
+auth_credentials_assign() { # 已校验的 14 个值
+  JWT_SECRET_EFFECTIVE="$1"
+  TOTP_ENCRYPTION_KEY_EFFECTIVE="$2"
+  NE_SEED_FIELD_LOGIN_EFFECTIVE="$3"
+  NE_SEED_SYSADMIN_LOGIN_EFFECTIVE="$4"
+  NE_SEED_SECADMIN_LOGIN_EFFECTIVE="$5"
+  NE_SEED_AUDITADMIN_LOGIN_EFFECTIVE="$6"
+  NE_SEED_FIELD_PASSWORD_EFFECTIVE="$7"
+  NE_SEED_SYSADMIN_PASSWORD_EFFECTIVE="$8"
+  NE_SEED_SECADMIN_PASSWORD_EFFECTIVE="$9"
+  NE_SEED_AUDITADMIN_PASSWORD_EFFECTIVE="${10}"
+  NE_SEED_SYSADMIN_TOTP_EFFECTIVE="${11}"
+  NE_SEED_SECADMIN_TOTP_EFFECTIVE="${12}"
+  NE_SEED_AUDITADMIN_TOTP_EFFECTIVE="${13}"
+}
+
+auth_credentials_ok() { # jwt totp_key 4 logins 4 passwords 3 totps
+  [[ "$1" =~ ^[0-9a-f]{64}$ && "$2" =~ ^[0-9a-f]{64}$ ]] || return 1
+  [[ "$3" == "13800000001" && "$4" == "13800000002" && "$5" == "13800000003" && "$6" == "13800000004" ]] || return 1
+  [[ "$7" =~ ^Aa1@[0-9a-f]{16}$ && "$8" =~ ^Aa1@[0-9a-f]{16}$ && "$9" =~ ^Aa1@[0-9a-f]{16}$ && "${10}" =~ ^Aa1@[0-9a-f]{16}$ ]] || return 1
+  [[ "${11}" =~ ^[A-Z2-7]{32}$ && "${12}" =~ ^[A-Z2-7]{32}$ && "${13}" =~ ^[A-Z2-7]{32}$ ]] || return 1
+  return 0
+}
+
+auth_credentials_ensure() {
+  (( AUTH_CREDENTIALS_LOADED )) && return 0
+  local f dir jwt totp_key flogin slogin clogin alogin fpw spw cpw apw stot sectot atot hex mark
+  dir="${DEVENV_STATE_DIR:-$REPO_ROOT/.devenv-state}"
+  f="$dir/auth-credentials.env"
+  if [[ -f "$f" ]]; then
+    jwt="$(auth_cred_get "$f" JWT_SECRET)"
+    totp_key="$(auth_cred_get "$f" TOTP_ENCRYPTION_KEY)"
+    mark="$(auth_cred_get "$f" NE_SEED_MARK)"
+    flogin="$(auth_cred_get "$f" NE_SEED_FIELD_LOGIN)"
+    slogin="$(auth_cred_get "$f" NE_SEED_SYSADMIN_LOGIN)"
+    clogin="$(auth_cred_get "$f" NE_SEED_SECADMIN_LOGIN)"
+    alogin="$(auth_cred_get "$f" NE_SEED_AUDITADMIN_LOGIN)"
+    fpw="$(auth_cred_get "$f" NE_SEED_FIELD_PASSWORD)"
+    spw="$(auth_cred_get "$f" NE_SEED_SYSADMIN_PASSWORD)"
+    cpw="$(auth_cred_get "$f" NE_SEED_SECADMIN_PASSWORD)"
+    apw="$(auth_cred_get "$f" NE_SEED_AUDITADMIN_PASSWORD)"
+    stot="$(auth_cred_get "$f" NE_SEED_SYSADMIN_TOTP)"
+    sectot="$(auth_cred_get "$f" NE_SEED_SECADMIN_TOTP)"
+    atot="$(auth_cred_get "$f" NE_SEED_AUDITADMIN_TOTP)"
+    [[ "$mark" == "dev" ]] && auth_credentials_ok "$jwt" "$totp_key" "$flogin" "$slogin" "$clogin" "$alogin" "$fpw" "$spw" "$cpw" "$apw" "$stot" "$sectot" "$atot" \
+      || die 3 "认证凭据文件损坏：${f}。修复：删除该文件后重跑（将生成新凭据；已落库的种子口令不会自动更换）"
+  else
+    jwt="$(openssl rand -hex 32 2>/dev/null)" || jwt=""
+    totp_key="$(openssl rand -hex 32 2>/dev/null)" || totp_key=""
+    hex="$(openssl rand -hex 8 2>/dev/null)" || hex=""; fpw="Aa1@${hex}"
+    hex="$(openssl rand -hex 8 2>/dev/null)" || hex=""; spw="Aa1@${hex}"
+    hex="$(openssl rand -hex 8 2>/dev/null)" || hex=""; cpw="Aa1@${hex}"
+    hex="$(openssl rand -hex 8 2>/dev/null)" || hex=""; apw="Aa1@${hex}"
+    hex="$(openssl rand -hex 20 2>/dev/null)" || hex=""; stot="$(auth_base32_from_hex "$hex" 2>/dev/null)" || stot=""
+    hex="$(openssl rand -hex 20 2>/dev/null)" || hex=""; sectot="$(auth_base32_from_hex "$hex" 2>/dev/null)" || sectot=""
+    hex="$(openssl rand -hex 20 2>/dev/null)" || hex=""; atot="$(auth_base32_from_hex "$hex" 2>/dev/null)" || atot=""
+    flogin="13800000001"; slogin="13800000002"; clogin="13800000003"; alogin="13800000004"
+    auth_credentials_ok "$jwt" "$totp_key" "$flogin" "$slogin" "$clogin" "$alogin" "$fpw" "$spw" "$cpw" "$apw" "$stot" "$sectot" "$atot" \
+      || die 3 "认证凭据生成失败（openssl rand）。修复：确认 openssl 在 PATH"
+    mkdir -p "$dir" || die 3 "状态目录不可写：$dir"
+    ( umask 077
+      {
+        printf '%s\n' '# devenv 认证与种子凭据（devenv 维护，勿手改；每 worktree 随机生成，随状态保留）'
+        printf 'JWT_SECRET=%s\n' "$jwt"
+        printf 'TOTP_ENCRYPTION_KEY=%s\n' "$totp_key"
+        printf 'NE_SEED_MARK=%s\n' dev
+        printf 'NE_SEED_FIELD_LOGIN=%s\n' "$flogin"
+        printf 'NE_SEED_SYSADMIN_LOGIN=%s\n' "$slogin"
+        printf 'NE_SEED_SECADMIN_LOGIN=%s\n' "$clogin"
+        printf 'NE_SEED_AUDITADMIN_LOGIN=%s\n' "$alogin"
+        printf 'NE_SEED_FIELD_PASSWORD=%s\n' "$fpw"
+        printf 'NE_SEED_SYSADMIN_PASSWORD=%s\n' "$spw"
+        printf 'NE_SEED_SECADMIN_PASSWORD=%s\n' "$cpw"
+        printf 'NE_SEED_AUDITADMIN_PASSWORD=%s\n' "$apw"
+        printf 'NE_SEED_SYSADMIN_TOTP=%s\n' "$stot"
+        printf 'NE_SEED_SECADMIN_TOTP=%s\n' "$sectot"
+        printf 'NE_SEED_AUDITADMIN_TOTP=%s\n' "$atot"
+      } > "$f"
+    ) || die 3 "凭据文件写入失败：$dir"
+  fi
+  auth_credentials_assign "$jwt" "$totp_key" "$flogin" "$slogin" "$clogin" "$alogin" "$fpw" "$spw" "$cpw" "$apw" "$stot" "$sectot" "$atot"
+  AUTH_CREDENTIALS_LOADED=1
+  return 0
+}
+
+# web 已在运行时带上当前宿主端口这对源；否则空。e2e 不走这里。
+auth_allowed_origins() {
+  local port
+  svc_running web || { printf ''; return 0; }
+  port="$(web_actual_port)"
+  [[ -n "$port" ]] || { printf ''; return 0; }
+  printf 'http://localhost:%s,http://127.0.0.1:%s' "$port" "$port"
+}
+
+# 把认证与种子变量注入子进程。调用前可设 NE_SEED_MARK_FOR_INJECT（默认 dev）、
+# AUTH_REDIS_PREFIX_FOR_INJECT / AUTH_RUN_ID_FOR_INJECT（默认本 worktree）。
+auth_inject() {
+  auth_credentials_ensure
+  local mark="${NE_SEED_MARK_FOR_INJECT:-dev}"
+  local redis_prefix="${AUTH_REDIS_PREFIX_FOR_INJECT:-wt-${WT_SUFFIX}}"
+  local run_id="${AUTH_RUN_ID_FOR_INJECT:-$WT_SUFFIX}"
+  local origins="${AUTH_ALLOWED_ORIGINS_FOR_INJECT-}"
+  if [[ -z "${AUTH_ALLOWED_ORIGINS_FOR_INJECT+x}" ]]; then
+    origins="$(auth_allowed_origins)"
+  fi
+  JWT_SECRET="$JWT_SECRET_EFFECTIVE" \
+    TOTP_ENCRYPTION_KEY="$TOTP_ENCRYPTION_KEY_EFFECTIVE" \
+    NE_SEED_MARK="$mark" \
+    NE_SEED_FIELD_LOGIN="$NE_SEED_FIELD_LOGIN_EFFECTIVE" \
+    NE_SEED_SYSADMIN_LOGIN="$NE_SEED_SYSADMIN_LOGIN_EFFECTIVE" \
+    NE_SEED_SECADMIN_LOGIN="$NE_SEED_SECADMIN_LOGIN_EFFECTIVE" \
+    NE_SEED_AUDITADMIN_LOGIN="$NE_SEED_AUDITADMIN_LOGIN_EFFECTIVE" \
+    NE_SEED_FIELD_PASSWORD="$NE_SEED_FIELD_PASSWORD_EFFECTIVE" \
+    NE_SEED_SYSADMIN_PASSWORD="$NE_SEED_SYSADMIN_PASSWORD_EFFECTIVE" \
+    NE_SEED_SECADMIN_PASSWORD="$NE_SEED_SECADMIN_PASSWORD_EFFECTIVE" \
+    NE_SEED_AUDITADMIN_PASSWORD="$NE_SEED_AUDITADMIN_PASSWORD_EFFECTIVE" \
+    NE_SEED_SYSADMIN_TOTP="$NE_SEED_SYSADMIN_TOTP_EFFECTIVE" \
+    NE_SEED_SECADMIN_TOTP="$NE_SEED_SECADMIN_TOTP_EFFECTIVE" \
+    NE_SEED_AUDITADMIN_TOTP="$NE_SEED_AUDITADMIN_TOTP_EFFECTIVE" \
+    AUTH_REDIS_PREFIX="$redis_prefix" \
+    AUTH_RUN_ID="$run_id" \
+    AUTH_ALLOWED_ORIGINS="$origins" \
+    "$@"
+}
+
+# api 正在跑时按当前认证环境重建（compose restart 不重新加载环境变量）。
+refresh_api_auth_env() {
+  svc_running api || return 0
+  run_step "api 按当前认证环境重建" compose up -d --force-recreate --no-deps api
+  wait_healthy api 120
+}
+
 require_lock_file() {
   [[ -f "$IMAGES_LOCK" ]] || die 3 "镜像锁文件缺失：${IMAGES_LOCK}（devenv/images.lock 是版本唯一事实源）"
 }
@@ -241,6 +417,8 @@ compose() {
   db_credentials_ensure
   # 每 worktree 对象存储凭据（#69）：rustfs 服务端与 api/worker/tools 客户端同源注入
   storage_credentials_ensure
+  # 每 worktree 认证与种子凭据（#155）：api/tools 按规格 §19 取密钥，worker 不取两把密钥
+  auth_credentials_ensure
   # 不可变绑定（#58）：优先本次核对/构建的 image ID；未跑过新鲜度核对的命令
   # （down/ps/logs 等）回退状态文件记录；均无才兜底可变 tag（仅只读/拆栈场景）。
   local ws_image="$WS_IMAGE_EFFECTIVE"
@@ -253,7 +431,7 @@ compose() {
     DB_PASSWORD="$DB_PASSWORD_EFFECTIVE" \
     S3_ACCESS_KEY="$S3_ACCESS_KEY_EFFECTIVE" S3_SECRET_KEY="$S3_SECRET_KEY_EFFECTIVE" \
     WEB_PORT_SPEC="${WEB_PORT_SPEC:-4173}" \
-    docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" "$@"
+    auth_inject docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" "$@"
 }
 
 in_tools() { # 在工具容器内执行（每次临时容器，退出即回收）

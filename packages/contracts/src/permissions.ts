@@ -1,0 +1,28 @@
+// 权限点目录与身份契约取值（规格 §2、§10）。阶段 1 只有两个入口权限点。
+// 目录之外默认拒绝。标识稳定；中文名只用于展示。
+
+export const PERMISSIONS = [
+  {
+    id: 'admin:enter',
+    displayName: '进入管理后台',
+    portal: 'admin',
+    customRoleAllowed: false,
+  },
+  {
+    id: 'business:enter',
+    displayName: '进入一线业务',
+    portal: 'business',
+    customRoleAllowed: true,
+  },
+] as const
+
+export type PermissionId = (typeof PERMISSIONS)[number]['id']
+
+export const DATA_SCOPES = ['all', 'subtree', 'org', 'self'] as const
+export type DataScope = (typeof DATA_SCOPES)[number]
+
+export const CLEARANCES = ['routine', 'restricted', 'controlled'] as const
+export type Clearance = (typeof CLEARANCES)[number]
+
+export const CATEGORIES = ['informant', 'clue', 'parcel'] as const
+export type Category = (typeof CATEGORIES)[number]

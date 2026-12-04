@@ -579,6 +579,18 @@ cmd_down() {
 cmd_restart() {
   lock_acquire "stack-$WT_SUFFIX" 60
   run_step "栈重启" compose restart "$@"
+  local refresh=0 a
+  if [[ $# -eq 0 ]]; then
+    refresh=1
+  else
+    for a in "$@"; do
+      [[ "$a" == "api" ]] && refresh=1
+    done
+  fi
+  # compose restart 不重新加载环境。web 已在跑时，重建 api 才能带上当前合法源。
+  if (( refresh )); then
+    refresh_api_auth_env
+  fi
   final ok 0 services="${*:-all}"
 }
 
@@ -1046,6 +1058,7 @@ cmd_web() {
   if (( down )); then
     lock_acquire "stack-$WT_SUFFIX" 60  # web --down 也是栈变更（#61：复合过程整体持锁）
     compose --profile web rm -sf web
+    refresh_api_auth_env  # 去掉 localhost / 127.0.0.1 这对源
     final ok 0 action=down
     return 0
   fi
@@ -1066,6 +1079,7 @@ cmd_web() {
   local actual
   actual="$(web_actual_port)"
   [[ -n "$actual" ]] || { final failed 4 step="web 端口回读"; die 4 "web 已健康但无法回读实际宿主端口（docker port 为空）。排查：devenv ps；devenv logs web"; }
+  refresh_api_auth_env  # 返回前 api 的合法源已含 localhost 与 127.0.0.1 的当前端口
   note "web 就绪：http://localhost:${actual}（地图瓦片由浏览器自行拉取 OSM）"
   final ok 0 url="http://localhost:$actual" port="$actual"
 }
@@ -1618,7 +1632,7 @@ case "$CMD" in
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
   test:branch-cleanup)    bash "$REPO_ROOT/devenv/test/branch-cleanup-acceptance.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" && bash "$REPO_ROOT/devenv/test/host-residue-check.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" && bash "$REPO_ROOT/devenv/test/host-residue-check.test.sh" && bash "$REPO_ROOT/devenv/test/auth-distribution-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;

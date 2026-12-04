@@ -44,3 +44,86 @@ model EvidenceRecord {
 
   @@index([status])
 }
+
+// 身份模型（#155）。根组织与三员预置角色由迁移插入，触发器拒绝运行期改写。
+// 审计表只追加：迁移里的语句级触发器拒绝 UPDATE / DELETE / TRUNCATE。
+
+model Organization {
+  id           String       @id @default(uuid())
+  displayName  String
+  parentId     String?
+  parent       Organization?  @relation("OrgTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     Organization[] @relation("OrgTree")
+  enabled      Boolean      @default(true)
+  isRoot       Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  affiliations OrganizationAffiliation[]
+}
+
+model User {
+  id                 String   @id @default(uuid())
+  loginName          String   @unique
+  displayName        String
+  enabled            Boolean  @default(true)
+  passwordHash       String
+  mustChangePassword Boolean  @default(false)
+  totpSecret         String?
+  createdAt          DateTime @default(now())
+  affiliations       OrganizationAffiliation[]
+}
+
+model OrganizationAffiliation {
+  id             String       @id @default(uuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  dataScope      String
+  grants         RoleGrant[]
+
+  @@unique([userId, organizationId])
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  displayName String
+  preset      Boolean          @default(false)
+  clearance   String
+  categories  String[]         @default([])
+  enabled     Boolean          @default(true)
+  permissions RolePermission[]
+  grants      RoleGrant[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+}
+
+model RoleGrant {
+  id            String                  @id @default(uuid())
+  affiliationId String
+  affiliation   OrganizationAffiliation @relation(fields: [affiliationId], references: [id], onDelete: Restrict)
+  roleId        String
+  role          Role                    @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([affiliationId, roleId])
+}
+
+model AuditRecord {
+  id             String   @id @default(uuid())
+  occurredAt     DateTime @default(now())
+  eventType      String
+  success        Boolean
+  actorLogin     String?
+  actorDisplay   String?
+  targetLogin    String?
+  targetDisplay  String?
+  sourceNote     String?
+  beforeSnapshot Json?
+  afterSnapshot  Json?
+}

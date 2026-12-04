@@ -121,7 +121,11 @@ e2e_compose() {
     E2E_FORCE_FINDING="${E2E_FORCE_FINDING:-}" \
     E2E_CHARTER_GAPS="${E2E_CHARTER_GAPS:-}" \
     E2E_CHARTER="${E2E_CHARTER:-}" \
-    docker compose -p "$E2E_PROJECT" -f "$E2E_COMPOSE_FILE" "$@"
+    NE_SEED_MARK_FOR_INJECT=e2e \
+    AUTH_REDIS_PREFIX_FOR_INJECT="run-${E2E_RUN_ID}" \
+    AUTH_RUN_ID_FOR_INJECT="$E2E_RUN_ID" \
+    E2E_AUTH_ENTRY_MODE="${E2E_AUTH_ENTRY_MODE:-static-intranet}" \
+    auth_inject docker compose -p "$E2E_PROJECT" -f "$E2E_COMPOSE_FILE" "$@"
 }
 
 # --- per-run 服务探针（按 compose 项目标签，不走全局 PROJECT_NAME）--------------
@@ -326,6 +330,15 @@ e2e_migrate() {
       pnpm --filter @ne/api exec prisma migrate deploy
 }
 
+# 迁移之后、api 启动之前：workspace 镜像里的同一颗种子。执行器镜像不跑种子。
+e2e_seed() {
+  run_step "e2e 库种子" \
+    compose run --rm -T \
+      -e "DATABASE_URL=$(e2e_database_url)" \
+      -e NE_SEED_MARK=e2e \
+      tools pnpm --filter @ne/api run seed
+}
+
 e2e_bucket_purge() { # 只接受 e2e- 前缀；由 delete-bucket 脚本再次强制前缀规则
   compose run --rm -T tools node apps/api/dist/scripts/delete-bucket.js "$E2E_BUCKET" >&2
 }
@@ -338,6 +351,7 @@ e2e_redis_purge() { # 只删本 run 队列的 BullMQ 键空间（精确 `bull:<q
 
 # --- per-run 服务启停 ---------------------------------------------------------
 e2e_stack_start() {
+  e2e_seed
   run_step "e2e per-run 服务启动（api/worker/web）" e2e_compose up -d api worker web
   ev wait.started service="e2e-api"
   e2e_wait_healthy api 120

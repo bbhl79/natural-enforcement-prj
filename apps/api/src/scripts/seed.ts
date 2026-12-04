@@ -1,6 +1,16 @@
-// 幂等种子：固定点位 ON CONFLICT DO NOTHING（重复执行同结果）
-// 地理背景：广东省广州市（项目为广州市自然资源部门开发）
+// 开发栈与 e2e 的幂等种子（规格 §19）。没有 NE_SEED_MARK=dev|e2e 就整笔拒绝，
+// 不写用户，也不写初始化审计。登录名只从环境变量读，不回退到默认值。
+// 既有执法点仍在这颗种子里直接落库。
+import { randomUUID } from 'node:crypto'
+import { type Clearance, type DataScope, type PermissionId } from '@ne/contracts'
+import { rejectLoginName } from '../identity/login-name.js'
+import { createPasswordHasher, type PasswordHasher } from '../identity/password-hasher.js'
+import { createTotpSecretCipher, type TotpSecretCipher } from '../identity/totp-secret-cipher.js'
 import { PrismaService } from '../prisma/prisma.service.js'
+
+const DATA_SCOPE_ALL = 'all' satisfies DataScope
+const CLEARANCE_ROUTINE = 'routine' satisfies Clearance
+const BUSINESS_ENTER = 'business:enter' satisfies PermissionId
 
 const POINTS = [
   { name: '越秀公园执法点', lat: 23.136, lng: 113.265 },
@@ -10,16 +20,226 @@ const POINTS = [
   { name: '天河体育中心执法点', lat: 23.135, lng: 113.322 },
 ]
 
-async function main(): Promise<void> {
-  const db = new PrismaService()
-  for (const p of POINTS) {
-    await db.$executeRaw`
+type AccountSpec = {
+  loginEnv: string
+  passwordEnv: string
+  totpEnv: string | null
+  legacy: string
+  roleCode: string
+  displayName: string
+}
+
+const ACCOUNT_SPECS: readonly AccountSpec[] = [
+  {
+    loginEnv: 'NE_SEED_FIELD_LOGIN',
+    passwordEnv: 'NE_SEED_FIELD_PASSWORD',
+    totpEnv: null,
+    legacy: 'field',
+    roleCode: 'seed-field',
+    displayName: '种子一线',
+  },
+  {
+    loginEnv: 'NE_SEED_SYSADMIN_LOGIN',
+    passwordEnv: 'NE_SEED_SYSADMIN_PASSWORD',
+    totpEnv: 'NE_SEED_SYSADMIN_TOTP',
+    legacy: 'sysadmin',
+    roleCode: 'sysadmin',
+    displayName: '系统管理员',
+  },
+  {
+    loginEnv: 'NE_SEED_SECADMIN_LOGIN',
+    passwordEnv: 'NE_SEED_SECADMIN_PASSWORD',
+    totpEnv: 'NE_SEED_SECADMIN_TOTP',
+    legacy: 'secadmin',
+    roleCode: 'secadmin',
+    displayName: '安全管理员',
+  },
+  {
+    loginEnv: 'NE_SEED_AUDITADMIN_LOGIN',
+    passwordEnv: 'NE_SEED_AUDITADMIN_PASSWORD',
+    totpEnv: 'NE_SEED_AUDITADMIN_TOTP',
+    legacy: 'auditadmin',
+    roleCode: 'auditadmin',
+    displayName: '审计管理员',
+  },
+]
+
+type Account = {
+  login: string
+  password: string
+  totp: string | null
+  legacy: string
+  roleCode: string
+  displayName: string
+}
+
+class SeedRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SeedRefused'
+  }
+}
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]
+  if (value === undefined || value === '') {
+    throw new SeedRefused(`缺少环境变量 ${name}，种子拒绝运行`)
+  }
+  return value
+}
+
+function readAccounts(env: NodeJS.ProcessEnv): Account[] {
+  const mark = env.NE_SEED_MARK
+  if (mark !== 'dev' && mark !== 'e2e') {
+    throw new SeedRefused('NE_SEED_MARK 须为 dev 或 e2e，种子拒绝运行')
+  }
+  const accounts = ACCOUNT_SPECS.map((spec) => {
+    const login = required(env, spec.loginEnv)
+    const reason = rejectLoginName(login)
+    if (reason) throw new SeedRefused(`${spec.loginEnv} ${reason}，种子拒绝运行`)
+    const totp = spec.totpEnv === null ? null : required(env, spec.totpEnv)
+    return {
+      login,
+      password: required(env, spec.passwordEnv),
+      totp,
+      legacy: spec.legacy,
+      roleCode: spec.roleCode,
+      displayName: spec.displayName,
+    }
+  })
+  if (new Set(accounts.map((account) => account.login)).size !== accounts.length) {
+    throw new SeedRefused('四名种子登录名重复，种子拒绝运行')
+  }
+  return accounts
+}
+
+function totpKey(raw: string): Buffer {
+  if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
+    throw new SeedRefused('TOTP_ENCRYPTION_KEY 必须是 64 位十六进制')
+  }
+  return Buffer.from(raw, 'hex')
+}
+
+type SeedTx = {
+  user: PrismaService['user']
+  role: PrismaService['role']
+  organization: PrismaService['organization']
+  $executeRaw: PrismaService['$executeRaw']
+}
+
+async function insertPoints(tx: SeedTx): Promise<void> {
+  for (const point of POINTS) {
+    await tx.$executeRaw`
       INSERT INTO "EnforcementPoint" ("name", "location")
-      VALUES (${p.name}, ST_SetSRID(ST_Point(${p.lng}, ${p.lat}), 4326)::geography)
+      VALUES (${point.name}, ST_SetSRID(ST_Point(${point.lng}, ${point.lat}), 4326)::geography)
       ON CONFLICT ("name") DO NOTHING`
   }
-  await db.$disconnect()
-  console.log(JSON.stringify({ seeded: POINTS.length, mode: 'idempotent' }))
+}
+
+async function ensureSeedFieldRole(tx: SeedTx): Promise<void> {
+  const existing = await tx.role.findUnique({ where: { code: 'seed-field' } })
+  if (existing) return
+  await tx.role.create({
+    data: {
+      code: 'seed-field',
+      displayName: '种子一线',
+      preset: false,
+      clearance: CLEARANCE_ROUTINE,
+      categories: [],
+      enabled: true,
+      permissions: { create: [{ permissionId: BUSINESS_ENTER }] },
+    },
+  })
+}
+
+async function runSeed(
+  db: PrismaService,
+  env: NodeJS.ProcessEnv,
+  hasher: PasswordHasher = createPasswordHasher(),
+): Promise<void> {
+  const accounts = readAccounts(env)
+  const cipher: TotpSecretCipher = createTotpSecretCipher(totpKey(required(env, 'TOTP_ENCRYPTION_KEY')))
+  await db.$transaction(
+    async (tx) => {
+      const names = accounts.flatMap((account) => [account.login, account.legacy])
+      const rows = await tx.user.findMany({
+        where: { loginName: { in: names } },
+        select: { id: true, loginName: true },
+      })
+      const byName = new Map(rows.map((row) => [row.loginName, row]))
+      const renames: { id: string; login: string }[] = []
+      const creates: Account[] = []
+      for (const account of accounts) {
+        const current = byName.get(account.login)
+        const legacy = byName.get(account.legacy)
+        if (legacy && current && legacy.id !== current.id) {
+          throw new SeedRefused(`目标登录名已被占用：${account.legacy}，种子拒绝运行`)
+        }
+        if (legacy && !current) renames.push({ id: legacy.id, login: account.login })
+        else if (!current) creates.push(account)
+      }
+      const hashes = new Map<string, string>()
+      for (const account of creates) {
+        hashes.set(account.login, await hasher.hash(account.password))
+      }
+      await ensureSeedFieldRole(tx)
+      const roles = await tx.role.findMany({
+        where: { code: { in: accounts.map((account) => account.roleCode) } },
+        select: { id: true, code: true },
+      })
+      const roleByCode = new Map(roles.map((role) => [role.code, role.id]))
+      for (const account of creates) {
+        if (!roleByCode.has(account.roleCode)) {
+          throw new SeedRefused(`角色不存在：${account.roleCode}`)
+        }
+      }
+      const root = await tx.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+      if (!root) throw new SeedRefused('根组织不存在')
+      for (const rename of renames) {
+        await tx.user.update({ where: { id: rename.id }, data: { loginName: rename.login } })
+      }
+      for (const account of creates) {
+        const id = randomUUID()
+        const roleId = roleByCode.get(account.roleCode)
+        const passwordHash = hashes.get(account.login)
+        if (!roleId || passwordHash === undefined) throw new SeedRefused('内部错误：种子计划不完整')
+        await tx.user.create({
+          data: {
+            id,
+            loginName: account.login,
+            displayName: account.displayName,
+            enabled: true,
+            passwordHash,
+            mustChangePassword: false,
+            totpSecret:
+              account.totp === null ? null : cipher.encrypt(Buffer.from(account.totp, 'utf8'), id),
+            affiliations: {
+              create: {
+                organizationId: root.id,
+                dataScope: DATA_SCOPE_ALL,
+                grants: { create: { roleId } },
+              },
+            },
+          },
+        })
+      }
+      await insertPoints(tx)
+    },
+    { timeout: 120_000, maxWait: 10_000 },
+  )
+}
+
+async function main(): Promise<void> {
+  const db = new PrismaService()
+  try {
+    await runSeed(db, process.env)
+    console.log(JSON.stringify({ seeded: POINTS.length, mode: 'idempotent' }))
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exitCode = 1
+  } finally {
+    await db.$disconnect()
+  }
 }
 
 void main()

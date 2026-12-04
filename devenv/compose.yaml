@@ -8,29 +8,32 @@
 # 项目名不写死：devenv 按 worktree 身份注入（-p natural-enforcement-<suffix>），
 # 容器/卷/网络随之 per-worktree 独立；数据库口令同理由 devenv 注入每 worktree 随机值。
 
+# 共享运行环境。认证密钥不放这里：worker 不得持有 JWT_SECRET 与 TOTP_ENCRYPTION_KEY（规格 §19）。
+x-app-env: &app-env
+  HOME: /tmp
+  NODE_ENV: development
+  TURBO_TELEMETRY_DISABLED: "1"
+  # turbo 日志目录指到容器 tmpfs（镜像层 root 属主不可写的前科）
+  TURBO_LOG_DIR: /tmp/turbo-logs
+  # 口令经 devenv 注入（每 worktree 随机，.devenv-state/db-credentials.env 持久化）；
+  # 32 hex 口令 URI 安全，无需转义
+  DATABASE_URL: postgresql://ne:${DB_PASSWORD:?devenv 需注入 DB_PASSWORD（devenv 自动生成每 worktree 随机值）}@db:5432/natural_enforcement_dev
+  # 队列与对象存储（#69）：Redis 仅容器内网；对象存储凭据每 worktree 随机
+  # （.devenv-state/storage-credentials.env），不发布宿主端口。
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://rustfs:9000
+  S3_REGION: us-east-1
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?devenv 需注入 S3_ACCESS_KEY（每 worktree 随机，devenv 自动生成）}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?devenv 需注入 S3_SECRET_KEY（每 worktree 随机，devenv 自动生成）}
+  S3_BUCKET: ne-dev-evidence
+  EVIDENCE_QUEUE_NAME: evidence-processing
+
 x-app-base: &app-base
   image: ${WORKSPACE_IMAGE:?devenv 需注入 WORKSPACE_IMAGE（devenv build 产出）}
   working_dir: /workspace
   # 以镜像默认 root 运行：镜像内容物为 root 属主，uid 化容器对 dist/日志等全线
   # EACCES（原型 #11 实测）；dev 单机场景无安全边界损失，卷内容不回宿主。
-  environment: &app-env
-    HOME: /tmp
-    NODE_ENV: development
-    TURBO_TELEMETRY_DISABLED: "1"
-    # turbo 日志目录指到容器 tmpfs（镜像层 root 属主不可写的前科）
-    TURBO_LOG_DIR: /tmp/turbo-logs
-    # 口令经 devenv 注入（每 worktree 随机，.devenv-state/db-credentials.env 持久化）；
-    # 32 hex 口令 URI 安全，无需转义
-    DATABASE_URL: postgresql://ne:${DB_PASSWORD:?devenv 需注入 DB_PASSWORD（devenv 自动生成每 worktree 随机值）}@db:5432/natural_enforcement_dev
-    # 队列与对象存储（#69）：Redis 仅容器内网；对象存储凭据每 worktree 随机
-    # （.devenv-state/storage-credentials.env），不发布宿主端口。
-    REDIS_URL: redis://redis:6379
-    S3_ENDPOINT: http://rustfs:9000
-    S3_REGION: us-east-1
-    S3_ACCESS_KEY: ${S3_ACCESS_KEY:?devenv 需注入 S3_ACCESS_KEY（每 worktree 随机，devenv 自动生成）}
-    S3_SECRET_KEY: ${S3_SECRET_KEY:?devenv 需注入 S3_SECRET_KEY（每 worktree 随机，devenv 自动生成）}
-    S3_BUCKET: ne-dev-evidence
-    EVIDENCE_QUEUE_NAME: evidence-processing
+  environment: *app-env
   volumes:
     - turbo-cache:/workspace/.turbo
 
@@ -88,6 +91,16 @@ services:
 
   api:
     <<: *app-base
+    environment:
+      <<: *app-env
+      JWT_SECRET: ${JWT_SECRET:?devenv 需注入 JWT_SECRET（每 worktree 随机，devenv 自动生成）}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?devenv 需注入 TOTP_ENCRYPTION_KEY（每 worktree 随机，devenv 自动生成）}
+      AUTH_ENTRY_MODE: static-intranet
+      COOKIE_SECURE: "false"
+      TRUSTED_PROXIES: ""
+      AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-}
+      AUTH_REDIS_PREFIX: ${AUTH_REDIS_PREFIX:?devenv 需注入 AUTH_REDIS_PREFIX}
+      AUTH_RUN_ID: ${AUTH_RUN_ID:?devenv 需注入 AUTH_RUN_ID}
     command: ["pnpm", "--filter", "@ne/api", "start"]
     depends_on:
       db:
@@ -128,6 +141,25 @@ services:
   tools:
     <<: *app-base
     profiles: ["tools"]
+    environment:
+      <<: *app-env
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?devenv 需注入 TOTP_ENCRYPTION_KEY（每 worktree 随机，devenv 自动生成）}
+      NE_SEED_MARK: ${NE_SEED_MARK:?devenv 需注入 NE_SEED_MARK}
+      NE_SEED_FIELD_LOGIN: ${NE_SEED_FIELD_LOGIN:?devenv 需注入 NE_SEED_FIELD_LOGIN}
+      NE_SEED_SYSADMIN_LOGIN: ${NE_SEED_SYSADMIN_LOGIN:?devenv 需注入 NE_SEED_SYSADMIN_LOGIN}
+      NE_SEED_SECADMIN_LOGIN: ${NE_SEED_SECADMIN_LOGIN:?devenv 需注入 NE_SEED_SECADMIN_LOGIN}
+      NE_SEED_AUDITADMIN_LOGIN: ${NE_SEED_AUDITADMIN_LOGIN:?devenv 需注入 NE_SEED_AUDITADMIN_LOGIN}
+      NE_SEED_FIELD_PASSWORD: ${NE_SEED_FIELD_PASSWORD:?devenv 需注入 NE_SEED_FIELD_PASSWORD}
+      NE_SEED_SYSADMIN_PASSWORD: ${NE_SEED_SYSADMIN_PASSWORD:?devenv 需注入 NE_SEED_SYSADMIN_PASSWORD}
+      NE_SEED_SECADMIN_PASSWORD: ${NE_SEED_SECADMIN_PASSWORD:?devenv 需注入 NE_SEED_SECADMIN_PASSWORD}
+      NE_SEED_AUDITADMIN_PASSWORD: ${NE_SEED_AUDITADMIN_PASSWORD:?devenv 需注入 NE_SEED_AUDITADMIN_PASSWORD}
+      NE_SEED_SYSADMIN_TOTP: ${NE_SEED_SYSADMIN_TOTP:?devenv 需注入 NE_SEED_SYSADMIN_TOTP}
+      NE_SEED_SECADMIN_TOTP: ${NE_SEED_SECADMIN_TOTP:?devenv 需注入 NE_SEED_SECADMIN_TOTP}
+      NE_SEED_AUDITADMIN_TOTP: ${NE_SEED_AUDITADMIN_TOTP:?devenv 需注入 NE_SEED_AUDITADMIN_TOTP}
+      AUTH_ENTRY_MODE: static-intranet
+      COOKIE_SECURE: "false"
+      AUTH_REDIS_PREFIX: ${AUTH_REDIS_PREFIX:?devenv 需注入 AUTH_REDIS_PREFIX}
+      AUTH_RUN_ID: ${AUTH_RUN_ID:?devenv 需注入 AUTH_RUN_ID}
     command: ["true"]
 
   # 前端：vite preview 供镜像烘焙产物；api 调用经 preview proxy 走容器内网。
