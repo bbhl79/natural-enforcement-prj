@@ -55,12 +55,12 @@ export function createRefreshCoordinator(options: RefreshCoordinatorOptions): Re
 
   const run = (): Promise<RefreshOutcome> => {
     if (flight) return flight
-    let resolvePublished: (outcome: RefreshOutcome) => void = () => {}
-    const published = new Promise<RefreshOutcome>((resolve) => {
-      resolvePublished = resolve
+    let published: RefreshOutcome | null = null
+    const stop = options.channel.listen((message) => {
+      published = message
     })
-    const stop = options.channel.listen(resolvePublished)
     const execute = async (): Promise<RefreshOutcome> => {
+      if (published) return published
       const outcome = await postRefresh(options)
       options.channel.post(outcome)
       return outcome
@@ -71,14 +71,13 @@ export function createRefreshCoordinator(options: RefreshCoordinatorOptions): Re
     flight = started.then(
       (outcome) => {
         stop()
-        resolvePublished(outcome)
         return outcome
       },
       (error: unknown) => {
         stop()
         flight = null
         // 持锁标签关掉时锁被放弃，没有结果可广播。调用方重新判定，不在这里挂起。
-        if (isAbortError(error)) return run()
+        if (isAbortError(error) && !options.signal?.aborted) return run()
         throw error
       },
     )
