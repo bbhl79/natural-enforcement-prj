@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { Button } from 'antd'
+import { AUTH_ROUTES } from '@ne/contracts'
 import { LoginScreen } from './LoginScreen.js'
-import { accessToken } from './memory.js'
+import { accessToken, forgetAccessToken } from './memory.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
@@ -31,6 +33,37 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     return () => window.removeEventListener('popstate', sync)
   }, [path, signedIn])
 
+  const leave = async (path: string, body?: string): Promise<void> => {
+    const token = accessToken()
+    await (fetchImpl ?? fetch)(path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body ? { body } : {}),
+    })
+    forgetAccessToken()
+    window.history.pushState(null, '', '/login')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
   if (!signedIn) return <LoginScreen fetchImpl={fetchImpl} />
-  return <div data-testid="business-shell" />
+  return (
+    <div data-testid="business-shell">
+      <Button data-testid="change-password" htmlType="button">
+        改密
+      </Button>
+      <Button
+        data-testid="logout"
+        htmlType="button"
+        onClick={() => void leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'business' }))}
+      >
+        登出
+      </Button>
+      <Button data-testid="logout-all" htmlType="button" onClick={() => void leave(AUTH_ROUTES.logoutAll)}>
+        退出全部
+      </Button>
+    </div>
+  )
 }
