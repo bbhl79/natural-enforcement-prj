@@ -256,4 +256,23 @@ export class EnforcementPointRepo {
       },
     })
   }
+
+  async recordEvidenceDenial(input: {
+    occurredAt: Date
+    actorLogin: string
+    actorDisplay: string
+    evidenceId: string
+    reason: string
+  }): Promise<void> {
+    await this.db.auditRecord.create({
+      data: {
+        occurredAt: input.occurredAt,
+        eventType: 'evidence.denied',
+        success: false,
+        actorLogin: input.actorLogin,
+        actorDisplay: input.actorDisplay,
+        afterSnapshot: { reason: input.reason, evidenceId: input.evidenceId },
+      },
+    })
+  }
 }

@@ -198,7 +198,17 @@ describe('HTTP 契约 schema', () => {
     if (isMediaType(upload.requestBody)) {
       expect(upload.requestBody.contentType).toBe(EVIDENCE_CONTENT_TYPE)
     }
-    expect(Object.keys(upload.headers?.shape ?? {})).toEqual([ORIGINAL_NAME_HEADER, POINT_ID_HEADER])
+    expect(Object.keys(upload.headers?.shape ?? {})).toEqual([
+      ORIGINAL_NAME_HEADER,
+      POINT_ID_HEADER,
+      'x-scope-kind',
+      'x-scope-id',
+      'x-org-id',
+    ])
+    expect(upload.bearer).toBe(true)
+    expect(upload.headers?.safeParse({ 'x-scope-kind': 'taskforce', 'x-scope-id': 'a', 'x-org-id': 'b' }).success).toBe(
+      false,
+    )
 
     const download = EVIDENCE_ENDPOINTS[2]!
     const response = download.responses[200]

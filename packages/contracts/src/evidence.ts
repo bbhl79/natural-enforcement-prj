@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
 import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
+import { PointScopeKindSchema } from './enforcement-point.js'
 
 export const EVIDENCE_ROUTES = {
   base: '/evidence',
@@ -17,6 +18,9 @@ export const EVIDENCE_ROUTES = {
 
 export const ORIGINAL_NAME_HEADER = 'x-original-name'
 export const POINT_ID_HEADER = 'x-point-id'
+export const SCOPE_KIND_HEADER = 'x-scope-kind'
+export const SCOPE_ID_HEADER = 'x-scope-id'
+export const ORG_ID_HEADER = 'x-org-id'
 export const EVIDENCE_CONTENT_TYPE = 'application/octet-stream'
 
 /** 解码后展示名的最大码点数（不是 UTF-16 单元数——emoji 按字符计） */
@@ -158,10 +162,14 @@ export const OriginalNameHeaderSchema = z
 /** 关联点位 id：header 一律以字符串到达；运行时再解析为 int 并校验存在性 */
 export const PointIdHeaderSchema = z.string().regex(/^[1-9][0-9]{0,9}$/, '点位 id 必须是正整数')
 
+/** 创建证据的作用域与所属组织。取值与点位 JSON 相同，阶段 2 只有组织归属。 */
 export const EvidenceUploadHeadersSchema = z
   .object({
     [ORIGINAL_NAME_HEADER]: OriginalNameHeaderSchema,
     [POINT_ID_HEADER]: PointIdHeaderSchema.optional(),
+    [SCOPE_KIND_HEADER]: PointScopeKindSchema,
+    [SCOPE_ID_HEADER]: z.string().min(1),
+    [ORG_ID_HEADER]: z.string().min(1),
   })
   .strict()
 
@@ -204,11 +212,14 @@ export const EVIDENCE_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'post',
     path: EVIDENCE_ROUTES.base,
+    bearer: true,
     requestBody: EvidenceFileMediaContract,
     headers: EvidenceUploadHeadersSchema,
     responses: {
       201: EvidenceRecordDtoSchema,
       400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       413: HttpErrorSchema,
       415: HttpErrorSchema,
       503: HttpErrorSchema,
@@ -217,19 +228,25 @@ export const EVIDENCE_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'get',
     path: EVIDENCE_ROUTES.detail,
+    bearer: true,
     pathParams: EvidenceIdParamsSchema,
     responses: {
       200: EvidenceRecordDtoSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       404: HttpErrorSchema,
     },
   },
   {
     method: 'get',
     path: EVIDENCE_ROUTES.content,
+    bearer: true,
     pathParams: EvidenceIdParamsSchema,
     responseHeaders: { 200: EvidenceContentResponseHeadersSchema },
     responses: {
       200: EvidenceFileMediaContract,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       404: HttpErrorSchema,
       503: HttpErrorSchema,
     },

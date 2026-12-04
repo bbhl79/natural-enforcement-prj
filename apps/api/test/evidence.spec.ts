@@ -4,7 +4,7 @@
 //
 // worker 在测试进程内以独立 Nest 上下文启动（与生产同一 WorkerModule），并使用
 // 随机队列名隔离——运行中的 compose worker 不会消费本测试任务（#70 键空间隔离预演）。
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { INestApplication, INestApplicationContext } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
@@ -20,10 +20,13 @@ import {
   ValidationErrorSchema,
   type EvidenceRecordDto,
 } from '@ne/contracts'
+import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createApp } from '../src/bootstrap.js'
+import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { fieldScope, type FieldScope } from './field-session.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
+import { PrismaService } from '../src/prisma/prisma.service.js'
 import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../src/queue/evidence-queue.constants.js'
 import { StorageService } from '../src/storage/storage.service.js'
 import { WorkerModule } from '../src/worker/worker.module.js'
@@ -73,21 +76,38 @@ afterAll(async () => {
 })
 
 async function jfetch(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`${ctx.baseUrl}${path}`, init)
+  const scope = ctx.scope
+  if (!scope) throw new Error('种子一线会话还没有建立')
+  const headers = new Headers(init?.headers)
+  if (!headers.has('authorization')) headers.set('authorization', `Bearer ${scope.token}`)
+  return fetch(`${ctx.baseUrl}${path}`, { ...init, headers })
 }
 
 interface UploadOptions {
   readonly pointId?: number | string
   readonly contentType?: string
   readonly wireName?: string
+  readonly scope?: boolean
+}
+
+function scopeHeaders(scope: FieldScope): Record<string, string> {
+  return {
+    'x-scope-kind': scope.scopeKind,
+    'x-scope-id': scope.scopeId,
+    'x-org-id': scope.orgId,
+    authorization: `Bearer ${scope.token}`,
+  }
 }
 
 async function uploadRaw(
   bytes: Uint8Array,
   opts: UploadOptions & { readonly wireName?: string },
 ): Promise<Response> {
+  const scope = ctx.scope
+  if (!scope) throw new Error('种子一线会话还没有建立')
   const headers: Record<string, string> = {
     'content-type': opts.contentType ?? EVIDENCE_CONTENT_TYPE,
+    ...(opts.scope === false ? {} : scopeHeaders(scope)),
   }
   if (opts.wireName !== undefined) headers[ORIGINAL_NAME_HEADER] = opts.wireName
   if (opts.pointId !== undefined) headers[POINT_ID_HEADER] = String(opts.pointId)
@@ -122,6 +142,104 @@ async function waitForTerminal(id: string, timeoutMs = 30_000): Promise<Evidence
 
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
+}
+
+const TEMP_PASSWORD = 'Temp-Passw0rd!'
+
+async function adminAccessToken(
+  baseUrl: string,
+  clock: { now(): number; advance(ms: number): void },
+): Promise<string> {
+  const loginName = process.env.NE_SEED_SYSADMIN_LOGIN
+  const password = process.env.NE_SEED_SYSADMIN_PASSWORD
+  const secret = process.env.NE_SEED_SYSADMIN_TOTP
+  if (!loginName || !password || !secret) throw new Error('缺少种子系统管理员登录环境变量')
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const login = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName, password, portal: 'admin' }),
+    })
+    expect(login.status).toBe(200)
+    const step = (await login.json()) as { stepToken?: string }
+    const second = await fetch(`${baseUrl}/auth/login/second-factor`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        stepToken: step.stepToken,
+        totp: totpCode(Buffer.from(secret, 'utf8'), totpStep(clock.now())),
+      }),
+    })
+    if (second.status === 200) {
+      const body = (await second.json()) as { accessToken?: string }
+      expect(typeof body.accessToken).toBe('string')
+      return body.accessToken!
+    }
+    clock.advance(30_000)
+  }
+  throw new Error('管理会话没有建立')
+}
+
+async function caller(spec: {
+  dataScope?: 'all' | 'subtree' | 'org' | 'self'
+  organizationId?: string
+  permissions?: readonly string[]
+}): Promise<{ id: string; loginName: string; scopeId: string; orgId: string; token: string }> {
+  const db = ctx.app!.get(PrismaService)
+  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+  if (!root) throw new Error('根组织不存在')
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const user = await db.user.create({
+    data: {
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(TEMP_PASSWORD),
+      mustChangePassword: false,
+      affiliations: {
+        create: {
+          organizationId: spec.organizationId ?? root.id,
+          dataScope: spec.dataScope ?? 'all',
+          grants: {
+            create: {
+              role: {
+                create: {
+                  code: `t164-${loginName}`,
+                  displayName: `临时${loginName}`,
+                  preset: false,
+                  clearance: 'routine',
+                  categories: [],
+                  enabled: true,
+                  permissions: {
+                    create: (spec.permissions ?? ['business:enter', 'evidence:create', 'evidence:read']).map(
+                      (permissionId) => ({ permissionId }),
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    include: { affiliations: true },
+  })
+  const affiliation = user.affiliations[0]
+  if (!affiliation) throw new Error('临时用户没有归属')
+  const login = await fetch(`${ctx.baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName, password: TEMP_PASSWORD, portal: 'business' }),
+  })
+  expect(login.status).toBe(200)
+  const body = (await login.json()) as { accessToken?: string }
+  return {
+    id: user.id,
+    loginName,
+    scopeId: affiliation.id,
+    orgId: affiliation.organizationId,
+    token: body.accessToken!,
+  }
 }
 
 function assertNoInternalAddresses(text: string): void {
@@ -302,6 +420,314 @@ describe('恶意文件名 / 解码失败 / 长度限制', () => {
   })
 })
 
+describe('创建证据写明作用域', () => {
+  it('三个作用域头在请求头里，正文仍是原始字节；创建人是当前用户，所属组织是写明的组织', async () => {
+    const scope = ctx.scope
+    if (!scope) throw new Error('种子一线会话还没有建立')
+    const payload = new Uint8Array([9, 8, 7])
+    const uploaded = await jfetch(EVIDENCE_ROUTES.base, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`scope-${runId}.bin`),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': scope.scopeId,
+        'x-org-id': scope.orgId,
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: payload,
+    })
+    expect(uploaded.status).toBe(201)
+    const record = await parseRecord(uploaded)
+    expect(record.pointId).toBeNull()
+    const row = await ctx.app!.get(EvidenceRepo).findById(record.id)
+    const user = await ctx.app!.get(PrismaService).user.findUnique({
+      where: { loginName: process.env.NE_SEED_FIELD_LOGIN },
+      select: { id: true },
+    })
+    expect(row).toMatchObject({
+      organizationId: scope.orgId,
+      createdById: user?.id,
+      clearance: 'routine',
+      categories: [],
+    })
+
+    const rejected = await jfetch(EVIDENCE_ROUTES.base, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`taskforce-${runId}.bin`),
+        'x-scope-kind': 'taskforce',
+        'x-scope-id': scope.scopeId,
+        'x-org-id': scope.orgId,
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: payload,
+    })
+    expect(rejected.status).toBe(400)
+  })
+})
+
+describe('把证据挂到另一组织的点位', () => {
+  it('同一角色既能创建证据又能读取点位时，所属组织可以不同；少一条就失败', async () => {
+    const home = await caller({ permissions: ['business:enter', 'evidence:create', 'point:create', 'point:read'] })
+    const db = ctx.app!.get(PrismaService)
+    const other = await db.organization.create({
+      data: { displayName: `${PREFIX}other`, parentId: home.orgId, enabled: true },
+      select: { id: true },
+    })
+    const point = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${home.token}` },
+      body: JSON.stringify({
+        name: `${PREFIX}cross`,
+        lat: 23.2,
+        lng: 113.33,
+        scopeKind: 'orgAffiliation',
+        scopeId: home.scopeId,
+        orgId: other.id,
+      }),
+    })
+    expect(point.status).toBe(201)
+    const { id: pointId } = (await point.json()) as { id: number }
+
+    const attached = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`cross-${runId}.bin`),
+        [POINT_ID_HEADER]: String(pointId),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': home.scopeId,
+        'x-org-id': home.orgId,
+        authorization: `Bearer ${home.token}`,
+      },
+      body: new Uint8Array([1, 2]),
+    })
+    expect(attached.status).toBe(201)
+    const record = await parseRecord(attached)
+    expect(record.pointId).toBe(pointId)
+    const row = await ctx.app!.get(EvidenceRepo).findById(record.id)
+    expect(row).toMatchObject({ organizationId: home.orgId, pointId })
+
+    const cannotRead = await caller({
+      organizationId: home.orgId,
+      dataScope: 'org',
+      permissions: ['business:enter', 'evidence:create', 'point:read'],
+    })
+    const started = new Date()
+    const hidden = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`hidden-${runId}.bin`),
+        [POINT_ID_HEADER]: String(pointId),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': cannotRead.scopeId,
+        'x-org-id': home.orgId,
+        authorization: `Bearer ${cannotRead.token}`,
+      },
+      body: new Uint8Array([3]),
+    })
+    const missingPoint = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`absent-${runId}.bin`),
+        [POINT_ID_HEADER]: '2147483646',
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': cannotRead.scopeId,
+        'x-org-id': home.orgId,
+        authorization: `Bearer ${cannotRead.token}`,
+      },
+      body: new Uint8Array([4]),
+    })
+    expect(hidden.status).toBe(404)
+    expect(await hidden.json()).toEqual(await missingPoint.json())
+    const audits = await db.auditRecord.findMany({
+      where: { actorLogin: cannotRead.loginName, eventType: 'point.denied', occurredAt: { gte: started } },
+    })
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({ success: false, afterSnapshot: { reason: 'scope', pointId } })
+
+    const cannotCreate = await caller({
+      organizationId: home.orgId,
+      permissions: ['business:enter', 'point:read'],
+    })
+    const forbidden = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`forbid-${runId}.bin`),
+        [POINT_ID_HEADER]: String(pointId),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': cannotCreate.scopeId,
+        'x-org-id': home.orgId,
+        authorization: `Bearer ${cannotCreate.token}`,
+      },
+      body: new Uint8Array([5]),
+    })
+    expect(forbidden.status).toBe(403)
+  })
+})
+
+describe('读取证据和证据内容', () => {
+  it('范围或标记不符时详情和内容都与没有这条记录相同，审计记下真实原因；没有查看权是 403', async () => {
+    const owner = await caller({ permissions: ['business:enter', 'evidence:create', 'evidence:read'] })
+    const uploaded = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`read-${runId}.bin`),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': owner.scopeId,
+        'x-org-id': owner.orgId,
+        authorization: `Bearer ${owner.token}`,
+      },
+      body: new Uint8Array([6, 6]),
+    })
+    expect(uploaded.status).toBe(201)
+    const record = await parseRecord(uploaded)
+    const db = ctx.app!.get(PrismaService)
+    await db.evidenceRecord.update({
+      where: { id: record.id },
+      data: { clearance: 'restricted', categories: [] },
+    })
+
+    const reader = await caller({ permissions: ['business:enter', 'evidence:read'] })
+    const started = new Date()
+    const hidden = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${record.id}`, {
+      headers: { authorization: `Bearer ${reader.token}` },
+    })
+    const missing = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${randomUUID()}`, {
+      headers: { authorization: `Bearer ${reader.token}` },
+    })
+    expect(hidden.status).toBe(404)
+    expect(await hidden.json()).toEqual(await missing.json())
+    const hiddenBytes = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${record.id}/content`, {
+      headers: { authorization: `Bearer ${reader.token}` },
+    })
+    const missingBytes = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${randomUUID()}/content`, {
+      headers: { authorization: `Bearer ${reader.token}` },
+    })
+    expect(hiddenBytes.status).toBe(404)
+    expect(await hiddenBytes.json()).toEqual(await missingBytes.json())
+    const audits = await db.auditRecord.findMany({
+      where: { actorLogin: reader.loginName, eventType: 'evidence.denied', occurredAt: { gte: started } },
+    })
+    expect(audits).toHaveLength(2)
+    expect(audits.every((row) => {
+      const snapshot = row.afterSnapshot as { reason?: string; evidenceId?: string }
+      return row.success === false && snapshot.reason === 'mark' && snapshot.evidenceId === record.id
+    })).toBe(true)
+
+    const none = await caller({ permissions: ['business:enter'] })
+    const forbidden = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${record.id}`, {
+      headers: { authorization: `Bearer ${none.token}` },
+    })
+    expect(forbidden.status).toBe(403)
+    const forbiddenBytes = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${record.id}/content`, {
+      headers: { authorization: `Bearer ${none.token}` },
+    })
+    expect(forbiddenBytes.status).toBe(403)
+
+    const self = await caller({ dataScope: 'self', permissions: ['business:enter', 'evidence:read'] })
+    await db.evidenceRecord.update({
+      where: { id: record.id },
+      data: { clearance: 'routine', createdById: null, organizationId: self.orgId },
+    })
+    const legacy = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${record.id}`, {
+      headers: { authorization: `Bearer ${self.token}` },
+    })
+    const absent = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/${randomUUID()}`, {
+      headers: { authorization: `Bearer ${self.token}` },
+    })
+    expect(legacy.status).toBe(404)
+    expect(await legacy.json()).toEqual(await absent.json())
+  })
+
+  it('证据内容不带 Authorization 时失败，查询串里的访问令牌也不算', async () => {
+    const owner = await caller({ permissions: ['business:enter', 'evidence:create', 'evidence:read'] })
+    const uploaded = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`token-${runId}.bin`),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': owner.scopeId,
+        'x-org-id': owner.orgId,
+        authorization: `Bearer ${owner.token}`,
+      },
+      body: new Uint8Array([7]),
+    })
+    expect(uploaded.status).toBe(201)
+    const record = await parseRecord(uploaded)
+    const bare = await fetch(`${ctx.baseUrl}${record.contentPath}`)
+    expect(bare.status).toBe(401)
+    const queried = await fetch(`${ctx.baseUrl}${record.contentPath}?accessToken=${encodeURIComponent(owner.token)}`)
+    expect(queried.status).toBe(401)
+    const headed = await fetch(`${ctx.baseUrl}${record.contentPath}`, {
+      headers: { authorization: `Bearer ${owner.token}` },
+    })
+    expect(headed.status).toBe(200)
+  })
+})
+
+describe('真实证据路由不接受别的凭证', () => {
+  it('步骤凭证和管理会话都被拒绝，名义上关掉鉴权也仍然要业务会话', async () => {
+    const user = await caller({ permissions: ['business:enter'] })
+    const db = ctx.app!.get(PrismaService)
+    await db.user.update({ where: { id: user.id }, data: { mustChangePassword: true } })
+    const stepped = await fetch(`${ctx.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName: user.loginName, password: TEMP_PASSWORD, portal: 'business' }),
+    })
+    expect(stepped.status).toBe(200)
+    const step = (await stepped.json()) as { stepToken?: string; accessToken?: string }
+    expect(step.accessToken).toBeUndefined()
+    const asStep = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}/missing`, {
+      headers: { authorization: `Bearer ${step.stepToken}` },
+    })
+    expect(asStep.status).toBe(401)
+
+    const clock = {
+      epoch: Date.now(),
+      now() {
+        return this.epoch
+      },
+      advance(ms: number) {
+        this.epoch += ms
+      },
+    }
+    const clocked = await createApp({ logger: false, clock })
+    try {
+      await clocked.listen(0)
+      const adminBase = await clocked.getUrl()
+      const adminSession = await adminAccessToken(adminBase, clock)
+      const asAdmin = await fetch(`${adminBase}${EVIDENCE_ROUTES.base}/missing`, {
+        headers: { authorization: `Bearer ${adminSession}` },
+      })
+      expect(asAdmin.status).toBe(403)
+    } finally {
+      await clocked.close()
+    }
+
+    const previous = process.env.NE_DISABLE_AUTH
+    process.env.NE_DISABLE_AUTH = '1'
+    const opened = await createApp({ logger: false })
+    try {
+      await opened.listen(0)
+      const anonymous = await fetch(`${await opened.getUrl()}${EVIDENCE_ROUTES.base}/missing`)
+      expect(anonymous.status).toBe(401)
+    } finally {
+      if (previous === undefined) delete process.env.NE_DISABLE_AUTH
+      else process.env.NE_DISABLE_AUTH = previous
+      await opened.close()
+    }
+  })
+})
+
 describe('请求媒体类型 / 体积 / 关联点位', () => {
   it('非 octet-stream 上传 → 415 + HttpError 契约', async () => {
     const res = await jfetch(EVIDENCE_ROUTES.base, {
@@ -323,7 +749,7 @@ describe('请求媒体类型 / 体积 / 关联点位', () => {
     expect(HttpErrorSchema.parse(await tooLarge.json()).message).toContain('上限')
   }, 30_000)
 
-  it('关联已存在点位 → 201 且 pointId 回读；不存在/非法点位 → 400', async () => {
+  it('关联已存在点位 → 201 且 pointId 回读；不存在的点位与读不到相同，非法点位 → 400', async () => {
     const scope = ctx.scope
     if (!scope) throw new Error('种子一线会话还没有建立')
     const pointRes = await jfetch('/enforcement-points', {
@@ -353,8 +779,8 @@ describe('请求媒体类型 / 体积 / 关联点位', () => {
     const missing = await uploadName('missing-point.bin', new Uint8Array([1]), {
       pointId: 2_147_483_647,
     })
-    expect(missing.status).toBe(400)
-    expect(ValidationErrorSchema.parse(await missing.json()).issues?.[0]?.path).toBe(POINT_ID_HEADER)
+    expect(missing.status).toBe(404)
+    expect(HttpErrorSchema.parse(await missing.json()).message).toBe('执法点位不存在')
 
     const malformed = await uploadRaw(new Uint8Array([1]), {
       wireName: encodeOriginalName('bad-point.bin'),

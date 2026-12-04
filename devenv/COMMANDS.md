@@ -698,9 +698,9 @@ compose 健康检查读 Redis 心跳（证明已进入消费循环），不发�
 
 | 端点 | 请求 | 响应 |
 |---|---|---|
-| `POST /evidence` | `application/octet-stream` 原始字节；`x-original-name: encodeURIComponent(name)`（必需）；`x-point-id` 正整数（可选） | 201 `EvidenceRecordDto`（pending）；400/413/415/503 |
-| `GET /evidence/:id` | 路径参数 `id` | 200 `EvidenceRecordDto`；404 |
-| `GET /evidence/:id/content` | 路径参数 `id` | 200 `application/octet-stream`（同源字节，`Content-Disposition` RFC 5987）；404/503 |
+| `POST /evidence` | `Authorization: Bearer`；`application/octet-stream` 原始字节；`x-original-name: encodeURIComponent(name)`（必需）；`x-point-id` 正整数（可选）；`x-scope-kind`（只接受 `orgAffiliation`）、`x-scope-id`、`x-org-id`（必需） | 201 `EvidenceRecordDto`（pending）；400/401/403/413/415/503；挂接时点位不存在或范围/标记不符为 404 |
+| `GET /evidence/:id` | `Authorization: Bearer`；路径参数 `id` | 200 `EvidenceRecordDto`；401/403；404（不存在，或范围/标记不符） |
+| `GET /evidence/:id/content` | `Authorization: Bearer`（查询串里的令牌不算）；路径参数 `id` | 200 `application/octet-stream`（同源字节，`Content-Disposition` RFC 5987）；401/403；404/503 |
 
 - 上传上限 10 MiB（`MAX_EVIDENCE_BYTES`；body parser 上限 +1 字节用于应用层返回契约
   声明的 413）。文件名解码失败、wire 超长（>4096）、解码后超 200 码点、路径分隔符/

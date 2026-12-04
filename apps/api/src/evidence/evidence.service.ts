@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,15 +11,40 @@ import {
 } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import {
+  CATEGORIES,
+  CLEARANCES,
+  DATA_SCOPES,
   decodeOriginalName,
   EVIDENCE_CONTENT_TYPE,
+  EvidenceUploadHeadersSchema,
   evidenceContentPath,
   MAX_EVIDENCE_BYTES,
+  ORG_ID_HEADER,
   ORIGINAL_NAME_HEADER,
+  PERMISSIONS,
   POINT_ID_HEADER,
   PointIdHeaderSchema,
+  SCOPE_ID_HEADER,
+  SCOPE_KIND_HEADER,
+  type Category,
+  type Clearance,
+  type DataScope,
   type EvidenceRecordDto,
+  type PermissionId,
+  type SecurityMark,
 } from '@ne/contracts'
+import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
+import { CLOCK, type Clock } from '../auth/clock.js'
+import {
+  decidePointAllowance,
+  type AllowanceAffiliation,
+  type AllowanceReason,
+  type AllowanceRole,
+} from '../enforcement-point/allowance.js'
+import {
+  EnforcementPointRepo,
+  type PointAffiliationRow,
+} from '../enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo, type EvidenceRecordRow } from './evidence.repo.js'
 import { EvidenceQueueService } from '../queue/evidence-queue.service.js'
 import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../queue/evidence-queue.constants.js'
@@ -27,6 +54,9 @@ import { buildEvidenceObjectKey } from '../storage/keys.js'
 interface UploadInput {
   readonly originalName: string | undefined
   readonly pointId: string | undefined
+  readonly scopeKind: string | undefined
+  readonly scopeId: string | undefined
+  readonly orgId: string | undefined
   readonly contentType: string | undefined
   readonly body: unknown
 }
@@ -43,15 +73,19 @@ export class EvidenceService {
 
   constructor(
     private readonly repo: EvidenceRepo,
+    private readonly points: EnforcementPointRepo,
     private readonly storage: StorageService,
     private readonly queue: EvidenceQueueService,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
   ) {}
 
   /**
    * 同源上传：原始字节 → 对象存储 → 记录 pending → 入队。
    * 文件名只落展示字段；对象键只由服务端生成的 id 构成。
+   * 创建人只取当前会话。作用域只用请求头里点名的那一条归属。
    */
-  async upload(input: UploadInput): Promise<EvidenceRecordDto> {
+  async upload(userId: string, input: UploadInput): Promise<EvidenceRecordDto> {
     if (!isOctetStream(input.contentType)) {
       throw new UnsupportedMediaTypeException(`证据上传必须使用 ${EVIDENCE_CONTENT_TYPE}`)
     }
@@ -62,6 +96,24 @@ export class EvidenceService {
         { path: ORIGINAL_NAME_HEADER, code: name.reason, message: name.message },
       ])
     }
+
+    const scope = EvidenceUploadHeadersSchema.pick({
+      [SCOPE_KIND_HEADER]: true,
+      [SCOPE_ID_HEADER]: true,
+      [ORG_ID_HEADER]: true,
+    }).safeParse({
+      [SCOPE_KIND_HEADER]: input.scopeKind,
+      [SCOPE_ID_HEADER]: input.scopeId,
+      [ORG_ID_HEADER]: input.orgId,
+    })
+    if (!scope.success) {
+      throw validationError('作用域或所属组织不合契约', scope.error.issues.map((issue) => ({
+        path: issue.path.join('.') || SCOPE_KIND_HEADER,
+        code: issue.code,
+        message: issue.message,
+      })))
+    }
+    const placement = await this.place(userId, scope.data[SCOPE_ID_HEADER], scope.data[ORG_ID_HEADER])
 
     let pointId: number | null = null
     if (input.pointId !== undefined) {
@@ -77,11 +129,7 @@ export class EvidenceService {
           { path: POINT_ID_HEADER, code: 'invalid_point_id', message: '点位 id 超出范围' },
         ])
       }
-      if (!(await this.repo.pointExists(pointId))) {
-        throw validationError('关联点位不存在', [
-          { path: POINT_ID_HEADER, code: 'point_not_found', message: `点位 ${pointId} 不存在` },
-        ])
-      }
+      await this.requireReadablePoint(userId, placement.affiliation, placement.parents, pointId)
     }
 
     const bytes = toBytes(input.body)
@@ -111,6 +159,8 @@ export class EvidenceService {
       row = await this.repo.create({
         id,
         pointId,
+        organizationId: placement.organizationId,
+        createdById: userId,
         bucket: this.storage.bucket,
         objectKey,
         originalName: name.name,
@@ -134,16 +184,16 @@ export class EvidenceService {
     return toDto(row)
   }
 
-  async getRecord(id: string): Promise<EvidenceRecordDto> {
-    return toDto(await this.fetchRaw(id))
+  async getRecord(userId: string, id: string): Promise<EvidenceRecordDto> {
+    return toDto(await this.fetchReadable(userId, id))
   }
 
-  async getContent(id: string): Promise<{
+  async getContent(userId: string, id: string): Promise<{
     readonly bytes: Uint8Array
     readonly contentType: string
     readonly originalName: string
   }> {
-    const row = await this.fetchRaw(id)
+    const row = await this.fetchReadable(userId, id)
     try {
       return {
         bytes: await this.storage.get(row.objectKey),
@@ -156,11 +206,206 @@ export class EvidenceService {
     }
   }
 
-  private async fetchRaw(id: string): Promise<EvidenceRecordRow> {
+  private async fetchReadable(userId: string, id: string): Promise<EvidenceRecordRow> {
+    const { affiliations, parents } = await this.access(userId)
+    if (!hasPermission(affiliations, 'evidence:read')) throw new ForbiddenException('没有这个权限')
     const row = await this.repo.findById(id)
-    if (!row) throw new NotFoundException(`证据记录不存在：${id}`)
+    if (!row) throw new NotFoundException('证据记录不存在')
+    const org = await this.points.organizationOf(row.organizationId)
+    const decision = decidePointAllowance(
+      affiliations,
+      {
+        orgId: row.organizationId,
+        createdBy: row.createdById,
+        mark: toMark(row.clearance, row.categories),
+        orgEnabled: org?.enabled ?? false,
+      },
+      'evidence:read',
+      userId,
+      parents,
+    )
+    if (!decision.allowed) {
+      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      await this.recordHiddenEvidence(userId, id, decision.reason)
+      throw new NotFoundException('证据记录不存在')
+    }
     return row
   }
+
+  /** 所属组织必须是这条归属碰得到的启用常设组织。标记保持常规。 */
+  private async place(
+    userId: string,
+    scopeId: string,
+    orgId: string,
+  ): Promise<{
+    organizationId: string
+    affiliation: AllowanceAffiliation
+    parents: Map<string, string | null>
+  }> {
+    const { affiliations, parents } = await this.access(userId)
+    const named = affiliations.find((item) => item.id === scopeId)
+    const org = named ? await this.points.organizationOf(orgId) : null
+    if (!named || !org) throw new ForbiddenException('不能建立证据')
+    const decision = decidePointAllowance(
+      [named],
+      {
+        orgId: org.id,
+        createdBy: userId,
+        mark: { clearance: 'routine', categories: [] },
+        orgEnabled: org.enabled,
+      },
+      'evidence:create',
+      userId,
+      parents,
+    )
+    if (!decision.allowed) throw new ForbiddenException('不能建立证据')
+    return { organizationId: org.id, affiliation: named, parents }
+  }
+
+  /** 挂接不另设权限点：同一条归属还要按 point:read 碰得到目标点位。 */
+  private async requireReadablePoint(
+    userId: string,
+    affiliation: AllowanceAffiliation,
+    parents: Map<string, string | null>,
+    pointId: number,
+  ): Promise<void> {
+    const point = await this.points.findById(pointId)
+    if (!point) throw new NotFoundException('执法点位不存在')
+    const decision = decidePointAllowance(
+      [affiliation],
+      {
+        orgId: point.organizationId,
+        createdBy: point.createdById,
+        mark: toMark(point.clearance, point.categories),
+        orgEnabled: point.organizationEnabled,
+      },
+      'point:read',
+      userId,
+      parents,
+    )
+    if (decision.allowed) return
+    if (decision.reason === 'permission') throw new ForbiddenException('不能建立证据')
+    await this.recordHiddenPoint(userId, pointId, decision.reason)
+    throw new NotFoundException('执法点位不存在')
+  }
+
+  private async recordHiddenEvidence(userId: string, evidenceId: string, reason: AllowanceReason): Promise<void> {
+    try {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      const actor = await this.points.actorOf(userId)
+      if (!actor) return
+      await this.points.recordEvidenceDenial({
+        occurredAt: new Date(this.clock.now()),
+        actorLogin: actor.loginName,
+        actorDisplay: actor.displayName,
+        evidenceId,
+        reason,
+      })
+    } catch (error) {
+      this.logger.error(`evidence.denied 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  private async recordHiddenPoint(userId: string, pointId: number, reason: AllowanceReason): Promise<void> {
+    try {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      const actor = await this.points.actorOf(userId)
+      if (!actor) return
+      await this.points.recordDenial({
+        occurredAt: new Date(this.clock.now()),
+        actorLogin: actor.loginName,
+        actorDisplay: actor.displayName,
+        pointId,
+        reason,
+      })
+    } catch (error) {
+      this.logger.error(`point.denied 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  private async access(userId: string): Promise<{
+    affiliations: AllowanceAffiliation[]
+    parents: Map<string, string | null>
+  }> {
+    const [rows, parents] = await Promise.all([
+      this.points.affiliationsFor(userId),
+      this.points.parentMap(),
+    ])
+    const affiliations: AllowanceAffiliation[] = []
+    for (const row of rows) {
+      const affiliation = toAffiliation(row, userId)
+      if (affiliation) affiliations.push(affiliation)
+    }
+    return { affiliations, parents }
+  }
+}
+
+function toAffiliation(row: PointAffiliationRow, userId: string): AllowanceAffiliation | undefined {
+  if (!isDataScope(row.dataScope)) return undefined
+  const roles: AllowanceRole[] = []
+  for (const role of row.roles) {
+    if (!isClearance(role.clearance)) continue
+    const categories: Category[] = []
+    let categoriesOk = true
+    for (const category of role.categories) {
+      if (!isCategory(category)) {
+        categoriesOk = false
+        break
+      }
+      categories.push(category)
+    }
+    if (!categoriesOk) continue
+    const permissions: PermissionId[] = []
+    for (const permission of role.permissions) {
+      if (isPermission(permission)) permissions.push(permission)
+    }
+    roles.push({
+      id: role.id,
+      enabled: role.enabled,
+      permissions,
+      clearance: role.clearance,
+      categories,
+    })
+  }
+  return {
+    id: row.id,
+    enabled: row.organizationEnabled,
+    organizationId: row.organizationId,
+    dataScope: row.dataScope,
+    userId,
+    roles,
+  }
+}
+
+function hasPermission(affiliations: readonly AllowanceAffiliation[], permission: PermissionId): boolean {
+  return affiliations.some(
+    (affiliation) =>
+      affiliation.enabled &&
+      affiliation.roles.some((role) => role.enabled && role.permissions.includes(permission)),
+  )
+}
+
+function isDataScope(value: string): value is DataScope {
+  return (DATA_SCOPES as readonly string[]).includes(value)
+}
+
+function isPermission(value: string): value is PermissionId {
+  return PERMISSIONS.some((item) => item.id === value)
+}
+
+function isClearance(value: string): value is Clearance {
+  return (CLEARANCES as readonly string[]).includes(value)
+}
+
+function isCategory(value: string): value is Category {
+  return (CATEGORIES as readonly string[]).includes(value)
+}
+
+function toMark(clearance: string, categories: readonly string[]): SecurityMark {
+  if (!isClearance(clearance) || !categories.every(isCategory)) {
+    throw new Error('点位安全标记无法识别')
+  }
+  return { clearance, categories: [...categories] }
 }
 
 function isOctetStream(contentType: string | undefined): boolean {

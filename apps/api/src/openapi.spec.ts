@@ -156,6 +156,11 @@ describe('OpenAPI 文件证据端点（#69：非 JSON 媒体类型 / header / pa
       schema: expectedOpenApiSchema(EvidenceUploadHeadersSchema.shape[ORIGINAL_NAME_HEADER]!, 'input'),
     })
     expect(byName[POINT_ID_HEADER]).toMatchObject({ in: 'header', required: false })
+    expect(byName['x-scope-kind']).toMatchObject({ in: 'header', required: true })
+    expect(byName['x-scope-id']).toMatchObject({ in: 'header', required: true })
+    expect(byName['x-org-id']).toMatchObject({ in: 'header', required: true })
+    const security = (op!.security ?? []) as Array<Record<string, unknown>>
+    expect(security.some((item) => Object.keys(item).includes('bearer'))).toBe(true)
   })
 
   it('GET /evidence/:id 与 /content：路径参数 + JSON DTO 响应 + 二进制下载响应', () => {
