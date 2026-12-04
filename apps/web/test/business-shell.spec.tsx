@@ -29,9 +29,16 @@ describe('业务壳', () => {
     const seen: Array<{ url: string; body: unknown; authorization: string | null }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const path = new URL(url, 'http://localhost').pathname
+      if (path !== '/auth/logout') {
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
       const headers = new Headers(init?.headers)
       seen.push({
-        url,
+        url: path,
         body: init?.body ? JSON.parse(String(init.body)) : null,
         authorization: headers.get('authorization'),
       })
@@ -58,8 +65,12 @@ describe('业务壳', () => {
     const seen: string[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      seen.push(`${init?.method ?? 'GET'} ${url}`)
-      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      const path = new URL(url, 'http://localhost').pathname
+      if (path === '/auth/logout-all') seen.push(`${init?.method ?? 'GET'} ${path}`)
+      return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
     }
 
     renderShell(fetchImpl)

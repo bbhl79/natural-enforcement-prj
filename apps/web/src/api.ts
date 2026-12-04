@@ -63,9 +63,24 @@ const rawBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError
   extraOptions,
 ) => {
   const token = accessToken()
-  const request = typeof args === 'string' ? { url: args } : args
-  const headers = new Headers(request.headers ?? undefined)
-  if (token && !headers.has('authorization')) headers.set('authorization', `Bearer ${token}`)
+  const request = typeof args === 'string' ? { url: args } : { ...args }
+  const url = request.url
+  const anonymous = url === HEALTH_ROUTES.base || url === AUTH_ROUTES.refresh
+  if (token && !anonymous) {
+    const headers = new Headers()
+    const existing = request.headers
+    if (existing instanceof Headers) {
+      existing.forEach((value, key) => headers.set(key, value))
+    } else if (Array.isArray(existing)) {
+      for (const [key, value] of existing) headers.set(key, value)
+    } else if (existing) {
+      for (const [key, value] of Object.entries(existing)) {
+        if (value !== undefined) headers.set(key, String(value))
+      }
+    }
+    if (!headers.has('authorization')) headers.set('authorization', `Bearer ${token}`)
+    request.headers = Object.fromEntries(headers.entries())
+  }
   return fetchBaseQuery({ baseUrl: resolveApiBaseUrl(), fetchFn: apiFetch })(
     { ...request, headers },
     api,
