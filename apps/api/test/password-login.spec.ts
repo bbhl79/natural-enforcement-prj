@@ -30,6 +30,7 @@ import { verifyOpenApiCompleteness } from '../src/openapi.js'
 import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 import { StorageService } from '../src/storage/storage.service.js'
+import { fieldScope } from './field-session.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
@@ -466,21 +467,34 @@ describe('步骤凭证不能当访问令牌', () => {
   })
 })
 
-describe('阶段 1 业务路由仍匿名', () => {
-  it('不带访问令牌也能查健康、建点位、上传并读取证据', async () => {
+describe('健康和证据仍不需要会话', () => {
+  it('健康检查不带令牌；点位经种子一线会话建立后，证据上传和读取仍不带令牌', async () => {
     const health = await jfetch('/health')
     expect(health.status).toBe(200)
     expect((await health.json() as { status: string }).status).toBe('ok')
 
     const prefix = `anon157-${randomUUID().slice(0, 8)}`
+    const scope = await fieldScope(ctx.baseUrl!)
     const created = await jfetch('/enforcement-points', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: `${prefix}-point`, lat: 23.13, lng: 113.265 }),
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: JSON.stringify({
+        name: `${prefix}-point`,
+        lat: 23.13,
+        lng: 113.265,
+        scopeKind: scope.scopeKind,
+        scopeId: scope.scopeId,
+        orgId: scope.orgId,
+      }),
     })
     expect(created.status).toBe(201)
     const point = (await created.json()) as { id: number }
-    const nearby = await jfetch('/enforcement-points/nearby?lat=23.13&lng=113.265&radiusM=1000')
+    const nearby = await jfetch('/enforcement-points/nearby?lat=23.13&lng=113.265&radiusM=1000', {
+      headers: { authorization: `Bearer ${scope.token}` },
+    })
     expect(nearby.status).toBe(200)
 
     const uploaded = await jfetch(EVIDENCE_ROUTES.base, {

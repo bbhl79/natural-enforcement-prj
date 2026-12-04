@@ -52,8 +52,11 @@ describe('OpenAPI 契约派生（zod 唯一事实源）', () => {
         name: { type: 'string', minLength: 1, maxLength: 200, pattern: '^(?!\\s)[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029\\u202A-\\u202E\\u2066-\\u2069]*(?<!\\s)$' },
         lat: { type: 'number', minimum: -90, maximum: 90 },
         lng: { type: 'number', minimum: -180, maximum: 180 },
+        scopeKind: { type: 'string', enum: ['orgAffiliation'] },
+        scopeId: { type: 'string', minLength: 1 },
+        orgId: { type: 'string', minLength: 1 },
       },
-      required: ['name', 'lat', 'lng'],
+      required: ['name', 'lat', 'lng', 'scopeKind', 'scopeId', 'orgId'],
       additionalProperties: false,
     })
 

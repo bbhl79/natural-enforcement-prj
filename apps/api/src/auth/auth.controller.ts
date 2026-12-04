@@ -8,6 +8,7 @@ import {
 } from '@nestjs/swagger'
 import {
   AUTH_ROUTES,
+  CallerScopesSchema,
   CurrentUserSchema,
   HttpErrorSchema,
   ChangePasswordRequestSchema,
@@ -22,6 +23,7 @@ import {
   SecondFactorRequestSchema,
   ValidationErrorSchema,
   VoluntaryPasswordRequestSchema,
+  type CallerScopes,
   type ChangePasswordRequest,
   type CurrentUser,
   type LoginRequest,
@@ -179,6 +181,18 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   me(@Headers('authorization') authorization?: string): Promise<CurrentUser> {
     return this.sessions.currentUser(authorization)
+  }
+
+  @Get(AUTH_ROUTES.scopes)
+  @ApiBearerAuth('bearer')
+  @ApiContractResponse({
+    status: 200,
+    description: '当前用户自己的作用域',
+    schema: CallerScopesSchema,
+  })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  scopes(@Headers('authorization') authorization?: string): Promise<CallerScopes> {
+    return this.sessions.scopes(authorization)
   }
 
   @Post(AUTH_ROUTES.logout)

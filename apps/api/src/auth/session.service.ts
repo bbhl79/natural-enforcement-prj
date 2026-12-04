@@ -2,7 +2,21 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { ForbiddenException, Inject, Injectable, Logger, UnauthorizedException, type OnModuleDestroy } from '@nestjs/common'
 import { Redis } from 'ioredis'
-import type { CurrentUser, LogoutRequest, Portal } from '@ne/contracts'
+import {
+  CATEGORIES,
+  CLEARANCES,
+  DATA_SCOPES,
+  PERMISSIONS,
+  type CallerScopes,
+  type Category,
+  type Clearance,
+  type CurrentUser,
+  type DataScope,
+  type LogoutRequest,
+  type PermissionId,
+  type Portal,
+} from '@ne/contracts'
+import { organizationsInScope } from '../enforcement-point/allowance.js'
 import { redisUrl } from '../queue/evidence-queue.constants.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
@@ -50,6 +64,78 @@ export class SessionService implements OnModuleDestroy {
       displayName: session.user.displayName,
       portal: session.portal,
     }
+  }
+
+  /** 两端已建立的会话都能看自己的作用域。不查权限点，也不拨空闲。 */
+  async scopes(authorization: string | undefined): Promise<CallerScopes> {
+    const session = await this.openSession(authorization)
+    const [affiliations, organizations] = await Promise.all([
+      this.db.organizationAffiliation.findMany({
+        where: { userId: session.userId },
+        select: {
+          id: true,
+          dataScope: true,
+          organizationId: true,
+          organization: { select: { enabled: true } },
+          grants: {
+            select: {
+              role: {
+                select: {
+                  id: true,
+                  enabled: true,
+                  clearance: true,
+                  categories: true,
+                  permissions: { select: { permissionId: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.db.organization.findMany({
+        select: { id: true, displayName: true, parentId: true, enabled: true },
+      }),
+    ])
+    const scopes = []
+    for (const affiliation of affiliations) {
+      if (!affiliation.organization.enabled || !isDataScope(affiliation.dataScope)) continue
+      const roles = []
+      for (const grant of affiliation.grants) {
+        const role = grant.role
+        if (!role.enabled || !isClearance(role.clearance)) continue
+        const categories: Category[] = []
+        let categoriesOk = true
+        for (const category of role.categories) {
+          if (!isCategory(category)) {
+            categoriesOk = false
+            break
+          }
+          categories.push(category)
+        }
+        if (!categoriesOk) continue
+        const permissions: PermissionId[] = []
+        for (const item of role.permissions) {
+          if (isPermission(item.permissionId)) permissions.push(item.permissionId)
+        }
+        roles.push({ id: role.id, permissions, clearance: role.clearance, categories })
+      }
+      scopes.push({
+        scopeKind: 'orgAffiliation' as const,
+        scopeId: affiliation.id,
+        dataScope: affiliation.dataScope,
+        roles,
+        orgs: organizationsInScope(affiliation.dataScope, affiliation.organizationId, organizations),
+      })
+    }
+    return { scopes }
+  }
+
+  /** 点位路由只接受业务会话。活动时间在这里往后拨。 */
+  async openBusiness(authorization: string | undefined): Promise<{ userId: string }> {
+    const session = await this.openSession(authorization)
+    if (session.portal !== 'business') throw new ForbiddenException('端不符')
+    await this.touchActivity(authorization)
+    return { userId: session.userId }
   }
 
   /**
@@ -332,6 +418,22 @@ async function writeAudit(
       afterSnapshot: { portal: session.portal, sessionId: session.id },
     },
   })
+}
+
+function isDataScope(value: string): value is DataScope {
+  return (DATA_SCOPES as readonly string[]).includes(value)
+}
+
+function isPermission(value: string): value is PermissionId {
+  return PERMISSIONS.some((item) => item.id === value)
+}
+
+function isClearance(value: string): value is Clearance {
+  return (CLEARANCES as readonly string[]).includes(value)
+}
+
+function isCategory(value: string): value is Category {
+  return (CATEGORIES as readonly string[]).includes(value)
 }
 
 function bearer(authorization: string | undefined): string {

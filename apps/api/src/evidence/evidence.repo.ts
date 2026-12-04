@@ -49,11 +49,22 @@ export class EvidenceRepo {
   }
 
   async create(input: CreateEvidenceRecordInput): Promise<EvidenceRecordRow> {
+    // 证据路由的作用域与所属组织选择是 #164。在那之前，未挂守卫的上传仍要能落库：
+    // 所属组织写根，创建人留空，标记保持常规。这与迁移给旧记录的形状相同。
+    const root = await this.db.organization.findFirst({
+      where: { isRoot: true },
+      select: { id: true },
+    })
+    if (!root) throw new Error('根组织不存在')
     return toRow(
       await this.db.evidenceRecord.create({
         data: {
           id: input.id,
           pointId: input.pointId,
+          organizationId: root.id,
+          createdById: null,
+          clearance: 'routine',
+          categories: [],
           bucket: input.bucket,
           objectKey: input.objectKey,
           originalName: input.originalName,

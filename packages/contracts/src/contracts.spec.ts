@@ -13,10 +13,28 @@ import {
 import { ValidationErrorSchema } from './http-errors.js'
 import { API_CONTRACT_ENDPOINTS } from './api-registry.js'
 
+function legalPoint(name: string) {
+  return CreateEnforcementPointSchema.safeParse({
+    name,
+    lat: 0,
+    lng: 0,
+    scopeKind: 'orgAffiliation',
+    scopeId: 'aff-1',
+    orgId: 'org-root',
+  })
+}
+
 describe('CreateEnforcementPointSchema', () => {
   it('接受合法点位', () => {
     expect(
-      CreateEnforcementPointSchema.parse({ name: '珠江新城执法点', lat: 23.1197, lng: 113.321 }),
+      CreateEnforcementPointSchema.parse({
+        name: '珠江新城执法点',
+        lat: 23.1197,
+        lng: 113.321,
+        scopeKind: 'orgAffiliation',
+        scopeId: 'aff-1',
+        orgId: 'org-root',
+      }),
     ).toMatchObject({ name: '珠江新城执法点' })
   })
 
@@ -49,8 +67,8 @@ describe('CreateEnforcementPointSchema', () => {
     expect(CreateEnforcementPointSchema.safeParse({ name: 'x\n', lat: 0, lng: 0 }).success).toBe(false)
     expect(CreateEnforcementPointSchema.safeParse({ name: '\u3000x', lat: 0, lng: 0 }).success).toBe(false)
     // 合法名称不受影响：内部空白照常接受（输入卫生只管首尾与控制字符）
-    expect(CreateEnforcementPointSchema.safeParse({ name: '珠江 新城执法点', lat: 0, lng: 0 }).success).toBe(true)
-    expect(CreateEnforcementPointSchema.safeParse({ name: 'a', lat: 0, lng: 0 }).success).toBe(true)
+    expect(legalPoint('珠江 新城执法点').success).toBe(true)
+    expect(legalPoint('a').success).toBe(true)
   })
 
   it('拒绝控制字符与双向控制符（#134 修复 DEF-0003；与 validateOriginalName 同一 forbidden 集合）', () => {
@@ -65,8 +83,24 @@ describe('CreateEnforcementPointSchema', () => {
     // NUL 仍拒（被 C0 集合覆盖，PostgreSQL text 无法存储）
     expect(CreateEnforcementPointSchema.safeParse({ name: 'a\u0000b', lat: 0, lng: 0 }).success).toBe(false)
     // 合法名称不受影响：普通标点/emoji/内部空格
-    expect(CreateEnforcementPointSchema.safeParse({ name: '珠江-新城_执法点 1', lat: 0, lng: 0 }).success).toBe(true)
-    expect(CreateEnforcementPointSchema.safeParse({ name: '点位🚩', lat: 0, lng: 0 }).success).toBe(true)
+    expect(legalPoint('珠江-新城_执法点 1').success).toBe(true)
+    expect(legalPoint('点位🚩').success).toBe(true)
+  })
+
+  it('创建点位必须带 orgAffiliation、scopeId 和 orgId，taskforce 在这一阶段被拒绝', () => {
+    const point = {
+      name: '珠江新城执法点',
+      lat: 23.1197,
+      lng: 113.321,
+      scopeKind: 'orgAffiliation',
+      scopeId: 'aff-1',
+      orgId: 'org-root',
+    }
+    expect(CreateEnforcementPointSchema.parse(point)).toEqual(point)
+    expect(CreateEnforcementPointSchema.safeParse({ ...point, scopeKind: 'taskforce' }).success).toBe(false)
+    expect(CreateEnforcementPointSchema.safeParse({ name: point.name, lat: point.lat, lng: point.lng }).success).toBe(
+      false,
+    )
   })
 })
 
@@ -109,15 +143,23 @@ describe('HealthResultSchema（健康检查响应契约）', () => {
 
 describe('NearbyResultSchema', () => {
   it('解析真实响应形状', () => {
+    const point = {
+      id: 1,
+      name: '越秀公园执法点',
+      lat: 23.136,
+      lng: 113.265,
+      distanceM: 770.5,
+      createdAt: '2026-11-25T00:00:00.000Z',
+      orgId: 'org-root',
+      mark: { clearance: 'routine', categories: [] },
+      createdBy: null,
+    }
     const r = NearbyResultSchema.parse({
       center: { lat: 23.1291, lng: 113.2644 },
       radiusM: 3000,
-      points: [
-        { id: 1, name: '越秀公园执法点', lat: 23.136, lng: 113.265, distanceM: 770.5, createdAt: '2026-11-25T00:00:00.000Z' },
-      ],
+      points: [point],
     })
-    expect(r.points).toHaveLength(1)
-    expect(r.points[0]?.distanceM).toBe(770.5)
+    expect(r.points).toEqual([point])
   })
 
   it('形状失配立即失败（fail fast）', () => {
@@ -150,6 +192,7 @@ describe('ValidationErrorSchema 与手写端点清单', () => {
     expect(keys).toEqual([
       `POST ${ENFORCEMENT_POINT_ROUTES.base}`,
       `GET ${ENFORCEMENT_POINT_ROUTES.nearby}`,
+      `GET ${ENFORCEMENT_POINT_ROUTES.byId}`,
       `GET ${HEALTH_ROUTES.base}`,
     ])
     const createEp = ENFORCEMENT_POINT_ENDPOINTS.find(

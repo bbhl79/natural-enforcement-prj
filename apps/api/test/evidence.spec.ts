@@ -21,6 +21,7 @@ import {
   type EvidenceRecordDto,
 } from '@ne/contracts'
 import { createApp } from '../src/bootstrap.js'
+import { fieldScope, type FieldScope } from './field-session.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
 import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../src/queue/evidence-queue.constants.js'
@@ -38,7 +39,12 @@ const EMOJI_NAME = '📷现场取证📸.png'
 // 不可见双向控制符：用码点构造，避免源码中出现不可见字符
 const RTL_OVERRIDE = String.fromCodePoint(0x202e)
 
-const ctx: { app?: INestApplication; worker?: INestApplicationContext; baseUrl?: string } = {}
+const ctx: {
+  app?: INestApplication
+  worker?: INestApplicationContext
+  baseUrl?: string
+  scope?: FieldScope
+} = {}
 const recordIds = new Set<string>()
 const extraObjectKeys = new Set<string>()
 
@@ -46,6 +52,7 @@ beforeAll(async () => {
   ctx.app = await createApp({ logger: false })
   await ctx.app.listen(0)
   ctx.baseUrl = await ctx.app.getUrl()
+  ctx.scope = await fieldScope(ctx.baseUrl)
   // 独立 worker 上下文（真实 BullMQ Worker + Prisma + rustfs presigned GET）
   ctx.worker = await NestFactory.createApplicationContext(WorkerModule, { logger: false })
 })
@@ -317,10 +324,22 @@ describe('请求媒体类型 / 体积 / 关联点位', () => {
   }, 30_000)
 
   it('关联已存在点位 → 201 且 pointId 回读；不存在/非法点位 → 400', async () => {
+    const scope = ctx.scope
+    if (!scope) throw new Error('种子一线会话还没有建立')
     const pointRes = await jfetch('/enforcement-points', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: `${PREFIX}point`, lat: 23.1291, lng: 113.2644 }),
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: JSON.stringify({
+        name: `${PREFIX}point`,
+        lat: 23.1291,
+        lng: 113.2644,
+        scopeKind: scope.scopeKind,
+        scopeId: scope.scopeId,
+        orgId: scope.orgId,
+      }),
     })
     expect(pointRes.status).toBe(201)
     const { id: pointId } = (await pointRes.json()) as { id: number }

@@ -3,6 +3,8 @@
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
 import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
+import { CATEGORIES, CLEARANCES, DATA_SCOPES, PERMISSIONS } from './permissions.js'
+import { PointScopeKindSchema } from './enforcement-point.js'
 
 export const AUTH_ROUTES = {
   login: '/auth/login',
@@ -10,6 +12,7 @@ export const AUTH_ROUTES = {
   secondFactor: '/auth/login/second-factor',
   refresh: '/auth/refresh',
   me: '/auth/me',
+  scopes: '/auth/scopes',
   logout: '/auth/logout',
   logoutAll: '/auth/logout-all',
   password: '/auth/password',
@@ -86,6 +89,47 @@ export const CurrentUserSchema = z
   .strict()
 export type CurrentUser = z.infer<typeof CurrentUserSchema>
 
+const permissionIds = PERMISSIONS.map((item) => item.id) as [
+  (typeof PERMISSIONS)[number]['id'],
+  ...(typeof PERMISSIONS)[number]['id'][],
+]
+
+export const ScopeRoleSchema = z
+  .object({
+    id: z.string().min(1),
+    permissions: z.array(z.enum(permissionIds)),
+    clearance: z.enum(CLEARANCES),
+    categories: z.array(z.enum(CATEGORIES)),
+  })
+  .strict()
+export type ScopeRole = z.infer<typeof ScopeRoleSchema>
+
+export const ScopeOrgSchema = z
+  .object({
+    orgId: z.string().min(1),
+    displayName: z.string(),
+  })
+  .strict()
+export type ScopeOrg = z.infer<typeof ScopeOrgSchema>
+
+export const CallerScopeSchema = z
+  .object({
+    scopeKind: PointScopeKindSchema,
+    scopeId: z.string().min(1),
+    dataScope: z.enum(DATA_SCOPES),
+    roles: z.array(ScopeRoleSchema),
+    orgs: z.array(ScopeOrgSchema),
+  })
+  .strict()
+export type CallerScope = z.infer<typeof CallerScopeSchema>
+
+export const CallerScopesSchema = z
+  .object({
+    scopes: z.array(CallerScopeSchema),
+  })
+  .strict()
+export type CallerScopes = z.infer<typeof CallerScopesSchema>
+
 export const LogoutRequestSchema = z
   .object({
     portal: PortalSchema,
@@ -153,6 +197,15 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     bearer: true,
     responses: {
       200: CurrentUserSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: AUTH_ROUTES.scopes,
+    bearer: true,
+    responses: {
+      200: CallerScopesSchema,
       401: HttpErrorSchema,
     },
   },

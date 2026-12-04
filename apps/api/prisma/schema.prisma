@@ -23,6 +23,14 @@ model EnforcementPoint {
   name      String                       @unique
   location  Unsupported("geography(Point,4326)")?
   createdAt DateTime                     @default(now())
+  // 所属组织从创建起不可空。迁移前已有的记录归于根。创建人可以空：旧记录不回填。
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdById    String?
+  createdBy      User?        @relation("PointCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  // 安全标记：一个等级加一组范畴。常规标记的范畴为空。
+  clearance      String
+  categories     String[]     @default([])
   evidenceRecords EvidenceRecord[]
 }
 
@@ -31,6 +39,13 @@ model EvidenceRecord {
   id           String           @id
   pointId      Int?
   point        EnforcementPoint? @relation(fields: [pointId], references: [id])
+  // 所属组织从创建起不可空。迁移前已有的记录归于根。创建人可以空：旧记录不回填。
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdById    String?
+  createdBy      User?        @relation("EvidenceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  clearance      String
+  categories     String[]     @default([])
   bucket       String
   objectKey    String
   originalName String
@@ -58,6 +73,8 @@ model Organization {
   isRoot       Boolean      @default(false)
   createdAt    DateTime     @default(now())
   affiliations OrganizationAffiliation[]
+  points       EnforcementPoint[]
+  evidence     EvidenceRecord[]
 }
 
 model User {
@@ -81,6 +98,8 @@ model User {
   sessions           Session[]
   stepCredentials    StepCredential[]
   passwordHistory    PasswordHistory[]
+  createdPoints      EnforcementPoint[] @relation("PointCreator")
+  createdEvidence    EvidenceRecord[]   @relation("EvidenceCreator")
 }
 
 // 近 5 次口令哈希。只存哈希，按更换时刻从新到旧取。

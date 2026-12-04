@@ -10,7 +10,13 @@ import { PrismaService } from '../prisma/prisma.service.js'
 
 const DATA_SCOPE_ALL = 'all' satisfies DataScope
 const CLEARANCE_ROUTINE = 'routine' satisfies Clearance
-const BUSINESS_ENTER = 'business:enter' satisfies PermissionId
+const FIELD_PERMISSIONS = [
+  'business:enter',
+  'point:create',
+  'point:read',
+  'evidence:create',
+  'evidence:read',
+] as const satisfies readonly PermissionId[]
 
 const POINTS = [
   { name: '越秀公园执法点', lat: 23.136, lng: 113.265 },
@@ -130,15 +136,34 @@ type SeedTx = {
 async function insertPoints(tx: SeedTx): Promise<void> {
   for (const point of POINTS) {
     await tx.$executeRaw`
-      INSERT INTO "EnforcementPoint" ("name", "location")
-      VALUES (${point.name}, ST_SetSRID(ST_Point(${point.lng}, ${point.lat}), 4326)::geography)
+      INSERT INTO "EnforcementPoint"
+        ("name", "location", "organizationId", "createdById", "clearance", "categories")
+      SELECT ${point.name},
+             ST_SetSRID(ST_Point(${point.lng}, ${point.lat}), 4326)::geography,
+             root."id",
+             NULL,
+             'routine',
+             ARRAY[]::TEXT[]
+      FROM (SELECT "id" FROM "Organization" WHERE "isRoot") AS root
       ON CONFLICT ("name") DO NOTHING`
   }
 }
 
 async function ensureSeedFieldRole(tx: SeedTx): Promise<void> {
-  const existing = await tx.role.findUnique({ where: { code: 'seed-field' } })
-  if (existing) return
+  const existing = await tx.role.findUnique({
+    where: { code: 'seed-field' },
+    include: { permissions: { select: { permissionId: true } } },
+  })
+  if (existing) {
+    const held = new Set(existing.permissions.map((item) => item.permissionId))
+    const missing = FIELD_PERMISSIONS.filter((permissionId) => !held.has(permissionId))
+    if (missing.length === 0) return
+    await tx.role.update({
+      where: { id: existing.id },
+      data: { permissions: { create: missing.map((permissionId) => ({ permissionId })) } },
+    })
+    return
+  }
   await tx.role.create({
     data: {
       code: 'seed-field',
@@ -147,7 +172,7 @@ async function ensureSeedFieldRole(tx: SeedTx): Promise<void> {
       clearance: CLEARANCE_ROUTINE,
       categories: [],
       enabled: true,
-      permissions: { create: [{ permissionId: BUSINESS_ENTER }] },
+      permissions: { create: FIELD_PERMISSIONS.map((permissionId) => ({ permissionId })) },
     },
   })
 }

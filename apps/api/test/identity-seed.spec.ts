@@ -136,7 +136,7 @@ describe('身份种子', () => {
           totp: null,
           role: 'seed-field',
           preset: false,
-          permissions: ['business:enter'],
+          permissions: ['business:enter', 'point:create', 'point:read', 'evidence:create', 'evidence:read'],
         },
         {
           login: LOGINS.NE_SEED_SYSADMIN_LOGIN,

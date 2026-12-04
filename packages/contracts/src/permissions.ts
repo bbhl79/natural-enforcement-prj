@@ -14,6 +14,30 @@ export const PERMISSIONS = [
     portal: 'business',
     customRoleAllowed: true,
   },
+  {
+    id: 'point:create',
+    displayName: '建立点位',
+    portal: 'business',
+    customRoleAllowed: true,
+  },
+  {
+    id: 'point:read',
+    displayName: '查看点位',
+    portal: 'business',
+    customRoleAllowed: true,
+  },
+  {
+    id: 'evidence:create',
+    displayName: '建立证据',
+    portal: 'business',
+    customRoleAllowed: true,
+  },
+  {
+    id: 'evidence:read',
+    displayName: '查看证据',
+    portal: 'business',
+    customRoleAllowed: true,
+  },
 ] as const
 
 export type PermissionId = (typeof PERMISSIONS)[number]['id']
