@@ -334,6 +334,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: 'catalog:'
         version: 3.1173.0
+      '@ne/auth-testkit':
+        specifier: workspace:*
+        version: link:../../packages/auth-testkit
       '@ne/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -392,6 +395,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 'catalog:'
         version: 3.1173.0
+      '@ne/auth-testkit':
+        specifier: workspace:*
+        version: link:../../packages/auth-testkit
       '@ne/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -423,6 +429,9 @@ importers:
       '@ant-design/icons':
         specifier: 'catalog:'
         version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@ne/auth-testkit':
+        specifier: workspace:*
+        version: link:../../packages/auth-testkit
       '@ne/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -493,6 +502,21 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0))
+
+  packages/auth-testkit:
+    devDependencies:
+      '@ne/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
       vitest:
         specifier: 'catalog:'
         version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0))
