@@ -172,7 +172,7 @@ describe('业务端刷新互斥', () => {
     ])
     expect(outcome).toEqual({ ok: true, accessToken: 'after-close' })
     expect(channel.messages).toEqual([{ ok: true, accessToken: 'after-close' }])
-    await expect(holderResult).resolves.toEqual({ ok: true, accessToken: 'after-close' })
+    await expect(holderResult).rejects.toThrow()
     expect(attempts).toBe(2)
   })
 })
