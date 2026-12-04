@@ -82,7 +82,7 @@ const rawBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError
     request.headers = Object.fromEntries(headers.entries())
   }
   return fetchBaseQuery({ baseUrl: resolveApiBaseUrl(), fetchFn: apiFetch })(
-    { ...request, headers },
+    request,
     api,
     extraOptions,
   )
