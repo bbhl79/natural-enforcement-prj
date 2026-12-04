@@ -9,7 +9,9 @@ import {
   type FetchBaseQueryError,
 } from '@reduxjs/toolkit/query/react'
 import {
+  AUTH_ROUTES,
   CreateEnforcementPointResultSchema,
+  CurrentUserSchema,
   ENFORCEMENT_POINT_ROUTES,
   EvidenceRecordDtoSchema,
   evidenceRecordPath,
@@ -18,6 +20,7 @@ import {
   NearbyResultSchema,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
+  type CurrentUser,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
@@ -25,14 +28,21 @@ import {
 } from '@ne/contracts'
 import { buildEvidenceUploadRequest, type EvidenceUploadInput } from './lib/evidence.js'
 import { validated } from './lib/validate.js'
+import { accessToken } from './session/memory.js'
+import { refreshAccess } from './session/browser-refresh.js'
 
 // 运行时同源基准：浏览器走当前源（经 vite preview proxy → http://api:3000）；
 // jsdom / Node 26 下 fetchBaseQuery 传相对路径会因 new Request('/...') 报错，
 // 故解析为 window.location.origin；容器内真实端到端测试可通过覆盖函数指向 http://web:4173。
 let apiBaseUrlOverride: string | undefined
+let apiFetch: typeof fetch = fetch
 
 export function setApiBaseUrlOverride(url: string | undefined): void {
   apiBaseUrlOverride = url
+}
+
+export function setApiFetch(next: typeof fetch | undefined): void {
+  apiFetch = next ?? fetch
 }
 
 export function resolveApiBaseUrl(): string {
@@ -47,11 +57,35 @@ export function resolveApiBaseUrl(): string {
   return 'http://localhost'
 }
 
-const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = (
+const rawBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = (
   args,
   api,
   extraOptions,
-) => fetchBaseQuery({ baseUrl: resolveApiBaseUrl() })(args, api, extraOptions)
+) => {
+  const token = accessToken()
+  const request = typeof args === 'string' ? { url: args } : args
+  const headers = new Headers(request.headers ?? undefined)
+  if (token && !headers.has('authorization')) headers.set('authorization', `Bearer ${token}`)
+  return fetchBaseQuery({ baseUrl: resolveApiBaseUrl(), fetchFn: apiFetch })(
+    { ...request, headers },
+    api,
+    extraOptions,
+  )
+}
+
+const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
+  args,
+  api,
+  extraOptions,
+) => {
+  const result = await rawBaseQuery(args, api, extraOptions)
+  if (result.error?.status !== 401) return result
+  const url = typeof args === 'string' ? args : args.url
+  if (url === HEALTH_ROUTES.base || url === AUTH_ROUTES.refresh) return result
+  const renewed = await refreshAccess(apiFetch)
+  if (!renewed.ok) return result
+  return rawBaseQuery(args, api, extraOptions)
+}
 
 export const neApi = createApi({
   reducerPath: 'neApi',
@@ -61,6 +95,11 @@ export const neApi = createApi({
     health: b.query<HealthResult, void>({
       query: () => HEALTH_ROUTES.base,
       transformResponse: validated(HealthResultSchema),
+    }),
+
+    currentUser: b.query<CurrentUser, void>({
+      query: () => AUTH_ROUTES.me,
+      transformResponse: validated(CurrentUserSchema),
     }),
 
     nearby: b.query<NearbyResult, NearbyQueryDto>({
@@ -93,6 +132,7 @@ export const neApi = createApi({
 
 export const {
   useHealthQuery,
+  useCurrentUserQuery,
   useNearbyQuery,
   useCreatePointMutation,
   useUploadEvidenceMutation,

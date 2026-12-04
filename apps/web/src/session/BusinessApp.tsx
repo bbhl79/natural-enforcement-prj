@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
+import { setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
 import { LoginScreen } from './LoginScreen.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 
@@ -13,6 +14,7 @@ function currentPath(): string {
 }
 
 export function BusinessApp({ fetchImpl }: BusinessAppProps) {
+  if (fetchImpl) setApiFetch(fetchImpl)
   const [path, setPath] = useState(currentPath)
   const [signedIn, setSignedIn] = useState(accessToken() !== null)
 
@@ -49,8 +51,15 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
   }
 
   if (!signedIn) return <LoginScreen fetchImpl={fetchImpl} />
+  return <BusinessShell leave={leave} />
+}
+
+function BusinessShell({ leave }: { leave: (path: string, body?: string) => Promise<void> }) {
+  useHealthQuery(undefined, { pollingInterval: 10_000 })
+  const current = useCurrentUserQuery()
   return (
     <div data-testid="business-shell">
+      <span data-testid="current-user">{current.data?.loginName}</span>
       <Button data-testid="change-password" htmlType="button">
         改密
       </Button>
