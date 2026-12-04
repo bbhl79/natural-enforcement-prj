@@ -32,6 +32,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/e2e/package.json apps/e2e/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 # @gen:pkg-copy（devenv gen package/app 在此行后追加两靶共用的 manifest COPY；
+COPY packages/auth-testkit/package.json packages/auth-testkit/package.json
 # 生成器要求本标记恰好两处——lockgen-base 与 deps 各一）
 COPY packages/tsconfig packages/tsconfig
 
@@ -63,6 +64,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/e2e/package.json apps/e2e/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 # @gen:pkg-copy（与 lockgen-base 靶同源：生成器在此追加同一行，保证 lockfile
+COPY packages/auth-testkit/package.json packages/auth-testkit/package.json
 # 解析与 frozen install 的 manifest 集合一致）
 COPY packages/tsconfig packages/tsconfig
 # 供应链门禁（#63）：install 后核对待审批的构建脚本/包内 agent skills。脚本先于

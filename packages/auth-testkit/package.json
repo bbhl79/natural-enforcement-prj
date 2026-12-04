@@ -1,0 +1,25 @@
+{
+  "name": "@ne/auth-testkit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "登录帮手：动态口令与共享种子会话（#156）。运行时只使用 node:crypto 与 fetch",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run src"
+  },
+  "devDependencies": {
+    "@ne/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

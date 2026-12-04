@@ -25,6 +25,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/e2e/package.json apps/e2e/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/auth-testkit/package.json packages/auth-testkit/package.json
 COPY packages/tsconfig packages/tsconfig
 
 # 供应链门禁（#63）：install 后核对待审批的构建脚本/包内 agent skills（默认拒绝）。
@@ -39,10 +40,12 @@ RUN --mount=type=cache,id=${PNPM_STORE_CACHE_ID},target=/pnpm/store,sharing=lock
     pnpm install --frozen-lockfile --filter @ne/e2e... --store-dir=/pnpm/store \
     && ne-check-permissions
 
-# 源码层：e2e 包 + 契约包（测试在运行时消费契约常量/类型）
+# 源码层：e2e 包 + 契约包 + 登录帮手（测试在运行时消费，先构建再引用）
 COPY packages/contracts packages/contracts
+COPY packages/auth-testkit packages/auth-testkit
 COPY apps/e2e apps/e2e
-RUN pnpm --filter @ne/contracts run build
+RUN pnpm --filter @ne/contracts run build \
+ && pnpm --filter @ne/auth-testkit run build
 
 # 严格同版本：镜像 tag 的版本 == 实际安装的 @playwright/test 版本（不一致即停止构建）
 RUN node -e "const p=require('/workspace/apps/e2e/node_modules/@playwright/test/package.json'); if(p.version!==process.env.PLAYWRIGHT_VERSION){console.error('Playwright 版本不一致：npm='+p.version+' 镜像='+process.env.PLAYWRIGHT_VERSION); process.exit(1)} console.log('playwright='+p.version+'（与镜像 tag 一致）')"

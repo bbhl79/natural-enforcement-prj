@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "catalog:",
+    "@ne/auth-testkit": "workspace:*",
     "@ne/contracts": "workspace:*",
     "@reduxjs/toolkit": "catalog:",
     "antd": "catalog:",
