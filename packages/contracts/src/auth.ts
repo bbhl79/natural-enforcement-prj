@@ -6,6 +6,7 @@ import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 
 export const AUTH_ROUTES = {
   login: '/auth/login',
+  secondFactor: '/auth/login/second-factor',
   me: '/auth/me',
   logout: '/auth/logout',
 } as const
@@ -43,6 +44,14 @@ export type LoginStepRequired = z.infer<typeof LoginStepRequiredSchema>
 export const LoginResultSchema = z.union([SessionEstablishedSchema, LoginStepRequiredSchema])
 export type LoginResult = z.infer<typeof LoginResultSchema>
 
+export const SecondFactorRequestSchema = z
+  .object({
+    stepToken: z.string().min(1),
+    totp: z.string().regex(/^\d{6}$/),
+  })
+  .strict()
+export type SecondFactorRequest = z.infer<typeof SecondFactorRequestSchema>
+
 export const CurrentUserSchema = z
   .object({
     loginName: z.string(),
@@ -67,6 +76,16 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     method: 'post',
     path: AUTH_ROUTES.login,
     requestBody: LoginRequestSchema,
+    responses: {
+      200: LoginResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.secondFactor,
+    requestBody: SecondFactorRequestSchema,
     responses: {
       200: LoginResultSchema,
       400: ValidationErrorSchema,

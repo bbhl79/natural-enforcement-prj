@@ -14,12 +14,14 @@ import {
   LoginResultSchema,
   LogoutRequestSchema,
   LogoutResultSchema,
+  SecondFactorRequestSchema,
   ValidationErrorSchema,
   type CurrentUser,
   type LoginRequest,
   type LoginResult,
   type LogoutRequest,
   type LogoutResult,
+  type SecondFactorRequest,
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
@@ -57,6 +59,30 @@ export class AuthController {
     @Res({ passthrough: true }) res: RefreshCookieResponse,
   ): Promise<LoginResult> {
     const outcome = await this.loginService.login(body)
+    if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
+    return outcome.body
+  }
+
+  @Post(AUTH_ROUTES.secondFactor)
+  @HttpCode(200)
+  @ApiContractResponse({
+    status: 200,
+    description: '动态口令通过后建立会话，或给出下一步骤凭证',
+    schema: LoginResultSchema,
+  })
+  @ApiBadRequestResponse({
+    description: '请求体契约校验失败',
+    standardSchema: ValidationErrorSchema,
+  })
+  @ApiUnauthorizedResponse({
+    description: '动态口令未通过',
+    standardSchema: HttpErrorSchema,
+  })
+  async secondFactor(
+    @Body({ schema: SecondFactorRequestSchema, pipes: [zodPipe] }) body: SecondFactorRequest,
+    @Res({ passthrough: true }) res: RefreshCookieResponse,
+  ): Promise<LoginResult> {
+    const outcome = await this.loginService.submitSecondFactor(body)
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }

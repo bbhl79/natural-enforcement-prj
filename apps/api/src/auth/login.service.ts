@@ -2,14 +2,16 @@
 // 登录成功与审计同一事务，提交之后才发令牌。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
-import type { LoginRequest, LoginResult, Portal } from '@ne/contracts'
+import type { LoginRequest, LoginResult, Portal, SecondFactorRequest } from '@ne/contracts'
 import { createPasswordHasher, type PasswordHasher } from '../identity/password-hasher.js'
+import { createTotpSecretCipher, type TotpSecretCipher } from '../identity/totp-secret-cipher.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { accessIssuer, authRunId, jwtIssuerName, jwtSecret, type AccessTokenIssuer } from './access-token.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
 import { ENTRY_MODE, zoneFor } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
+import { verifyTotp } from './totp.js'
 
 const BUSINESS_ENTER = 'business:enter'
 const ADMIN_ENTER = 'admin:enter'
@@ -43,6 +45,7 @@ interface QualifiedUser {
 export class LoginService {
   private readonly logger = new Logger(LoginService.name)
   private readonly hasher: PasswordHasher = createPasswordHasher()
+  private readonly totpCipher: TotpSecretCipher = createTotpSecretCipher(totpEncryptionKey())
 
   constructor(
     private readonly db: PrismaService,
@@ -72,6 +75,56 @@ export class LoginService {
     const step = this.nextStep(user, input.portal)
     if (step) return { body: await this.issueStep(user, input.portal, step), refresh: null }
     return this.establish(user, input.portal)
+  }
+
+  async submitSecondFactor(
+    input: SecondFactorRequest,
+  ): Promise<{ body: LoginResult; refresh: string | null }> {
+    const now = this.clock.now()
+    const credential = await this.db.stepCredential.findFirst({
+      where: { tokenHash: sha256(input.stepToken), step: 'secondFactor' },
+      select: {
+        id: true,
+        portal: true,
+        expiresAt: true,
+        user: {
+          select: {
+            id: true,
+            loginName: true,
+            displayName: true,
+            passwordHash: true,
+            mustChangePassword: true,
+            totpSecret: true,
+            enabled: true,
+          },
+        },
+      },
+    })
+    const portal = credential?.portal
+    if (!credential || (portal !== 'admin' && portal !== 'business') || credential.expiresAt.getTime() <= now) {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const qualified = await this.findQualified(credential.user.loginName)
+    if (
+      !qualified ||
+      qualified.id !== credential.user.id ||
+      !qualified.enabled ||
+      !qualified.totpSecret ||
+      (portal === 'admin' ? !qualified.admin : !qualified.business)
+    ) {
+      await this.db.stepCredential.delete({ where: { id: credential.id } }).catch(() => undefined)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    let secret: Buffer
+    try {
+      secret = this.totpCipher.decrypt(qualified.totpSecret, qualified.id)
+    } catch {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const match = verifyTotp(secret, input.totp, now)
+    if (!match.ok) throw new UnauthorizedException(LOGIN_FAILED)
+    await this.db.stepCredential.delete({ where: { id: credential.id } })
+    return this.establish(qualified, portal)
   }
 
   private nextStep(user: QualifiedUser, portal: Portal): 'changePassword' | 'secondFactor' | null {
@@ -221,4 +274,10 @@ export class LoginService {
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function totpEncryptionKey(): Buffer {
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw || !/^[0-9a-fA-F]{64}$/.test(raw)) throw new Error('TOTP_ENCRYPTION_KEY 必须是 64 位十六进制')
+  return Buffer.from(raw, 'hex')
 }
