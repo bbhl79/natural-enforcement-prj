@@ -353,9 +353,9 @@ describe('用户不存在与口令错误', () => {
     const elapsed: number[] = []
     for (const phc of samples) {
       const started = performance.now()
-      const ok = await createPasswordHasher().verify(user.password, phc)
+      const checked = await createPasswordHasher().verify(user.password, phc)
       elapsed.push(performance.now() - started)
-      expect(ok).toBe(phc !== null)
+      expect(checked.ok).toBe(phc !== null)
     }
     const [known, missing] = elapsed
     expect(missing).toBeGreaterThan(known! * 0.5)

@@ -8,6 +8,7 @@ CREATE TABLE "Session" (
     "portal" TEXT NOT NULL,
     "generation" INTEGER NOT NULL,
     "refreshHash" TEXT NOT NULL,
+    "previousRefreshHash" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL,
     "lastActivityAt" TIMESTAMP(3) NOT NULL,
     "absoluteExpiresAt" TIMESTAMP(3) NOT NULL,

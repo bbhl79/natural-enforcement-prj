@@ -2,8 +2,24 @@
 // 登录成功与审计同一事务，提交之后才发令牌。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
-import type { LoginRequest, LoginResult, Portal, SecondFactorRequest } from '@ne/contracts'
+import type {
+  ChangePasswordRequest,
+  LoginRequest,
+  LoginResult,
+  PasswordChanged,
+  Portal,
+  SecondFactorRequest,
+  VoluntaryPasswordRequest,
+} from '@ne/contracts'
 import { createPasswordHasher, type PasswordHasher } from '../identity/password-hasher.js'
+import {
+  ADMIN_ROTATION_DAYS,
+  evaluatePassword,
+  FIELD_ROTATION_DAYS,
+  PASSWORD_HISTORY,
+  type PasswordTier,
+} from '../identity/password-policy.js'
+import { endSessionsForPasswordReset } from './password-reset.js'
 import { createTotpSecretCipher, type TotpSecretCipher } from '../identity/totp-secret-cipher.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { accessIssuer, authRunId, jwtIssuerName, jwtSecret, type AccessTokenIssuer } from './access-token.js'
@@ -11,17 +27,26 @@ import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
 import { ENTRY_MODE, classifyZone } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
+import { SessionService } from './session.service.js'
 import { TotpReplay } from './totp-replay.js'
 import { verifyTotp } from './totp.js'
 
 const BUSINESS_ENTER = 'business:enter'
 const ADMIN_ENTER = 'admin:enter'
 const STEP_TTL_MS = 5 * 60 * 1000
+const PASSWORD_STEP_ATTEMPTS = 5
 const BUSINESS_IDLE_MS = 30 * 60 * 1000
 const ADMIN_IDLE_MS = 15 * 60 * 1000
 const BUSINESS_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000
 const ADMIN_ABSOLUTE_MS = 12 * 60 * 60 * 1000
 const LOGIN_FAILED = '登录失败'
+
+export class PasswordRejected extends Error {
+  constructor() {
+    super('新口令未通过')
+    this.name = 'PasswordRejected'
+  }
+}
 
 export class AuditWriteFailed extends Error {
   constructor() {
@@ -36,6 +61,8 @@ interface QualifiedUser {
   displayName: string
   passwordHash: string
   mustChangePassword: boolean
+  passwordChangedAt: Date | null
+  passwordMeetsAdminTier: boolean
   totpSecret: string | null
   enabled: boolean
   generation: number
@@ -57,6 +84,7 @@ export class LoginService {
     @Inject(ENTRY_MODE) private readonly entryMode: string | null,
     private readonly failures: FailureCounter,
     private readonly totpReplay: TotpReplay,
+    private readonly sessions: SessionService,
   ) {}
 
   private issuer(): { tokens: AccessTokenIssuer; run: string } {
@@ -69,8 +97,8 @@ export class LoginService {
     zone?: { peer?: string; header?: string },
   ): Promise<{ body: LoginResult; refresh: string | null }> {
     const user = await this.findQualified(input.loginName)
-    const passwordOk = await this.hasher.verify(input.password, user?.passwordHash ?? null)
-    if (!user || !user.enabled || !passwordOk) {
+    const passwordCheck = await this.hasher.verify(input.password, user?.passwordHash ?? null)
+    if (!user || !user.enabled || !passwordCheck.ok) {
       await this.recordFailure(user, input.loginName)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
@@ -79,9 +107,11 @@ export class LoginService {
       await this.recordFailure(user, input.loginName)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
-    const step = this.nextStep(user, input.portal, zone)
-    if (step) return { body: await this.issueStep(user, input.portal, step), refresh: null }
-    return this.establish(user, input.portal)
+    const fresh = await this.applyPasswordAge(user)
+    if (passwordCheck.needsRehash && !fresh.mustChangePassword) await this.rehash(fresh.id, input.password)
+    const step = this.nextStep(fresh, input.portal, zone)
+    if (step) return { body: await this.issueStep(fresh, input.portal, step), refresh: null }
+    return this.establish(fresh, input.portal)
   }
 
   async submitSecondFactor(
@@ -138,7 +168,143 @@ export class LoginService {
     const fresh = await this.totpReplay.claim(qualified.id, match.step)
     if (!fresh) throw new UnauthorizedException(LOGIN_FAILED)
     await this.db.stepCredential.delete({ where: { id: credential.id } })
-    return this.establish(qualified, portal)
+    const aged = await this.applyPasswordAge(qualified)
+    if (aged.mustChangePassword) return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
+    return this.establish(aged, portal)
+  }
+
+  async changePassword(
+    authorization: string | undefined,
+    input: VoluntaryPasswordRequest,
+  ): Promise<PasswordChanged> {
+    const session = await this.sessions.openForPassword(authorization)
+    const user = await this.findQualified(session.loginName)
+    if (!user || user.id !== session.userId) throw new UnauthorizedException(LOGIN_FAILED)
+    const current = await this.hasher.verify(input.currentPassword, user.passwordHash)
+    if (!current.ok) {
+      await this.recordFailure(user, user.loginName)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const tier: PasswordTier = user.admin ? 'admin' : 'field'
+    const recent = await this.recentHashes(user.id, user.passwordHash)
+    let matched: string | undefined
+    for (const hash of recent) {
+      if ((await this.hasher.verify(input.password, hash)).ok) {
+        matched = hash
+        break
+      }
+    }
+    const evaluation = evaluatePassword(input.password, { tier, history: recent, matchesHistory: matched })
+    if (!evaluation.ok) throw new PasswordRejected()
+    const now = this.clock.now()
+    const passwordHash = await this.hasher.hash(input.password)
+    await this.db.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          passwordChangedAt: new Date(now),
+          passwordMeetsAdminTier: evaluation.meetsAdminTier,
+        },
+      })
+      await this.rememberHash(tx, user.id, user.passwordHash, new Date(now - 1))
+      await tx.passwordHistory.create({
+        data: { userId: user.id, passwordHash, createdAt: new Date(now) },
+      })
+    })
+    await endSessionsForPasswordReset(this.db, user.id, now, { mustChangePassword: false })
+    return {}
+  }
+
+  async submitPassword(input: ChangePasswordRequest): Promise<{ body: LoginResult; refresh: string }> {
+    const now = this.clock.now()
+    const credential = await this.db.stepCredential.findFirst({
+      where: { tokenHash: sha256(input.stepToken), step: 'changePassword' },
+      select: {
+        id: true,
+        portal: true,
+        expiresAt: true,
+        generation: true,
+        failures: true,
+        user: { select: { id: true, loginName: true } },
+      },
+    })
+    const portal = credential?.portal
+    if (
+      !credential ||
+      (portal !== 'admin' && portal !== 'business') ||
+      credential.expiresAt.getTime() <= now ||
+      credential.failures >= PASSWORD_STEP_ATTEMPTS
+    ) {
+      if (credential) await this.invalidateStep(credential.id)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const user = await this.findQualified(credential.user.loginName)
+    const locked = user?.lockedUntil !== null && user !== null && user.lockedUntil.getTime() > now
+    if (
+      !user ||
+      user.id !== credential.user.id ||
+      !user.enabled ||
+      user.generation !== credential.generation ||
+      locked ||
+      (portal === 'admin' ? !user.admin : !user.business)
+    ) {
+      await this.invalidateStep(credential.id)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const tier: PasswordTier = user.admin ? 'admin' : 'field'
+    const recent = await this.recentHashes(user.id, user.passwordHash)
+    let matched: string | undefined
+    for (const hash of recent) {
+      if ((await this.hasher.verify(input.password, hash)).ok) {
+        matched = hash
+        break
+      }
+    }
+    const evaluation = evaluatePassword(input.password, {
+      tier,
+      history: recent,
+      matchesHistory: matched,
+    })
+    if (!evaluation.ok) {
+      await this.recordPasswordStepFailure(credential.id, credential.failures)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const passwordHash = await this.hasher.hash(input.password)
+    await this.db.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          passwordChangedAt: new Date(now),
+          passwordMeetsAdminTier: evaluation.meetsAdminTier,
+        },
+      })
+      await this.rememberHash(tx, user.id, user.passwordHash, new Date(now - 1))
+      await tx.passwordHistory.create({
+        data: { userId: user.id, passwordHash, createdAt: new Date(now) },
+      })
+      await tx.stepCredential.delete({ where: { id: credential.id } })
+    })
+    return this.establish(user, portal)
+  }
+
+  /** 初始口令或到期口令先结束全部会话。到期拿记下的更换时刻加档位周期，和注入时钟比。 */
+  private async applyPasswordAge(user: QualifiedUser): Promise<QualifiedUser> {
+    const now = this.clock.now()
+    const period = (user.admin ? ADMIN_ROTATION_DAYS : FIELD_ROTATION_DAYS) * 24 * 60 * 60 * 1000
+    const expired =
+      user.passwordChangedAt !== null && user.passwordChangedAt.getTime() + period <= now
+    if (!user.mustChangePassword && !expired) return user
+    const generation = await endSessionsForPasswordReset(this.db, user.id, now, { mustChangePassword: true })
+    return { ...user, mustChangePassword: true, generation }
+  }
+
+  private async rehash(userId: string, password: string): Promise<void> {
+    const passwordHash = await this.hasher.hash(password)
+    await this.db.user.update({ where: { id: userId }, data: { passwordHash } })
   }
 
   private nextStep(
@@ -169,6 +335,8 @@ export class LoginService {
         displayName: true,
         passwordHash: true,
         mustChangePassword: true,
+        passwordChangedAt: true,
+        passwordMeetsAdminTier: true,
         totpSecret: true,
         enabled: true,
         generation: true,
@@ -196,6 +364,8 @@ export class LoginService {
       displayName: row.displayName,
       passwordHash: row.passwordHash,
       mustChangePassword: row.mustChangePassword,
+      passwordChangedAt: row.passwordChangedAt,
+      passwordMeetsAdminTier: row.passwordMeetsAdminTier,
       totpSecret: row.totpSecret,
       enabled: row.enabled,
       generation: row.generation,
@@ -306,6 +476,44 @@ export class LoginService {
       },
     })
     return { stepToken: token, step }
+  }
+
+  private async rememberHash(
+    tx: { passwordHistory: PrismaService['passwordHistory'] },
+    userId: string,
+    passwordHash: string,
+    createdAt: Date,
+  ): Promise<void> {
+    const known = await tx.passwordHistory.findFirst({
+      where: { userId, passwordHash },
+      select: { id: true },
+    })
+    if (known) return
+    await tx.passwordHistory.create({ data: { userId, passwordHash, createdAt } })
+  }
+
+  /** 复杂度或历史防重没通过也算。记满 5 次就作废，但不计入登录失败计数。 */
+  private async recordPasswordStepFailure(id: string, failures: number): Promise<void> {
+    if (failures + 1 >= PASSWORD_STEP_ATTEMPTS) {
+      await this.invalidateStep(id)
+      return
+    }
+    await this.db.stepCredential.update({ where: { id }, data: { failures: { increment: 1 } } })
+  }
+
+  private async recentHashes(userId: string, current: string): Promise<string[]> {
+    const rows = await this.db.passwordHistory.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: PASSWORD_HISTORY,
+      select: { passwordHash: true },
+    })
+    const hashes = [current]
+    for (const row of rows) {
+      if (!hashes.includes(row.passwordHash)) hashes.push(row.passwordHash)
+      if (hashes.length === PASSWORD_HISTORY) break
+    }
+    return hashes
   }
 
   private async invalidateStep(id: string): Promise<void> {

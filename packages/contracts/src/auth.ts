@@ -6,11 +6,13 @@ import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 
 export const AUTH_ROUTES = {
   login: '/auth/login',
+  loginPassword: '/auth/login/password',
   secondFactor: '/auth/login/second-factor',
   refresh: '/auth/refresh',
   me: '/auth/me',
   logout: '/auth/logout',
   logoutAll: '/auth/logout-all',
+  password: '/auth/password',
 } as const
 
 export const PortalSchema = z.enum(['business', 'admin'])
@@ -45,6 +47,27 @@ export type LoginStepRequired = z.infer<typeof LoginStepRequiredSchema>
 
 export const LoginResultSchema = z.union([SessionEstablishedSchema, LoginStepRequiredSchema])
 export type LoginResult = z.infer<typeof LoginResultSchema>
+
+/** 强制改密。身份在步骤凭证里，不在访问令牌里。 */
+export const ChangePasswordRequestSchema = z
+  .object({
+    stepToken: z.string().min(1),
+    password: z.string().min(1).max(128),
+  })
+  .strict()
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>
+
+/** 自愿改密走已有会话。当前口令和新口令都在正文里。 */
+export const VoluntaryPasswordRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    password: z.string().min(1).max(128),
+  })
+  .strict()
+export type VoluntaryPasswordRequest = z.infer<typeof VoluntaryPasswordRequestSchema>
+
+export const PasswordChangedSchema = z.object({}).strict()
+export type PasswordChanged = z.infer<typeof PasswordChangedSchema>
 
 export const SecondFactorRequestSchema = z
   .object({
@@ -88,6 +111,16 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     method: 'post',
     path: AUTH_ROUTES.login,
     requestBody: LoginRequestSchema,
+    responses: {
+      200: LoginResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.loginPassword,
+    requestBody: ChangePasswordRequestSchema,
     responses: {
       200: LoginResultSchema,
       400: ValidationErrorSchema,
@@ -141,6 +174,17 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     bearer: true,
     responses: {
       200: LogoutAllResultSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.password,
+    bearer: true,
+    requestBody: VoluntaryPasswordRequestSchema,
+    responses: {
+      200: PasswordChangedSchema,
+      400: ValidationErrorSchema,
       401: HttpErrorSchema,
     },
   },

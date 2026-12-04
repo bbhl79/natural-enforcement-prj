@@ -67,6 +67,10 @@ model User {
   enabled            Boolean  @default(true)
   passwordHash       String
   mustChangePassword Boolean  @default(false)
+  // 口令被接受时记下的时刻。到期拿它加上档位周期和当前时钟比。空表示还没有记下。
+  passwordChangedAt  DateTime?
+  // 被接受的口令是否达到管理档。重评只看这个判定和更换时刻，不留明文。
+  passwordMeetsAdminTier Boolean @default(false)
   totpSecret         String?
   // 结束全部会话时加一。步骤凭证记下签发时的值，提交时对不上就作废。
   generation         Int      @default(0)
@@ -76,6 +80,18 @@ model User {
   affiliations       OrganizationAffiliation[]
   sessions           Session[]
   stepCredentials    StepCredential[]
+  passwordHistory    PasswordHistory[]
+}
+
+// 近 5 次口令哈希。只存哈希，按更换时刻从新到旧取。
+model PasswordHistory {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  passwordHash String
+  createdAt    DateTime
+
+  @@index([userId, createdAt])
 }
 
 // 会话与步骤凭证（#157）。到期与空闲拿记下的时刻和注入时钟比，不靠 Redis TTL。
@@ -107,6 +123,8 @@ model StepCredential {
   createdAt DateTime
   // 签发时的用户世代号。停用、重置口令或管理资格变化会让它和用户对不上。
   generation Int
+  // 改密凭证的失败次数。复杂度或历史防重没通过也算。用尽后必须重新登录。
+  failures   Int      @default(0)
 
   @@unique([userId, portal])
 }

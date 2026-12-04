@@ -27,6 +27,14 @@ export class SessionService implements OnModuleDestroy {
     @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
   ) {}
 
+  /** 自愿改密认的是已建立的会话。两端都接受，不查权限点，也不更新空闲。 */
+  async openForPassword(
+    authorization: string | undefined,
+  ): Promise<{ userId: string; loginName: string }> {
+    const session = await this.openSession(authorization)
+    return { userId: session.userId, loginName: session.user.loginName }
+  }
+
   async currentUser(authorization: string | undefined): Promise<CurrentUser> {
     const session = await this.openSession(authorization)
     return {

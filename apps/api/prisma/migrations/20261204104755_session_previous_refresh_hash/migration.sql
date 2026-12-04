@@ -1,2 +1,3 @@
 -- 上一枚已旋转走的刷新令牌哈希（#159）。再拿它来只结束这一条会话。
-ALTER TABLE "Session" ADD COLUMN "previousRefreshHash" TEXT;
+-- 列在创建 Session 的迁移里，时间戳更早的这一份不再改表。
+-- 已应用过旧版的库由后面的迁移补上这一列。

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Req, Res } from '@nestjs/common'
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Req, Res } from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -10,29 +10,35 @@ import {
   AUTH_ROUTES,
   CurrentUserSchema,
   HttpErrorSchema,
+  ChangePasswordRequestSchema,
   LoginRequestSchema,
   LoginResultSchema,
   LogoutAllResultSchema,
+  PasswordChangedSchema,
   LogoutRequestSchema,
   LogoutResultSchema,
   RefreshRequestSchema,
   RefreshResultSchema,
   SecondFactorRequestSchema,
   ValidationErrorSchema,
+  VoluntaryPasswordRequestSchema,
+  type ChangePasswordRequest,
   type CurrentUser,
   type LoginRequest,
   type LoginResult,
   type LogoutAllResult,
   type LogoutRequest,
   type LogoutResult,
+  type PasswordChanged,
   type RefreshRequest,
   type RefreshResult,
   type SecondFactorRequest,
+  type VoluntaryPasswordRequest,
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
 import { clearRefreshCookie, readRefreshCookie, setRefreshCookie, type RefreshCookieResponse } from './refresh-cookie.js'
-import { LoginService } from './login.service.js'
+import { LoginService, PasswordRejected } from './login.service.js'
 import { SessionService } from './session.service.js'
 
 const zodPipe = new ZodValidationPipe()
@@ -80,6 +86,30 @@ export class AuthController {
       peer: req.socket?.remoteAddress,
       header: headerValue(req.headers['x-network-zone']),
     })
+    if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
+    return outcome.body
+  }
+
+  @Post(AUTH_ROUTES.loginPassword)
+  @HttpCode(200)
+  @ApiContractResponse({
+    status: 200,
+    description: '改密成功的当次建立会话',
+    schema: LoginResultSchema,
+  })
+  @ApiBadRequestResponse({
+    description: '请求体契约校验失败',
+    standardSchema: ValidationErrorSchema,
+  })
+  @ApiUnauthorizedResponse({
+    description: '改密凭证无效或新口令未通过',
+    standardSchema: HttpErrorSchema,
+  })
+  async changePassword(
+    @Body({ schema: ChangePasswordRequestSchema, pipes: [zodPipe] }) body: ChangePasswordRequest,
+    @Res({ passthrough: true }) res: RefreshCookieResponse,
+  ): Promise<LoginResult> {
+    const outcome = await this.loginService.submitPassword(body)
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }
@@ -165,6 +195,32 @@ export class AuthController {
     const outcome = await this.sessions.logout(authorization, body, readRefreshCookie(cookie))
     if (outcome.clearRefresh) clearRefreshCookie(res)
     return {}
+  }
+
+  @Post(AUTH_ROUTES.password)
+  @HttpCode(200)
+  @ApiBearerAuth('bearer')
+  @ApiContractResponse({
+    status: 200,
+    description: '自愿改密成功后结束该用户的全部会话',
+    schema: PasswordChangedSchema,
+  })
+  @ApiBadRequestResponse({
+    description: '新口令不合复杂度或历史规则，或请求体契约校验失败',
+    standardSchema: ValidationErrorSchema,
+  })
+  @ApiUnauthorizedResponse({
+    description: '访问令牌无效，或当前口令错误',
+    standardSchema: HttpErrorSchema,
+  })
+  changePasswordVoluntary(
+    @Headers('authorization') authorization: string | undefined,
+    @Body({ schema: VoluntaryPasswordRequestSchema, pipes: [zodPipe] }) body: VoluntaryPasswordRequest,
+  ): Promise<PasswordChanged> {
+    return this.loginService.changePassword(authorization, body).catch((error: unknown) => {
+      if (error instanceof PasswordRejected) throw new BadRequestException('新口令未通过')
+      throw error
+    })
   }
 
   @Post(AUTH_ROUTES.logoutAll)
