@@ -6,14 +6,17 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
-import { accessToken } from '../src/session/memory.js'
+import { accessToken, forgetAccessToken } from '../src/session/memory.js'
 
 const LOGIN_NAME = 'typed-on-the-login-screen'
 const PASSWORD = 'typed-on-the-login-screen'
 
 afterEach(() => {
   cleanup()
+  forgetAccessToken()
   window.history.replaceState(null, '', '/')
+  window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 function renderAt(path: string, fetchImpl: typeof fetch = fetch): void {

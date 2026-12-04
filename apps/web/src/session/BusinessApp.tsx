@@ -31,8 +31,6 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     return () => window.removeEventListener('popstate', sync)
   }, [path, signedIn])
 
-  if (accessToken() === null || path === '/login') {
-    return <LoginScreen fetchImpl={fetchImpl} />
-  }
+  if (!signedIn) return <LoginScreen fetchImpl={fetchImpl} />
   return <div data-testid="business-shell" />
 }
