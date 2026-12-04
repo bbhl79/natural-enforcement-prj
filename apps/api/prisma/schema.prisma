@@ -70,6 +70,37 @@ model User {
   totpSecret         String?
   createdAt          DateTime @default(now())
   affiliations       OrganizationAffiliation[]
+  sessions           Session[]
+  stepCredentials    StepCredential[]
+}
+
+// 会话与步骤凭证（#157）。到期与空闲拿记下的时刻和注入时钟比，不靠 Redis TTL。
+// 刷新令牌与步骤凭证只存哈希。
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  portal           String
+  generation       Int
+  refreshHash      String
+  createdAt        DateTime
+  lastActivityAt   DateTime
+  absoluteExpiresAt DateTime
+  idleExpiresAt    DateTime
+  revokedAt        DateTime?
+}
+
+model StepCredential {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  portal    String
+  step      String
+  tokenHash String
+  expiresAt DateTime
+  createdAt DateTime
+
+  @@unique([userId, portal])
 }
 
 model OrganizationAffiliation {

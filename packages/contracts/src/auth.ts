@@ -1,0 +1,97 @@
+// 登录、当前用户与登出的契约（规格 §2、§5、§6、§21）。
+// 直接建立会话给出 accessToken；还要后续步骤时只给 stepToken 与 step。
+import { z } from 'zod'
+import type { ApiContractEndpoint } from './api-contract.js'
+import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
+
+export const AUTH_ROUTES = {
+  login: '/auth/login',
+  me: '/auth/me',
+  logout: '/auth/logout',
+} as const
+
+export const PortalSchema = z.enum(['business', 'admin'])
+export type Portal = z.infer<typeof PortalSchema>
+
+export const LoginStepSchema = z.enum(['changePassword', 'secondFactor'])
+export type LoginStep = z.infer<typeof LoginStepSchema>
+
+export const LoginRequestSchema = z
+  .object({
+    loginName: z.string().min(1).max(128),
+    password: z.string().min(1).max(128),
+    portal: PortalSchema,
+  })
+  .strict()
+export type LoginRequest = z.infer<typeof LoginRequestSchema>
+
+export const SessionEstablishedSchema = z
+  .object({
+    accessToken: z.string().min(1),
+  })
+  .strict()
+export type SessionEstablished = z.infer<typeof SessionEstablishedSchema>
+
+export const LoginStepRequiredSchema = z
+  .object({
+    stepToken: z.string().min(1),
+    step: LoginStepSchema,
+  })
+  .strict()
+export type LoginStepRequired = z.infer<typeof LoginStepRequiredSchema>
+
+export const LoginResultSchema = z.union([SessionEstablishedSchema, LoginStepRequiredSchema])
+export type LoginResult = z.infer<typeof LoginResultSchema>
+
+export const CurrentUserSchema = z
+  .object({
+    loginName: z.string(),
+    displayName: z.string(),
+    portal: PortalSchema,
+  })
+  .strict()
+export type CurrentUser = z.infer<typeof CurrentUserSchema>
+
+export const LogoutRequestSchema = z
+  .object({
+    portal: PortalSchema,
+  })
+  .strict()
+export type LogoutRequest = z.infer<typeof LogoutRequestSchema>
+
+export const LogoutResultSchema = z.object({}).strict()
+export type LogoutResult = z.infer<typeof LogoutResultSchema>
+
+export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
+  {
+    method: 'post',
+    path: AUTH_ROUTES.login,
+    requestBody: LoginRequestSchema,
+    responses: {
+      200: LoginResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: AUTH_ROUTES.me,
+    bearer: true,
+    responses: {
+      200: CurrentUserSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.logout,
+    bearer: true,
+    requestBody: LogoutRequestSchema,
+    responses: {
+      200: LogoutResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+    },
+  },
+]

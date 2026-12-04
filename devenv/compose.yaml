@@ -156,6 +156,8 @@ services:
       NE_SEED_SYSADMIN_TOTP: ${NE_SEED_SYSADMIN_TOTP:?devenv 需注入 NE_SEED_SYSADMIN_TOTP}
       NE_SEED_SECADMIN_TOTP: ${NE_SEED_SECADMIN_TOTP:?devenv 需注入 NE_SEED_SECADMIN_TOTP}
       NE_SEED_AUDITADMIN_TOTP: ${NE_SEED_AUDITADMIN_TOTP:?devenv 需注入 NE_SEED_AUDITADMIN_TOTP}
+      # 集成测试在 tools 里调用 createApp()，签发与校验发生在这个进程。worker 仍不接收。
+      JWT_SECRET: ${JWT_SECRET:?devenv 需注入 JWT_SECRET（每 worktree 随机，devenv 自动生成）}
       AUTH_ENTRY_MODE: static-intranet
       COOKIE_SECURE: "false"
       AUTH_REDIS_PREFIX: ${AUTH_REDIS_PREFIX:?devenv 需注入 AUTH_REDIS_PREFIX}

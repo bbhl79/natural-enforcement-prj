@@ -31,6 +31,8 @@ export interface ApiContractEndpoint {
   readonly pathParams?: z.ZodObject
   /** 响应头契约（按状态码；OpenAPI response.headers，如 Content-Disposition） */
   readonly responseHeaders?: Readonly<Record<number, z.ZodObject>>
+  /** 该端点要求访问令牌。OpenAPI 必须声明 bearer。 */
+  readonly bearer?: boolean
   readonly responses: Readonly<Record<number, ApiContractResponseBody>>
 }
 

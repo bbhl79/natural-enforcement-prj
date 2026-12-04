@@ -54,6 +54,8 @@ catalog:
   "@nestjs/swagger": "12.1.2"
   reflect-metadata: "0.2.2"
   rxjs: "7.8.2"
+  # JWT 只此一家（调研 auth-crypto-stack：jose 6.2.19，2026-11-30 发布，零传递依赖）。
+  jose: "6.2.19"
   # Prisma 7（Rust-free：prisma-client generator + adapter-pg）；CLI latest 是 8.0.0-rc，不押 RC
   prisma: "7.10.1"
   "@prisma/client": "7.10.1"

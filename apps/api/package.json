@@ -28,6 +28,7 @@
     "@prisma/client": "catalog:",
     "bullmq": "catalog:",
     "ioredis": "catalog:",
+    "jose": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
     "zod": "catalog:"
