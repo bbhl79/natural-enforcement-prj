@@ -311,6 +311,39 @@ describe('内网也不省略管理后台的动态口令', () => {
   })
 })
 
+describe('可信代理名单为空', () => {
+  it('自带 x-network-zone: intranet 仍按互联网处理', async () => {
+    const previous = process.env.TRUSTED_PROXIES
+    process.env.TRUSTED_PROXIES = ''
+    const app = await createApp({ logger: false, entryMode: 'proxy' })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const loginName = process.env.NE_SEED_FIELD_LOGIN
+      const password = process.env.NE_SEED_FIELD_PASSWORD
+      if (!loginName || !password) throw new Error('缺少种子一线登录环境变量')
+      const res = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-network-zone': 'intranet',
+        },
+        body: JSON.stringify({ loginName, password, portal: 'business' }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { accessToken?: string; stepToken?: string; step?: string }
+      expect(body.accessToken).toBeUndefined()
+      expect(body.step).toBe('secondFactor')
+      expect(body.stepToken?.length).toBeGreaterThan(0)
+      expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.TRUSTED_PROXIES
+      else process.env.TRUSTED_PROXIES = previous
+      await app.close()
+    }
+  })
+})
+
 describe('管理资格与端隔离', () => {
   it('种子一线用户建立管理会话被拒绝', async () => {
     const loginName = process.env.NE_SEED_FIELD_LOGIN
