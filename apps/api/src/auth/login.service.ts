@@ -11,6 +11,7 @@ import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
 import { ENTRY_MODE, zoneFor } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
+import { TotpReplay } from './totp-replay.js'
 import { verifyTotp } from './totp.js'
 
 const BUSINESS_ENTER = 'business:enter'
@@ -53,6 +54,7 @@ export class LoginService {
     @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
     @Inject(ENTRY_MODE) private readonly entryMode: string | null,
     private readonly failures: FailureCounter,
+    private readonly totpReplay: TotpReplay,
   ) {}
 
   private issuer(): { tokens: AccessTokenIssuer; run: string } {
@@ -123,6 +125,8 @@ export class LoginService {
     }
     const match = verifyTotp(secret, input.totp, now)
     if (!match.ok) throw new UnauthorizedException(LOGIN_FAILED)
+    const fresh = await this.totpReplay.claim(qualified.id, match.step)
+    if (!fresh) throw new UnauthorizedException(LOGIN_FAILED)
     await this.db.stepCredential.delete({ where: { id: credential.id } })
     return this.establish(qualified, portal)
   }

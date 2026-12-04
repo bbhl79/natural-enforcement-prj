@@ -6,6 +6,7 @@ import { ENTRY_MODE } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
 import { LoginService } from './login.service.js'
 import { SessionService } from './session.service.js'
+import { TotpReplay } from './totp-replay.js'
 
 @Module({
   controllers: [AuthController],
@@ -13,6 +14,7 @@ import { SessionService } from './session.service.js'
     LoginService,
     SessionService,
     FailureCounter,
+    TotpReplay,
     { provide: CLOCK, useClass: SystemClock },
     { provide: AUDIT_FAILURE, useClass: NoAuditFailure },
     {
