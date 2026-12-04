@@ -224,6 +224,76 @@ async function expectRecheckRejects(
   }
 }
 
+describe('步骤凭证提交', () => {
+  it('同一用户同一端重新登录后，旧的步骤凭证提交被拒绝', async () => {
+    const issuedAt = 1_700_000_700_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app)
+      const first = await loginAdminStep(baseUrl, user)
+      const second = await loginAdminStep(baseUrl, user)
+      expect(second.stepToken).not.toBe(first.stepToken)
+      const submitted = await submitFactor(
+        baseUrl,
+        first.stepToken,
+        totpCode(user.secret, totpStep(issuedAt)),
+      )
+      expect(submitted.status).toBe(401)
+      expect(((await submitted.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+      expect(submitted.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('注入时钟拨过凭证记下的到期时刻后，再提交被拒绝', async () => {
+    const issuedAt = 1_700_000_730_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app)
+      const step = await loginAdminStep(baseUrl, user)
+      const expiresAt = issuedAt + 5 * 60 * 1000
+      clock.set({ epochMs: expiresAt })
+      const submitted = await submitFactor(
+        baseUrl,
+        step.stepToken,
+        totpCode(user.secret, totpStep(expiresAt)),
+      )
+      expect(submitted.status).toBe(401)
+      expect(((await submitted.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+      expect(submitted.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+async function loginAdminStep(
+  baseUrl: string,
+  user: { loginName: string; password: string },
+): Promise<{ stepToken: string }> {
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
+  })
+  expect(login.status).toBe(200)
+  const body = (await login.json()) as { stepToken?: string; accessToken?: string }
+  expect(body.accessToken).toBeUndefined()
+  expect(typeof body.stepToken).toBe('string')
+  return { stepToken: body.stepToken! }
+}
+
 describe('管理资格与端隔离', () => {
   it('种子一线用户建立管理会话被拒绝', async () => {
     const loginName = process.env.NE_SEED_FIELD_LOGIN
