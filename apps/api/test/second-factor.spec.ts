@@ -294,6 +294,23 @@ async function loginAdminStep(
   return { stepToken: body.stepToken! }
 }
 
+describe('内网也不省略管理后台的动态口令', () => {
+  it('系统管理员只交口令，不建立管理会话', async () => {
+    const admin = seedSysadmin()
+    const res = await fetch(`${ctx.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName: admin.loginName, password: admin.password, portal: 'admin' }),
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { accessToken?: string; stepToken?: string; step?: string }
+    expect(body.accessToken).toBeUndefined()
+    expect(body.step).toBe('secondFactor')
+    expect(body.stepToken?.length).toBeGreaterThan(0)
+    expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+  })
+})
+
 describe('管理资格与端隔离', () => {
   it('种子一线用户建立管理会话被拒绝', async () => {
     const loginName = process.env.NE_SEED_FIELD_LOGIN
