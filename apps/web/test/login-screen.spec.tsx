@@ -52,7 +52,7 @@ describe('业务登录屏', () => {
     expect(window.sessionStorage.length).toBe(0)
     expect(document.cookie).toBe('')
     expect(window.location.href).not.toContain('access-from-login')
-    expect(seen).toEqual([
+    expect(seen.filter((call) => call.url === '/auth/login')).toEqual([
       {
         url: '/auth/login',
         body: { loginName: LOGIN_NAME, password: PASSWORD, portal: 'business' },

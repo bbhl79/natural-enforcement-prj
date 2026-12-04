@@ -35,9 +35,12 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     return () => window.removeEventListener('popstate', sync)
   }, [path, signedIn])
 
-  const leave = async (path: string, body?: string): Promise<void> => {
+  const leave = (path: string, body?: string): void => {
     const token = accessToken()
-    await (fetchImpl ?? fetch)(path, {
+    forgetAccessToken()
+    window.history.pushState(null, '', '/login')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    void (fetchImpl ?? fetch)(path, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -45,9 +48,6 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
       },
       ...(body ? { body } : {}),
     })
-    forgetAccessToken()
-    window.history.pushState(null, '', '/login')
-    window.dispatchEvent(new PopStateEvent('popstate'))
   }
 
   if (!signedIn) return <LoginScreen fetchImpl={fetchImpl} />
@@ -66,11 +66,11 @@ function BusinessShell({ leave }: { leave: (path: string, body?: string) => Prom
       <Button
         data-testid="logout"
         htmlType="button"
-        onClick={() => void leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'business' }))}
+        onClick={() => leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'business' }))}
       >
         登出
       </Button>
-      <Button data-testid="logout-all" htmlType="button" onClick={() => void leave(AUTH_ROUTES.logoutAll)}>
+      <Button data-testid="logout-all" htmlType="button" onClick={() => leave(AUTH_ROUTES.logoutAll)}>
         退出全部
       </Button>
     </div>

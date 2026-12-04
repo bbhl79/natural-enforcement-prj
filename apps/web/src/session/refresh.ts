@@ -1,4 +1,5 @@
 import { AUTH_ROUTES, RefreshResultSchema, type Portal } from '@ne/contracts'
+import { resolveApiBaseUrl } from '../api.js'
 
 export type RefreshOutcome =
   | { ok: true; accessToken: string }
@@ -38,7 +39,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 async function postRefresh(options: RefreshCoordinatorOptions): Promise<RefreshOutcome> {
-  const response = await options.fetchImpl(AUTH_ROUTES.refresh, {
+  const response = await options.fetchImpl(new URL(AUTH_ROUTES.refresh, resolveApiBaseUrl()), {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
