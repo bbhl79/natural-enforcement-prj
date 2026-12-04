@@ -109,4 +109,53 @@ describe('POST /auth/login/second-factor', () => {
       await app.close()
     }
   })
+
+  it('同一枚动态口令在允许窗口内不能再交一次', async () => {
+    const issuedAt = 1_700_000_500_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const admin = seedSysadmin()
+      const code = totpCode(admin.secret, totpStep(issuedAt))
+      const first = await loginStep(baseUrl, admin)
+      const accepted = await submitFactor(baseUrl, first.stepToken, code)
+      expect(accepted.status).toBe(200)
+
+      const again = await loginStep(baseUrl, admin)
+      const replayed = await submitFactor(baseUrl, again.stepToken, code)
+      expect(replayed.status).toBe(401)
+      expect(((await replayed.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+      expect(replayed.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
+
+async function loginStep(
+  baseUrl: string,
+  admin: { loginName: string; password: string },
+): Promise<{ stepToken: string }> {
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName: admin.loginName, password: admin.password, portal: 'admin' }),
+  })
+  expect(login.status).toBe(200)
+  const step = (await login.json()) as { stepToken?: string; accessToken?: string }
+  expect(step.accessToken).toBeUndefined()
+  expect(typeof step.stepToken).toBe('string')
+  return { stepToken: step.stepToken! }
+}
+
+function submitFactor(baseUrl: string, stepToken: string, totp: string): Promise<Response> {
+  return fetch(`${baseUrl}/auth/login/second-factor`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ stepToken, totp }),
+  })
+}
