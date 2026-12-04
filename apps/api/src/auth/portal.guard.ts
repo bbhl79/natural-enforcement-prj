@@ -19,6 +19,7 @@ export function portalGuard(required: Portal): Type<CanActivate> {
       const request = context.switchToHttp().getRequest<{ headers: { authorization?: string } }>()
       const user = await this.sessions.currentUser(request.headers.authorization)
       if (user.portal !== required) throw new ForbiddenException('端不符')
+      await this.sessions.touchActivity(request.headers.authorization)
       return true
     }
   }

@@ -87,6 +87,8 @@ model Session {
   portal           String
   generation       Int
   refreshHash      String
+  // 上一枚已旋转走的刷新令牌哈希。再拿它来只结束这一条，不签发新令牌。
+  previousRefreshHash String?
   createdAt        DateTime
   lastActivityAt   DateTime
   absoluteExpiresAt DateTime

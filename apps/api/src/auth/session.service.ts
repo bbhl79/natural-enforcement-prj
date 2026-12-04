@@ -1,16 +1,30 @@
-// 当前用户与登出。会话以访问令牌里的 sid 为准，并核对声明的端。
-import { createHash } from 'node:crypto'
-import { ForbiddenException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
+// 当前用户、刷新与登出。刷新只认 Cookie；访问令牌里的 sid 只用于当前用户和登出。
+import { createHash, randomBytes } from 'node:crypto'
+import { ForbiddenException, Inject, Injectable, Logger, UnauthorizedException, type OnModuleDestroy } from '@nestjs/common'
+import { Redis } from 'ioredis'
 import type { CurrentUser, LogoutRequest, Portal } from '@ne/contracts'
+import { redisUrl } from '../queue/evidence-queue.constants.js'
 import { PrismaService } from '../prisma/prisma.service.js'
-import { authRunId, jwtIssuerName, jwtSecret, verifyAccessToken } from './access-token.js'
+import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
+import {
+  ACCESS_TTL_MS,
+  accessIssuer,
+  authRunId,
+  jwtIssuerName,
+  jwtSecret,
+  verifyAccessToken,
+} from './access-token.js'
 import { CLOCK, type Clock } from './clock.js'
 
 @Injectable()
-export class SessionService {
+export class SessionService implements OnModuleDestroy {
+  private readonly logger = new Logger(SessionService.name)
+  private redisConnection?: Redis
+
   constructor(
     private readonly db: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
   ) {}
 
   async currentUser(authorization: string | undefined): Promise<CurrentUser> {
@@ -22,6 +36,81 @@ export class SessionService {
     }
   }
 
+  /**
+   * 只认刷新 Cookie。声明的端不符时在旋转之前拒绝：哈希不变，会话仍可用。
+   * 访问令牌不参与这次判定。
+   */
+  async refresh(
+    refreshCookie: string | undefined,
+    portal: Portal,
+  ): Promise<{ accessToken: string; refresh: string }> {
+    if (!refreshCookie) throw new UnauthorizedException('刷新令牌无效')
+    const presented = sha256(refreshCookie)
+    const replayed = await this.db.session.findFirst({
+      where: { previousRefreshHash: presented },
+      select: { id: true, revokedAt: true },
+    })
+    if (replayed) {
+      if (replayed.revokedAt === null) {
+        const now = new Date(this.clock.now())
+        await this.db.session.update({
+          where: { id: replayed.id },
+          data: { revokedAt: now, refreshHash: sha256(randomBytes(32).toString('base64url')) },
+        })
+        await bestEffortAudit(this.db, this.auditFailure, this.logger, replayed.id, 'refresh.replayed', false, now)
+      }
+      throw new UnauthorizedException('刷新令牌无效')
+    }
+    const session = await this.db.session.findFirst({
+      where: { refreshHash: presented, revokedAt: null },
+      select: {
+        id: true,
+        userId: true,
+        portal: true,
+        generation: true,
+        idleExpiresAt: true,
+        absoluteExpiresAt: true,
+        user: { select: { enabled: true, generation: true } },
+      },
+    })
+    if (
+      !session ||
+      !session.user.enabled ||
+      session.user.generation !== session.generation ||
+      (session.portal !== 'business' && session.portal !== 'admin')
+    ) {
+      throw new UnauthorizedException('刷新令牌无效')
+    }
+    if (session.portal !== portal) throw new UnauthorizedException('端不符')
+
+    const now = this.clock.now()
+    if (session.idleExpiresAt.getTime() <= now || session.absoluteExpiresAt.getTime() <= now) {
+      await this.db.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date(now) },
+      })
+      throw new UnauthorizedException('刷新令牌无效')
+    }
+    const refresh = randomBytes(32).toString('base64url')
+    await this.db.session.update({
+      where: { id: session.id },
+      data: { refreshHash: sha256(refresh), previousRefreshHash: presented },
+    })
+    const run = authRunId()
+    const accessToken = await accessIssuer(jwtSecret(), jwtIssuerName(), run).issue(
+      {
+        sub: session.userId,
+        sid: session.id,
+        ver: session.generation,
+        run,
+        portal,
+        expMs: Math.min(now + ACCESS_TTL_MS, session.idleExpiresAt.getTime(), session.absoluteExpiresAt.getTime()),
+      },
+      now,
+    )
+    return { accessToken, refresh }
+  }
+
   async logout(
     authorization: string | undefined,
     body: LogoutRequest,
@@ -31,13 +120,101 @@ export class SessionService {
     if (session.portal !== body.portal) throw new ForbiddenException('端不符')
     const now = new Date(this.clock.now())
     await this.db.session.update({ where: { id: session.id }, data: { revokedAt: now } })
+    await bestEffortAudit(this.db, this.auditFailure, this.logger, session.id, 'session.ended', true, now)
     const cookieMatches =
       refreshCookie !== undefined && sha256(refreshCookie) === session.refreshHash && session.portal === body.portal
     return { clearRefresh: cookieMatches }
   }
 
+  /** 只有通过业务或管理端守卫的请求才拨动最后活动。空闲从这次活动重新算。 */
+  async touchActivity(authorization: string | undefined): Promise<void> {
+    const session = await this.openSession(authorization)
+    const now = this.clock.now()
+    const idle = session.portal === 'admin' ? 15 * 60 * 1000 : 30 * 60 * 1000
+    await this.db.session.update({
+      where: { id: session.id },
+      data: {
+        lastActivityAt: new Date(now),
+        idleExpiresAt: new Date(now + idle),
+      },
+    })
+  }
+
+  /** 两端已建立的会话都能调用。结束该用户的全部会话，不查权限点。 */
+  async logoutAll(authorization: string | undefined): Promise<void> {
+    const session = await this.openSession(authorization)
+    const now = new Date(this.clock.now())
+    const generation = await this.db.$transaction(async (tx) => {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      const user = await tx.user.update({
+        where: { id: session.userId },
+        data: { generation: { increment: 1 } },
+        select: { generation: true, loginName: true, displayName: true },
+      })
+      await tx.session.updateMany({
+        where: { userId: session.userId, revokedAt: null },
+        data: { revokedAt: now, generation: user.generation },
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: now,
+          eventType: 'session.ended-all',
+          success: true,
+          actorLogin: user.loginName,
+          actorDisplay: user.displayName,
+          targetLogin: user.loginName,
+          targetDisplay: user.displayName,
+          afterSnapshot: { generation: user.generation },
+        },
+      })
+      return user.generation
+    })
+    await this.writeGeneration(session.userId, generation)
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.redisConnection?.quit()
+  }
+
+  /** Redis 没有就用数据库的世代号回填。对不上就拒绝。不拿键的剩余时间做判定。 */
+  private async requireGeneration(userId: string, generation: number): Promise<void> {
+    const key = this.generationKey(userId)
+    const cached = await this.redis().get(key)
+    if (cached === null) {
+      await this.redis().set(key, String(generation))
+      return
+    }
+    if (cached !== String(generation)) throw new UnauthorizedException('访问令牌无效')
+  }
+
+  private generationKey(userId: string): string {
+    const prefix = process.env.AUTH_REDIS_PREFIX
+    if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+    return `${prefix}:auth:generation:${userId}`
+  }
+
+  /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */
+  private async writeGeneration(userId: string, generation: number): Promise<void> {
+    await this.redis().set(this.generationKey(userId), String(generation))
+  }
+
+  private redis(): Redis {
+    if (this.redisConnection) return this.redisConnection
+    const connection = new Redis(redisUrl(), {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2_000,
+      lazyConnect: true,
+    })
+    connection.on('error', (err: Error) => {
+      this.logger.error(`会话世代号连接错误：${err.message}`)
+    })
+    this.redisConnection = connection
+    return connection
+  }
+
   private async openSession(authorization: string | undefined): Promise<{
     id: string
+    userId: string
     portal: Portal
     refreshHash: string
     user: { loginName: string; displayName: string }
@@ -58,14 +235,21 @@ export class SessionService {
         generation: true,
         refreshHash: true,
         revokedAt: true,
-        user: { select: { loginName: true, displayName: true, enabled: true } },
+        idleExpiresAt: true,
+        absoluteExpiresAt: true,
+        user: { select: { loginName: true, displayName: true, enabled: true, generation: true } },
       },
     })
+    if (session && session.userId === verified.sub) {
+      await this.requireGeneration(session.userId, session.user.generation)
+    }
     if (
       !session ||
       session.userId !== verified.sub ||
       session.generation !== verified.ver ||
       session.revokedAt !== null ||
+      session.idleExpiresAt.getTime() <= this.clock.now() ||
+      session.absoluteExpiresAt.getTime() <= this.clock.now() ||
       !session.user.enabled ||
       (session.portal !== 'business' && session.portal !== 'admin')
     ) {
@@ -73,11 +257,65 @@ export class SessionService {
     }
     return {
       id: session.id,
+      userId: session.userId,
       portal: session.portal,
       refreshHash: session.refreshHash,
       user: session.user,
     }
   }
+}
+
+interface AuditedSession {
+  id: string
+  portal: string
+  user: { loginName: string; displayName: string }
+}
+
+async function bestEffortAudit(
+  db: PrismaService,
+  auditFailure: AuditFailure,
+  logger: Logger,
+  sessionId: string,
+  eventType: 'session.ended' | 'refresh.replayed',
+  success: boolean,
+  now: Date,
+): Promise<void> {
+  try {
+    if (auditFailure.failNext()) throw new Error('审计写入失败')
+    const session = await db.session.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        portal: true,
+        user: { select: { loginName: true, displayName: true } },
+      },
+    })
+    if (!session) return
+    await writeAudit(db, session, eventType, success, now)
+  } catch (error) {
+    logger.error(`${eventType} 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function writeAudit(
+  db: PrismaService,
+  session: AuditedSession,
+  eventType: 'session.ended' | 'refresh.replayed',
+  success: boolean,
+  now: Date,
+): Promise<void> {
+  await db.auditRecord.create({
+    data: {
+      occurredAt: now,
+      eventType,
+      success,
+      actorLogin: session.user.loginName,
+      actorDisplay: session.user.displayName,
+      targetLogin: session.user.loginName,
+      targetDisplay: session.user.displayName,
+      afterSnapshot: { portal: session.portal, sessionId: session.id },
+    },
+  })
 }
 
 function bearer(authorization: string | undefined): string {

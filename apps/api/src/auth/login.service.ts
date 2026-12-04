@@ -214,14 +214,35 @@ export class LoginService {
     const refresh = randomBytes(32).toString('base64url')
     const idle = portal === 'admin' ? ADMIN_IDLE_MS : BUSINESS_IDLE_MS
     const absolute = portal === 'admin' ? ADMIN_ABSOLUTE_MS : BUSINESS_ABSOLUTE_MS
-    await this.db.$transaction(async (tx) => {
+    const generation = await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      const live = await tx.session.findMany({
+        where: {
+          userId: user.id,
+          revokedAt: null,
+          idleExpiresAt: { gt: new Date(now) },
+          absoluteExpiresAt: { gt: new Date(now) },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      })
+      const overflow = live.slice(0, Math.max(0, live.length - 9))
+      if (overflow.length > 0) {
+        await tx.session.updateMany({
+          where: { id: { in: overflow.map((row) => row.id) } },
+          data: { revokedAt: new Date(now) },
+        })
+      }
+      const current = await tx.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { generation: true },
+      })
       await tx.session.create({
         data: {
           id: sessionId,
           userId: user.id,
           portal,
-          generation: 0,
+          generation: current.generation,
           refreshHash: sha256(refresh),
           createdAt: new Date(now),
           lastActivityAt: new Date(now),
@@ -241,13 +262,14 @@ export class LoginService {
           afterSnapshot: { portal, sessionId },
         },
       })
+      return current.generation
     })
     const { tokens, run } = this.issuer()
     const accessToken = await tokens.issue(
       {
         sub: user.id,
         sid: sessionId,
-        ver: 0,
+        ver: generation,
         run,
         portal,
         expMs: Math.min(now + 5 * 60 * 1000, now + idle, now + absolute),

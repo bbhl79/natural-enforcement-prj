@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { createApp } from '../src/bootstrap.js'
+import { AUDIT_FAILURE, NoAuditFailure } from '../src/auth/audit-failure.js'
 import { CLOCK, MutableClock } from '../src/auth/clock.js'
 import { portalGuard } from '../src/auth/portal.guard.js'
 import { SessionService } from '../src/auth/session.service.js'
@@ -385,7 +386,11 @@ describe('管理资格与端隔离', () => {
     @Module({
       imports: [PrismaModule],
       controllers: [TestBusinessController, TestAdminController],
-      providers: [SessionService, { provide: CLOCK, useValue: clock }],
+      providers: [
+        SessionService,
+        { provide: CLOCK, useValue: clock },
+        { provide: AUDIT_FAILURE, useClass: NoAuditFailure },
+      ],
     })
     class TestPortalModule {}
 

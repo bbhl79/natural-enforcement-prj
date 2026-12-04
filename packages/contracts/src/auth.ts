@@ -7,8 +7,10 @@ import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 export const AUTH_ROUTES = {
   login: '/auth/login',
   secondFactor: '/auth/login/second-factor',
+  refresh: '/auth/refresh',
   me: '/auth/me',
   logout: '/auth/logout',
+  logoutAll: '/auth/logout-all',
 } as const
 
 export const PortalSchema = z.enum(['business', 'admin'])
@@ -68,8 +70,18 @@ export const LogoutRequestSchema = z
   .strict()
 export type LogoutRequest = z.infer<typeof LogoutRequestSchema>
 
+/** 刷新只声明期望的端。身份在刷新 Cookie 里，不在访问令牌里。 */
+export const RefreshRequestSchema = LogoutRequestSchema
+export type RefreshRequest = z.infer<typeof RefreshRequestSchema>
+
+export const RefreshResultSchema = SessionEstablishedSchema
+export type RefreshResult = z.infer<typeof RefreshResultSchema>
+
 export const LogoutResultSchema = z.object({}).strict()
 export type LogoutResult = z.infer<typeof LogoutResultSchema>
+
+export const LogoutAllResultSchema = LogoutResultSchema
+export type LogoutAllResult = z.infer<typeof LogoutAllResultSchema>
 
 export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
@@ -93,6 +105,16 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     },
   },
   {
+    method: 'post',
+    path: AUTH_ROUTES.refresh,
+    requestBody: RefreshRequestSchema,
+    responses: {
+      200: RefreshResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
     method: 'get',
     path: AUTH_ROUTES.me,
     bearer: true,
@@ -111,6 +133,15 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.logoutAll,
+    bearer: true,
+    responses: {
+      200: LogoutAllResultSchema,
+      401: HttpErrorSchema,
     },
   },
 ]

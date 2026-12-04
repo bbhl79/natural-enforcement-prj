@@ -12,15 +12,21 @@ import {
   HttpErrorSchema,
   LoginRequestSchema,
   LoginResultSchema,
+  LogoutAllResultSchema,
   LogoutRequestSchema,
   LogoutResultSchema,
+  RefreshRequestSchema,
+  RefreshResultSchema,
   SecondFactorRequestSchema,
   ValidationErrorSchema,
   type CurrentUser,
   type LoginRequest,
   type LoginResult,
+  type LogoutAllResult,
   type LogoutRequest,
   type LogoutResult,
+  type RefreshRequest,
+  type RefreshResult,
   type SecondFactorRequest,
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
@@ -102,6 +108,31 @@ export class AuthController {
     return outcome.body
   }
 
+  @Post(AUTH_ROUTES.refresh)
+  @HttpCode(200)
+  @ApiContractResponse({
+    status: 200,
+    description: '用刷新 Cookie 换一枚新的访问令牌，并旋转刷新令牌',
+    schema: RefreshResultSchema,
+  })
+  @ApiBadRequestResponse({
+    description: '请求体契约校验失败',
+    standardSchema: ValidationErrorSchema,
+  })
+  @ApiUnauthorizedResponse({
+    description: '刷新 Cookie 无效，或声明的端与会话不符',
+    standardSchema: HttpErrorSchema,
+  })
+  async refresh(
+    @Headers('cookie') cookie: string | undefined,
+    @Body({ schema: RefreshRequestSchema, pipes: [zodPipe] }) body: RefreshRequest,
+    @Res({ passthrough: true }) res: RefreshCookieResponse,
+  ): Promise<RefreshResult> {
+    const outcome = await this.sessions.refresh(readRefreshCookie(cookie), body.portal)
+    setRefreshCookie(res, outcome.refresh)
+    return { accessToken: outcome.accessToken }
+  }
+
   @Get(AUTH_ROUTES.me)
   @ApiBearerAuth('bearer')
   @ApiContractResponse({
@@ -133,6 +164,24 @@ export class AuthController {
   ): Promise<LogoutResult> {
     const outcome = await this.sessions.logout(authorization, body, readRefreshCookie(cookie))
     if (outcome.clearRefresh) clearRefreshCookie(res)
+    return {}
+  }
+
+  @Post(AUTH_ROUTES.logoutAll)
+  @HttpCode(200)
+  @ApiBearerAuth('bearer')
+  @ApiContractResponse({
+    status: 200,
+    description: '结束该用户的全部会话，并清掉本条刷新 Cookie',
+    schema: LogoutAllResultSchema,
+  })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  async logoutAll(
+    @Headers('authorization') authorization: string | undefined,
+    @Res({ passthrough: true }) res: RefreshCookieResponse,
+  ): Promise<LogoutAllResult> {
+    await this.sessions.logoutAll(authorization)
+    clearRefreshCookie(res)
     return {}
   }
 }
