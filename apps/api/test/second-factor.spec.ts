@@ -75,4 +75,38 @@ describe('POST /auth/login/second-factor', () => {
       await app.close()
     }
   })
+
+  it('把注入时钟拨出前后各 1 步之后，拨钟前的动态口令被拒绝', async () => {
+    const issuedAt = 1_700_000_400_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const admin = seedSysadmin()
+      const login = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: admin.loginName, password: admin.password, portal: 'admin' }),
+      })
+      expect(login.status).toBe(200)
+      const step = (await login.json()) as { stepToken?: string }
+      const code = totpCode(admin.secret, totpStep(issuedAt))
+
+      clock.set({ epochMs: issuedAt + 60_000 })
+      const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
+      })
+      expect(submitted.status).toBe(401)
+      const body = (await submitted.json()) as { accessToken?: string }
+      expect(body.accessToken).toBeUndefined()
+      expect(submitted.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
