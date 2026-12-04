@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Res } from '@nestjs/common'
+import { Body, Controller, Get, Headers, HttpCode, Post, Req, Res } from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -31,6 +31,17 @@ import { SessionService } from './session.service.js'
 
 const zodPipe = new ZodValidationPipe()
 
+interface ZoneRequest {
+  socket?: { remoteAddress?: string }
+  headers: { 'x-network-zone'?: string | string[] }
+}
+
+function headerValue(value: string | string[] | undefined): string | undefined {
+  const first = Array.isArray(value) ? value[0] : value
+  const trimmed = first?.trim()
+  return trimmed ? trimmed : undefined
+}
+
 @ApiTags('auth')
 @Controller()
 export class AuthController {
@@ -56,9 +67,13 @@ export class AuthController {
   })
   async login(
     @Body({ schema: LoginRequestSchema, pipes: [zodPipe] }) body: LoginRequest,
+    @Req() req: ZoneRequest,
     @Res({ passthrough: true }) res: RefreshCookieResponse,
   ): Promise<LoginResult> {
-    const outcome = await this.loginService.login(body)
+    const outcome = await this.loginService.login(body, {
+      peer: req.socket?.remoteAddress,
+      header: headerValue(req.headers['x-network-zone']),
+    })
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }

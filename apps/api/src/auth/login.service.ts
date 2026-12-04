@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js'
 import { accessIssuer, authRunId, jwtIssuerName, jwtSecret, type AccessTokenIssuer } from './access-token.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
-import { ENTRY_MODE, zoneFor } from './entry-mode.js'
+import { ENTRY_MODE, classifyZone } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
 import { TotpReplay } from './totp-replay.js'
 import { verifyTotp } from './totp.js'
@@ -64,7 +64,10 @@ export class LoginService {
     return { tokens: accessIssuer(jwtSecret(), jwtIssuerName(), run), run }
   }
 
-  async login(input: LoginRequest): Promise<{ body: LoginResult; refresh: string | null }> {
+  async login(
+    input: LoginRequest,
+    zone?: { peer?: string; header?: string },
+  ): Promise<{ body: LoginResult; refresh: string | null }> {
     const user = await this.findQualified(input.loginName)
     const passwordOk = await this.hasher.verify(input.password, user?.passwordHash ?? null)
     if (!user || !user.enabled || !passwordOk) {
@@ -76,7 +79,7 @@ export class LoginService {
       await this.recordFailure(user, input.loginName)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
-    const step = this.nextStep(user, input.portal)
+    const step = this.nextStep(user, input.portal, zone)
     if (step) return { body: await this.issueStep(user, input.portal, step), refresh: null }
     return this.establish(user, input.portal)
   }
@@ -138,9 +141,18 @@ export class LoginService {
     return this.establish(qualified, portal)
   }
 
-  private nextStep(user: QualifiedUser, portal: Portal): 'changePassword' | 'secondFactor' | null {
-    const zone = zoneFor(this.entryMode)
-    const secondFactor = user.admin || zone !== 'intranet'
+  private nextStep(
+    user: QualifiedUser,
+    portal: Portal,
+    zone: { peer?: string; header?: string } | undefined,
+  ): 'changePassword' | 'secondFactor' | null {
+    const network = classifyZone({
+      mode: this.entryMode,
+      trustedProxies: process.env.TRUSTED_PROXIES,
+      peer: zone?.peer,
+      header: zone?.header,
+    })
+    const secondFactor = user.admin || network !== 'intranet'
     if (secondFactor && user.mustChangePassword) return user.totpSecret ? 'secondFactor' : 'changePassword'
     if (user.mustChangePassword) return 'changePassword'
     if (secondFactor) return 'secondFactor'
