@@ -33,7 +33,7 @@ afterAll(async () => {
 
 describe('POST /auth/login/second-factor', () => {
   it('系统管理员交出口令后再交当前动态口令，得到管理会话', async () => {
-    const issuedAt = 1_700_000_300_000
+    const issuedAt = 1_700_000_330_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
@@ -115,7 +115,7 @@ describe('POST /auth/login/second-factor', () => {
   })
 
   it('同一枚动态口令在允许窗口内不能再交一次', async () => {
-    const issuedAt = 1_700_000_500_000
+    const issuedAt = 1_700_000_530_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })

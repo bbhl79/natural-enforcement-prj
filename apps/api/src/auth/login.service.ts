@@ -91,6 +91,7 @@ export class LoginService {
         id: true,
         portal: true,
         expiresAt: true,
+        generation: true,
         user: {
           select: {
             id: true,
@@ -106,17 +107,21 @@ export class LoginService {
     })
     const portal = credential?.portal
     if (!credential || (portal !== 'admin' && portal !== 'business') || credential.expiresAt.getTime() <= now) {
+      if (credential) await this.invalidateStep(credential.id)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const qualified = await this.findQualified(credential.user.loginName)
+    const locked = qualified?.lockedUntil !== null && qualified !== null && qualified.lockedUntil.getTime() > now
     if (
       !qualified ||
       qualified.id !== credential.user.id ||
       !qualified.enabled ||
+      qualified.generation !== credential.generation ||
+      locked ||
       !qualified.totpSecret ||
       (portal === 'admin' ? !qualified.admin : !qualified.business)
     ) {
-      await this.db.stepCredential.delete({ where: { id: credential.id } }).catch(() => undefined)
+      await this.invalidateStep(credential.id)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     let secret: Buffer
@@ -267,6 +272,10 @@ export class LoginService {
       },
     })
     return { stepToken: token, step }
+  }
+
+  private async invalidateStep(id: string): Promise<void> {
+    await this.db.stepCredential.delete({ where: { id } }).catch(() => undefined)
   }
 
   private async recordFailure(user: QualifiedUser | null, loginName: string): Promise<void> {
