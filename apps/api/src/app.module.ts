@@ -11,7 +11,6 @@ import { EvidenceModule } from './evidence/evidence.module.js'
 @Module({
   imports: [
     PrismaModule,
-    AuthModule,
     EnforcementPointModule,
     EvidenceModule,
     // @gen:module-entry
@@ -21,7 +20,12 @@ import { EvidenceModule } from './evidence/evidence.module.js'
 export class AppModule {
   /** `entryMode: null` 覆盖进程环境，表示这份应用没有入口配置。时钟只在传入实例时替换。 */
   static forRoot(
-    options: { entryMode?: string | null; clock?: Clock; auditFailure?: AuditFailure } = {},
+    options: {
+      entryMode?: string | null
+      clock?: Clock
+      auditFailure?: AuditFailure
+      allowedOrigins?: readonly string[]
+    } = {},
   ): DynamicModule {
     return {
       module: AppModule,

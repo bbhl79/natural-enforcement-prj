@@ -20,19 +20,20 @@ export interface CreateAppOptions {
   clock?: Clock
   /** 传入后，接下来这么多次审计写入失败，用尽后恢复。省略则写入照常。 */
   auditFailure?: AuditFailure | { times: number }
+  /** 传入后，来源校验用这份合法源，不读 `AUTH_ALLOWED_ORIGINS`。空数组表示集合为空。 */
+  allowedOrigins?: readonly string[]
 }
 
 /** 统一装配：main / 集成测试 / OpenAPI 派生共用（保证测试与运行时同构） */
 export async function createApp(opts: CreateAppOptions = {}): Promise<INestApplication> {
-  const override =
-    opts.entryMode !== undefined || opts.clock !== undefined || opts.auditFailure !== undefined
-  const root = override
-    ? AppModule.forRoot({
-        entryMode: opts.entryMode,
-        clock: opts.clock,
-        auditFailure: resolveAuditFailure(opts.auditFailure),
-      })
-    : AppModule
+  // 始终走 forRoot：静态 AppModule 也导入 AuthModule，若再叠一份动态模块，
+  // 来源校验会被注册两次，空的那份会拒绝合法源。
+  const root = AppModule.forRoot({
+    entryMode: opts.entryMode,
+    clock: opts.clock,
+    auditFailure: resolveAuditFailure(opts.auditFailure),
+    allowedOrigins: opts.allowedOrigins,
+  })
   const app = await NestFactory.create<NestExpressApplication>(root, {
     logger: opts.logger ?? new Logger('api'),
   })

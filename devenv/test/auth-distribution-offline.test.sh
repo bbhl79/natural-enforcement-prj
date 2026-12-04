@@ -149,8 +149,9 @@ E2E_EXEC="$(service_body "$E2E" e2e)"
   && pass "dev worker 没有两把密钥" || fail "dev-worker" "worker 拿到了密钥"
 [[ "$TOOLS" == *'AUTH_ENTRY_MODE: static-intranet'* && "$TOOLS" == *'COOKIE_SECURE: "false"'* \
   && "$TOOLS" == *TOTP_ENCRYPTION_KEY:* && "$TOOLS" == *NE_SEED_FIELD_LOGIN:* \
-  && "$TOOLS" != *JWT_SECRET* ]] \
-  && pass "tools 拿到种子变量与入口，没有 JWT_SECRET" || fail "tools" "tools 环境不符"
+  && "$TOOLS" == *JWT_SECRET:* ]] \
+  && pass "tools 拿到种子变量、入口与 JWT_SECRET（集成测试在 tools 里签发）" \
+  || fail "tools" "tools 环境不符"
 [[ "$RUN_ENV" != *JWT_SECRET* && "$RUN_ENV" != *TOTP_ENCRYPTION_KEY* ]] \
   && pass "e2e 共享环境不含两把密钥" || fail "run-env" "密钥进了 run 锚点"
 [[ "$E2E_WORKER" != *JWT_SECRET* && "$E2E_WORKER" != *TOTP_ENCRYPTION_KEY* ]] \
@@ -199,6 +200,101 @@ MODE2="$(sed -n '2p' "$SANDBOX/compose.log")"
 [[ "$MODE1" == "mode=static-internet" && "$MODE2" == "mode=static-intranet" ]] \
   && pass "一次 run 可覆盖 static-internet，另一次保持 static-intranet" \
   || fail "override" "modes=${MODE1:-空} / ${MODE2:-空}"
+
+# ---------------------------------------------------------------------------
+# web 未运行时合法源为空；运行中的 web 只贡献当前端口这对源。
+# up 走 compose；restart 不重新加载环境，要靠 refresh_api_auth_env 按当前源重建 api。
+# ---------------------------------------------------------------------------
+mkdir -p "$SANDBOX/originbin"
+cat > "$SANDBOX/originbin/docker" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+cmd="${1:-}"
+[[ $# -gt 0 ]] && shift
+if [[ "$cmd" == "ps" ]]; then
+  want_web=0
+  want_api=0
+  for a in "$@"; do
+    [[ "$a" == *service=web* ]] && want_web=1
+    [[ "$a" == *service=api* ]] && want_api=1
+  done
+  if (( want_web )) && [[ "${MOCK_WEB_RUNNING:-}" == "1" ]]; then
+    printf 'webcid-mock\n'
+  fi
+  if (( want_api )) && [[ "${MOCK_API_RUNNING:-}" == "1" ]]; then
+    printf 'apicid-mock\n'
+  fi
+  exit 0
+fi
+if [[ "$cmd" == "port" ]]; then
+  [[ "${MOCK_WEB_RUNNING:-}" == "1" ]] || exit 1
+  printf '0.0.0.0:%s\n' "${MOCK_WEB_PORT:?}"
+  exit 0
+fi
+if [[ "$cmd" == "inspect" ]]; then
+  printf 'healthy\n'
+  exit 0
+fi
+if [[ "$cmd" == "compose" ]]; then
+  sub=""
+  recreate=0
+  for a in "$@"; do
+    [[ "$a" == "up" || "$a" == "restart" ]] && sub="$a"
+    [[ "$a" == "--force-recreate" ]] && recreate=1
+  done
+  if [[ -n "$sub" ]]; then
+    printf 'sub=%s recreate=%s origins=%s\n' "$sub" "$recreate" "${AUTH_ALLOWED_ORIGINS-}" >> "${MOCK_LOG:?}"
+  fi
+fi
+exit 0
+MOCK
+chmod +x "$SANDBOX/originbin/docker"
+PAIR_A='http://localhost:49152,http://127.0.0.1:49152'
+PAIR_B='http://localhost:18080,http://127.0.0.1:18080'
+(
+  set -Eeuo pipefail
+  export PATH="$SANDBOX/originbin:$PATH"
+  export MOCK_LOG="$SANDBOX/origins.log"
+  export REPO_ROOT DEVENV_STATE_DIR="$SANDBOX/state-origins"
+  source "$REPO_ROOT/devenv/lib/output.sh"
+  source "$REPO_ROOT/devenv/lib/stack.sh"
+  printf 'stopped=%s\n' "$(auth_allowed_origins)"
+  export MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=49152
+  printf 'running=%s\n' "$(auth_allowed_origins)"
+  export MOCK_WEB_PORT=18080
+  printf 'changed=%s\n' "$(auth_allowed_origins)"
+  unset MOCK_WEB_RUNNING
+  printf 'down=%s\n' "$(auth_allowed_origins)"
+  export MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=49152
+  compose up -d api worker
+  export MOCK_WEB_PORT=18080
+  compose up -d api worker
+  export MOCK_API_RUNNING=1 MOCK_WEB_PORT=49152
+  refresh_api_auth_env
+  unset MOCK_WEB_RUNNING
+  refresh_api_auth_env
+) > "$SANDBOX/origins.out" 2> "$SANDBOX/origins.err" || { printf 'origins failed:\n' >&2; cat "$SANDBOX/origins.err" >&2; exit 1; }
+STOPPED="$(get "$SANDBOX/origins.out" stopped)"
+RUNNING="$(get "$SANDBOX/origins.out" running)"
+CHANGED="$(get "$SANDBOX/origins.out" changed)"
+DOWN="$(get "$SANDBOX/origins.out" down)"
+UP_A="$(sed -n '1p' "$SANDBOX/origins.log")"
+UP_B="$(sed -n '2p' "$SANDBOX/origins.log")"
+RESTART_ON="$(sed -n '3p' "$SANDBOX/origins.log")"
+RESTART_OFF="$(sed -n '4p' "$SANDBOX/origins.log")"
+[[ -z "$STOPPED" && -z "$DOWN" ]] \
+  && pass "web 未运行或已 down 时合法源为空" || fail "origins-empty" "stopped=$STOPPED down=$DOWN"
+[[ "$RUNNING" == "$PAIR_A" && "$CHANGED" == "$PAIR_B" ]] \
+  && pass "运行中的 web 只贡献当前端口这对源，换端口后旧源不在" \
+  || fail "origins-pair" "running=$RUNNING changed=$CHANGED"
+[[ "$UP_A" == "sub=up recreate=0 origins=$PAIR_A" \
+  && "$UP_B" == "sub=up recreate=0 origins=$PAIR_B" ]] \
+  && pass "up 在 web 已运行时带上当前这对源，不带上一个端口" \
+  || fail "origins-up" "first=$UP_A second=$UP_B"
+[[ "$RESTART_ON" == "sub=up recreate=1 origins=$PAIR_A" \
+  && "$RESTART_OFF" == "sub=up recreate=1 origins=" ]] \
+  && pass "restart 按当前源重建 api；web 已 down 后不再带上一对源" \
+  || fail "origins-restart" "on=$RESTART_ON off=$RESTART_OFF"
 
 if (( FAILURES )); then
   printf '%s 失败 / %s 通过\n' "$FAILURES" "$PASS_COUNT" >&2

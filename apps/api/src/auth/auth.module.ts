@@ -1,12 +1,35 @@
-import { Module, type DynamicModule } from '@nestjs/common'
+import { Module, RequestMethod, type DynamicModule, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
 import { AUDIT_FAILURE, NoAuditFailure, type AuditFailure } from './audit-failure.js'
 import { AuthController } from './auth.controller.js'
 import { CLOCK, SystemClock, type Clock } from './clock.js'
 import { ENTRY_MODE } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
 import { LoginService } from './login.service.js'
+import { ALLOWED_ORIGINS, OriginCheckMiddleware, allowedOriginsFrom } from './origin-check.js'
 import { SessionService } from './session.service.js'
 import { TotpReplay } from './totp-replay.js'
+
+@Module({})
+class OriginCheckModule implements NestModule {
+  static forRoot(allowedOrigins?: readonly string[]): DynamicModule {
+    return {
+      module: OriginCheckModule,
+      providers: [
+        {
+          provide: ALLOWED_ORIGINS,
+          useValue:
+            allowedOrigins === undefined
+              ? allowedOriginsFrom(process.env.AUTH_ALLOWED_ORIGINS)
+              : new Set(allowedOrigins),
+        },
+      ],
+    }
+  }
+
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(OriginCheckMiddleware).forRoutes({ path: '{*path}', method: RequestMethod.ALL })
+  }
+}
 
 @Module({
   controllers: [AuthController],
@@ -27,12 +50,19 @@ export class AuthModule {
   /**
    * `entryMode: null` 表示这份应用没有入口配置。省略则读进程环境。
    * 只有传入时钟实例时才替换 CLOCK，否则仍用真实时钟。
+   * `allowedOrigins` 传入后不读 `AUTH_ALLOWED_ORIGINS`；空数组是空的合法源集合。
    */
   static forRoot(
-    options: { entryMode?: string | null; clock?: Clock; auditFailure?: AuditFailure } = {},
+    options: {
+      entryMode?: string | null
+      clock?: Clock
+      auditFailure?: AuditFailure
+      allowedOrigins?: readonly string[]
+    } = {},
   ): DynamicModule {
     return {
       module: AuthModule,
+      imports: [OriginCheckModule.forRoot(options.allowedOrigins)],
       providers: [
         {
           provide: ENTRY_MODE,
