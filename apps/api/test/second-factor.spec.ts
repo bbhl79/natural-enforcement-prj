@@ -2,12 +2,22 @@
 // 种子用户只做登录。停用、重置口令和锁定都用临时用户。拨过的时钟在用例结束前恢复。
 import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { INestApplication } from '@nestjs/common'
+import {
+  Controller,
+  Get,
+  Module,
+  UseGuards,
+  type INestApplication,
+} from '@nestjs/common'
+import { NestFactory } from '@nestjs/core'
 import { createApp } from '../src/bootstrap.js'
-import { MutableClock } from '../src/auth/clock.js'
+import { CLOCK, SystemClock, MutableClock } from '../src/auth/clock.js'
+import { portalGuard } from '../src/auth/portal.guard.js'
+import { SessionService } from '../src/auth/session.service.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
+import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
@@ -209,6 +219,101 @@ async function expectRecheckRejects(
   }
 }
 
+describe('管理资格与端隔离', () => {
+  it('种子一线用户建立管理会话被拒绝', async () => {
+    const loginName = process.env.NE_SEED_FIELD_LOGIN
+    const password = process.env.NE_SEED_FIELD_PASSWORD
+    if (!loginName || !password) throw new Error('缺少种子一线登录环境变量')
+    const res = await fetch(`${ctx.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName, password, portal: 'admin' }),
+    })
+    expect(res.status).toBe(401)
+    expect(await res.text()).not.toMatch(/accessToken|stepToken/)
+    expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+  })
+
+  it('管理会话调用业务接口被拒绝，业务会话调用管理接口被拒绝', async () => {
+    @Controller('/_test-only/business')
+    class TestBusinessController {
+      @Get()
+      @UseGuards(portalGuard('business'))
+      read(): { ok: true } {
+        return { ok: true }
+      }
+    }
+
+    @Controller('/_test-only/admin')
+    class TestAdminController {
+      @Get()
+      @UseGuards(portalGuard('admin'))
+      read(): { ok: true } {
+        return { ok: true }
+      }
+    }
+
+    @Module({
+      imports: [PrismaModule],
+      controllers: [TestBusinessController, TestAdminController],
+      providers: [SessionService, { provide: CLOCK, useClass: SystemClock }],
+    })
+    class TestPortalModule {}
+
+    const admin = await adminSession(ctx.baseUrl!)
+    const business = await businessSession()
+    const app = await NestFactory.create(TestPortalModule, { logger: false })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      expect((await callPortal(baseUrl, '/_test-only/business', admin.accessToken)).status).toBe(403)
+      expect((await callPortal(baseUrl, '/_test-only/admin', business.accessToken)).status).toBe(403)
+      expect((await callPortal(baseUrl, '/_test-only/business', business.accessToken)).status).toBe(200)
+      expect((await callPortal(baseUrl, '/_test-only/admin', admin.accessToken)).status).toBe(200)
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+function callPortal(baseUrl: string, path: string, accessToken: string): Promise<Response> {
+  return fetch(`${baseUrl}${path}`, { headers: { authorization: `Bearer ${accessToken}` } })
+}
+
+async function adminSession(baseUrl: string): Promise<{ accessToken: string }> {
+  const admin = seedSysadmin()
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName: admin.loginName, password: admin.password, portal: 'admin' }),
+  })
+  expect(login.status).toBe(200)
+  const step = (await login.json()) as { stepToken?: string; accessToken?: string }
+  expect(step.accessToken).toBeUndefined()
+  const submitted = await submitFactor(
+    baseUrl,
+    step.stepToken!,
+    totpCode(admin.secret, totpStep(Date.now())),
+  )
+  expect(submitted.status).toBe(200)
+  const body = (await submitted.json()) as { accessToken?: string }
+  expect(typeof body.accessToken).toBe('string')
+  return { accessToken: body.accessToken! }
+}
+
+async function businessSession(): Promise<{ accessToken: string }> {
+  const user = await temporaryBusiness(ctx.app!)
+  const res = await fetch(`${ctx.baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+  })
+  expect(res.status).toBe(200)
+  const body = (await res.json()) as { accessToken?: string }
+  expect(typeof body.accessToken).toBe('string')
+  return { accessToken: body.accessToken! }
+}
+
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 
 async function temporaryAdmin(
@@ -245,6 +350,48 @@ async function temporaryAdmin(
     },
   })
   return { id, loginName, password: TEMP_PASSWORD, secret }
+}
+
+async function temporaryBusiness(
+  app: INestApplication,
+): Promise<{ loginName: string; password: string }> {
+  const db = app.get(PrismaService)
+  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+  if (!root) throw new Error('根组织不存在')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(TEMP_PASSWORD),
+      mustChangePassword: false,
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: {
+            create: {
+              role: {
+                create: {
+                  code: `t158-${loginName}`,
+                  displayName: `临时${loginName}`,
+                  preset: false,
+                  clearance: 'routine',
+                  categories: [],
+                  enabled: true,
+                  permissions: { create: [{ permissionId: 'business:enter' }] },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  return { loginName, password: TEMP_PASSWORD }
 }
 
 async function loginStep(
