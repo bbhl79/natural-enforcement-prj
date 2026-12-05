@@ -24,6 +24,15 @@ afterAll(async () => {
   await ctx.app?.close()
 })
 
+interface OrgNode {
+  id: string
+  displayName: string
+  parentId: string | null
+  enabled: boolean
+  isRoot: boolean
+  disabledReason: 'self' | 'cascade' | null
+}
+
 describe('组织列表要管理会话', () => {
   it('GET /api/admin/orgs 不带管理会话得到 401', async () => {
     const response = await fetch(`${ctx.baseUrl}/api/admin/orgs`)
@@ -44,9 +53,7 @@ describe('组织列表要管理会话', () => {
         headers: { authorization: `Bearer ${session.accessToken}` },
       })
       expect(response.status).toBe(200)
-      const body = (await response.json()) as {
-        organizations: { id: string; displayName: string; parentId: string | null; enabled: boolean; isRoot: boolean; disabledReason: string | null }[]
-      }
+      const body = (await response.json()) as { organizations: OrgNode[] }
       const roots = body.organizations.filter((org) => org.isRoot)
       expect(roots).toEqual([
         {
@@ -91,6 +98,57 @@ describe('组织列表要管理会话', () => {
     }
   })
 })
+
+describe('建立组织', () => {
+  it('在启用的根下建立下级，列表里出现这个节点', async () => {
+    const issuedAt = 1_700_300_200_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const displayName = `t171-child-${user.loginName}`
+      const created = await fetch(`${baseUrl}/api/admin/orgs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${session.accessToken}` },
+        body: JSON.stringify({ displayName, parentId: root.id }),
+      })
+      expect(created.status).toBe(201)
+      const node = (await created.json()) as OrgNode
+      expect(node).toEqual({
+        id: node.id,
+        displayName,
+        parentId: root.id,
+        enabled: true,
+        isRoot: false,
+        disabledReason: null,
+      })
+      const listed = await fetch(`${baseUrl}/api/admin/orgs`, {
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      const body = (await listed.json()) as { organizations: OrgNode[] }
+      expect(body.organizations.find((org) => org.id === node.id)).toEqual(node)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+async function rootOf(baseUrl: string, accessToken: string): Promise<OrgNode> {
+  const response = await fetch(`${baseUrl}/api/admin/orgs`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  })
+  if (response.status !== 200) throw new Error(`组织列表失败：${response.status}`)
+  const body = (await response.json()) as { organizations: OrgNode[] }
+  const root = body.organizations.find((org) => org.isRoot)
+  if (!root) throw new Error('根组织不存在')
+  return root
+}
 
 async function temporaryAdmin(
   app: INestApplication,
