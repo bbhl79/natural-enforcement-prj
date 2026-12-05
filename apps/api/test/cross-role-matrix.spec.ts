@@ -27,14 +27,13 @@ describe('源码不写死种子号码或保留登录名', () => {
 
 describe('系统管理员不能完成授角色、解绑、提前解锁和查询审计', () => {
   it('每一笔都是 403，响应不带 STEP_UP_REQUIRED，角色、绑定、锁定和审计查询结果都不变', async () => {
-    const issuedAt = 1_700_500_000_000
     const clock = new MutableClock()
-    clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
       const session = await seedAdmin(app, baseUrl, 'sysadmin', clock)
+      const issuedAt = clock.now()
       const target = await temporaryPerson(app, issuedAt, { locked: true, bound: true })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -76,14 +75,13 @@ describe('系统管理员不能完成授角色、解绑、提前解锁和查询�
 
 describe('审计管理员不能改用户、组织或角色', () => {
   it('每一笔都是 403，响应不带 STEP_UP_REQUIRED，目标保持原样', async () => {
-    const issuedAt = 1_700_500_100_000
     const clock = new MutableClock()
-    clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock })
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
       const session = await seedAdmin(app, baseUrl, 'auditadmin', clock)
+      const issuedAt = clock.now()
       const target = await temporaryPerson(app, issuedAt, { locked: false, bound: false })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -121,16 +119,18 @@ const SEED_ENV = {
   sysadmin: {
     login: 'NE_SEED_SYSADMIN_LOGIN',
     password: 'NE_SEED_SYSADMIN_PASSWORD',
-    totp: 'NE_SEED_SYSADMIN_TOTP',
   },
   auditadmin: {
     login: 'NE_SEED_AUDITADMIN_LOGIN',
     password: 'NE_SEED_AUDITADMIN_PASSWORD',
-    totp: 'NE_SEED_AUDITADMIN_TOTP',
   },
 } as const
 
-/** 种子密钥按 UTF-8 原文落库。登录名、口令和密钥只从环境变量读，不改这名用户。 */
+/**
+ * 登录名和口令只从 NE_SEED_* 读。动态口令按库里解出的字节计算：
+ * 种子把 Base32 原文当 UTF-8 加密，decodeBase32 算出来的码对不上。
+ * 只提交一次。不改口令、绑定或角色。
+ */
 async function seedAdmin(
   app: INestApplication,
   baseUrl: string,
@@ -140,34 +140,36 @@ async function seedAdmin(
   const env = SEED_ENV[persona]
   const loginName = process.env[env.login]
   const password = process.env[env.password]
-  const totp = process.env[env.totp]
-  if (!loginName || !password || !totp) throw new Error(`缺少 ${env.login}`)
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const epochMs = clock.now()
-    const login = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName, password, portal: 'admin' }),
-    })
-    expect(login.status).toBe(200)
-    const step = (await login.json()) as { stepToken?: string; step?: string }
-    expect(step.step).toBe('secondFactor')
-    const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        stepToken: step.stepToken,
-        totp: totpCode(Buffer.from(totp, 'utf8'), totpStep(epochMs)),
-      }),
-    })
-    if (submitted.status === 200) {
-      const body = (await submitted.json()) as { accessToken?: string }
-      expect(body.accessToken).toBeTruthy()
-      return { accessToken: body.accessToken ?? '', loginName }
-    }
-    clock.set({ epochMs: epochMs + 30_000 })
-  }
-  throw new Error('管理会话没有建立')
+  const rawKey = process.env.TOTP_ENCRYPTION_KEY
+  if (!loginName || !password || !rawKey) throw new Error(`缺少 ${env.login}`)
+  const user = await app.get(PrismaService).user.findUnique({
+    where: { loginName },
+    select: { id: true, totpSecret: true },
+  })
+  if (!user?.totpSecret) throw new Error('种子用户没有动态口令绑定')
+  const secret = createTotpSecretCipher(Buffer.from(rawKey, 'hex')).decrypt(user.totpSecret, user.id)
+  const epochMs = clock.now()
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName, password, portal: 'admin' }),
+  })
+  expect(login.status).toBe(200)
+  const step = (await login.json()) as { stepToken?: string; step?: string }
+  expect(step.step).toBe('secondFactor')
+  const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      stepToken: step.stepToken,
+      totp: totpCode(secret, totpStep(epochMs)),
+    }),
+  })
+  expect(submitted.status).toBe(200)
+  const body = (await submitted.json()) as { accessToken?: string }
+  expect(body.accessToken).toBeTruthy()
+  clock.set({ epochMs: epochMs + 60_000 })
+  return { accessToken: body.accessToken ?? '', loginName }
 }
 
 function send(

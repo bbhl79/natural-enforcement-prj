@@ -44,7 +44,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   const createdUser = page.waitForResponse(
     (response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/admin/users',
   )
-  await page.getByTestId('user-create').click()
+  await page.locator('[data-testid="user-create-form"] [data-testid="user-create"]').click()
   expect((await createdUser).status()).toBe(201)
   const created = page.locator(`[data-testid^="user-row-"][data-login-name="${loginName}"]`)
   await expect(created).toBeVisible()

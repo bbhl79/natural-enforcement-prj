@@ -2,7 +2,7 @@
 // 当事人是本次经公开接口建立的一线用户，不是种子一线用户。
 // 首次登录改密、绑定、看过恢复码；登出后用其中一枚恢复码建立会话。
 // 改密之后，改密前发出的访问令牌被拒绝。
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { totp } from '@ne/auth-testkit'
 import { API_BASE, WEB_BASE } from '../common.js'
 import { provisionFieldUser } from './provision.js'
@@ -36,10 +36,10 @@ test('互联网入口的新一线用户绑定恢复码，改密后旧访问令�
   expect(previous.length).toBeGreaterThan(0)
   await expect(page.getByTestId('business-shell')).toBeVisible()
   await expect(page.getByTestId('recovery-code-value')).toHaveCount(0)
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/login/recovery-codes')
+  await page.evaluate((path) => {
+    window.history.pushState(null, '', path)
     window.dispatchEvent(new PopStateEvent('popstate'))
-  })
+  }, '/login/recovery-codes')
   await expect(page.getByTestId('recovery-code-value')).toHaveCount(0)
   await expect(page.getByTestId('business-shell')).toBeVisible()
 
@@ -53,10 +53,10 @@ test('互联网入口的新一线用户绑定恢复码，改密后旧访问令�
   await page.getByTestId('login-mfa-submit').click()
   await expect(page.getByTestId('business-shell')).toBeVisible()
 
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/account/password')
+  await page.evaluate((path) => {
+    window.history.pushState(null, '', path)
     window.dispatchEvent(new PopStateEvent('popstate'))
-  })
+  }, '/account/password')
   await page.getByTestId('account-current-password').fill(NEXT_PASSWORD)
   await page.getByTestId('account-new-password').fill('Field-Pass3!')
   const changed = page.waitForResponse(
@@ -69,6 +69,14 @@ test('互联网入口的新一线用户绑定恢复码，改密后旧访问令�
   })
   expect(rejected.status()).toBe(401)
 })
+
+declare global {
+  var window: {
+    history: { pushState(data: null, unused: string, url: string): void }
+    dispatchEvent(event: { readonly type: string }): boolean
+  }
+  var PopStateEvent: new (type: 'popstate') => { readonly type: string }
+}
 
 function decodeBase32(input: string): Uint8Array {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
