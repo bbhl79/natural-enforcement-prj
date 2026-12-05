@@ -8,6 +8,7 @@ import type { Clock } from './auth/clock.js'
 import { AdminUserModule } from './admin-user/admin-user.module.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
 import { OrganizationModule } from './organization/organization.module.js'
+import { RoleModule } from './role/role.module.js'
 // @gen:module-import
 
 @Module({
@@ -17,6 +18,7 @@ import { OrganizationModule } from './organization/organization.module.js'
     EvidenceModule,
     OrganizationModule,
     AdminUserModule,
+    RoleModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],

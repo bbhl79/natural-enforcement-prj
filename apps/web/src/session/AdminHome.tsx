@@ -5,6 +5,7 @@ import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
 import { AdminUserScreen } from './AdminUserScreen.js'
 import { OrgTree } from './OrgTree.js'
+import { RoleListScreen } from './RoleListScreen.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
 import { accessToken, forgetAccessToken } from './memory.js'
@@ -64,7 +65,8 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
           fetchImpl={fetchImpl}
         />
       ) : null}
-      {menu && allowed && menu.screenTestId !== 'org-tree' && menu.screenTestId !== 'user-list' ? (
+      {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
+      {menu && allowed && menu.screenTestId !== 'org-tree' && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' ? (
         <div data-testid={menu.screenTestId} />
       ) : null}
     </>
