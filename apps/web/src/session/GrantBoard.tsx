@@ -26,6 +26,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
   const [roleCode, setRoleCode] = useState('')
   const [blockers, setBlockers] = useState<Blocker[]>([])
   const [stepUpRequired, setStepUpRequired] = useState(false)
+  const [listed, setListed] = useState(0)
 
   useEffect(() => {
     const token = accessToken()
@@ -57,7 +58,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
         setAffiliations(parsed.data.affiliations)
       })
       .catch(() => undefined)
-  }, [fetchImpl, userId])
+  }, [fetchImpl, userId, listed])
 
   const selected = affiliations[0]
 
@@ -73,6 +74,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
     })
     if (response.ok) {
       setStepUpRequired(false)
+      setListed((value) => value + 1)
       return
     }
     const payload = (await response.json().catch(() => null)) as { code?: string; grants?: Blocker[] } | null

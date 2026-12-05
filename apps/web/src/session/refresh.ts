@@ -38,8 +38,14 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
+function callFetch(fetchImpl: typeof fetch, input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+  // window.fetch 从全局上摘下来再调用会 Illegal invocation。调用点绑回它自己的 this。
+  const owner = typeof globalThis !== 'undefined' && fetchImpl === globalThis.fetch ? globalThis : undefined
+  return fetchImpl.call(owner, input, init)
+}
+
 async function postRefresh(options: RefreshCoordinatorOptions): Promise<RefreshOutcome> {
-  const response = await options.fetchImpl(new URL(AUTH_ROUTES.refresh, resolveApiBaseUrl()), {
+  const response = await callFetch(options.fetchImpl, new URL(AUTH_ROUTES.refresh, resolveApiBaseUrl()), {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },

@@ -8,6 +8,7 @@ import { ForcedPasswordScreen } from './ForcedPasswordScreen.js'
 import { LoginScreen } from './LoginScreen.js'
 import { RecoveryCodesScreen } from './RecoveryCodesScreen.js'
 import { SecondFactorScreen } from './SecondFactorScreen.js'
+import { refreshAccess } from './browser-refresh.js'
 import { accessToken } from './memory.js'
 import {
   accountPasswordPath,
@@ -34,6 +35,9 @@ function currentPath(): string {
 export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAppProps) {
   if (fetchImpl) setApiFetch(fetchImpl)
   const [signedIn, setSignedIn] = useState(accessToken() !== null)
+  const [restored, setRestored] = useState(
+    () => accessToken() !== null || currentPath() === loginPath(portal),
+  )
   const [step, setStep] = useState<StepCredential | null>(null)
   const stepRef = useRef<StepCredential | null>(null)
   const [codes, setCodes] = useState<ShownRecoveryCodes | null>(null)
@@ -52,6 +56,26 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
   void codes
 
   useEffect(() => {
+    if (restored) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const outcome = await refreshAccess(fetchImpl ?? fetch)
+        if (cancelled || accessToken() !== null) return
+        if (outcome.ok) setSignedIn(true)
+      } catch {
+        // 没有可恢复的刷新凭证时，按未登录继续。
+      } finally {
+        if (!cancelled) setRestored(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [fetchImpl, restored])
+
+  useEffect(() => {
+    if (!restored) return
     const sync = (): void => {
       const next = currentPath()
       const hasSession = accessToken() !== null
@@ -97,7 +121,9 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [at, portal, signedIn, signedInLanding])
+  }, [at, portal, restored, signedIn, signedInLanding])
+
+  if (!restored) return <span hidden data-testid="session-restoring" />
 
   const path = at
 

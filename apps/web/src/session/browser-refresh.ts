@@ -1,4 +1,5 @@
-import { AUTH_ROUTES } from '@ne/contracts'
+import { AUTH_ROUTES, type Portal } from '@ne/contracts'
+import { portalOf } from './paths.js'
 import { rememberAccessToken } from './memory.js'
 import {
   createRefreshCoordinator,
@@ -23,7 +24,18 @@ function browserChannel(name: string): RefreshChannel {
   }
 }
 
+function plainHttpHost(): boolean {
+  if (typeof window === 'undefined') return false
+  if (window.isSecureContext === false) return true
+  const { protocol, hostname } = window.location
+  if (protocol !== 'http:') return false
+  return hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== '[::1]'
+}
+
 function browserLocks(): LockPort | null {
+  // http://web:4173 上 navigator.locks 仍在，但 request 的回调不执行，刷新停在
+  // session-restoring，请求发不出去。规格要求这个源走页内单飞。
+  if (plainHttpHost()) return null
   const locks = navigator.locks
   if (!locks) return null
   return {
@@ -35,22 +47,28 @@ function browserLocks(): LockPort | null {
 
 export const BUSINESS_REFRESH_LOCK = refreshLockName('business')
 
+function currentPortal(): Portal {
+  if (typeof window === 'undefined') return 'business'
+  return portalOf(window.location.pathname)
+}
+
 export async function refreshAccess(fetchImpl: typeof fetch = fetch): Promise<RefreshOutcome> {
+  const portal = currentPortal()
   const coordinator = createRefreshCoordinator({
-    portal: 'business',
+    portal,
     fetchImpl,
     locks: typeof navigator === 'undefined' ? null : browserLocks(),
-    channel: browserChannel(refreshChannelName('business')),
+    channel: browserChannel(refreshChannelName(portal)),
   })
   const outcome = await coordinator.refresh()
   if (outcome.ok) rememberAccessToken(outcome.accessToken)
   return outcome
 }
 
-export function refreshRequest(): { url: string; method: 'POST'; body: string } {
+export function refreshRequest(portal: Portal = 'business'): { url: string; method: 'POST'; body: string } {
   return {
     url: AUTH_ROUTES.refresh,
     method: 'POST',
-    body: JSON.stringify({ portal: 'business' }),
+    body: JSON.stringify({ portal }),
   }
 }

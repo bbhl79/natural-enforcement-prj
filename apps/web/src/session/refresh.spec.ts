@@ -1,6 +1,6 @@
 // 跨标签刷新（#165，规格 §8）：同一时刻只有一个刷新在飞。
 // 有 Web Locks 时用它互斥；没有时（含 http://web:4173）页内单飞。两种都用带端的 BroadcastChannel 广播，失败也广播。
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refreshChannelName, createRefreshCoordinator, type LockPort, type RefreshChannel, type RefreshOutcome } from './refresh.js'
 
 function json(body: unknown, status = 200): Response {
@@ -44,6 +44,11 @@ function sharedLock(): LockPort & { names: string[] } {
 }
 
 describe('业务端刷新互斥', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
   it('广播名带端', () => {
     expect(refreshChannelName('business')).toBe('ne-refresh-business')
   })
@@ -73,6 +78,36 @@ describe('业务端刷新互斥', () => {
     expect(channel.messages).toEqual([{ ok: true, accessToken: 'renewed-once' }])
   })
 
+  it('http://web:4173 上 navigator.locks 存在但回调不执行，改走页内单飞', async () => {
+    let refreshCount = 0
+    const fetchImpl: typeof fetch = async () => {
+      refreshCount += 1
+      return json({ accessToken: 'plain-http' })
+    }
+    const hanging: LockPort = {
+      request() {
+        return new Promise(() => undefined)
+      },
+    }
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('location', { protocol: 'http:', hostname: 'web', pathname: '/' })
+    vi.stubGlobal('navigator', { locks: hanging })
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        postMessage(): void {}
+        addEventListener(): void {}
+        removeEventListener(): void {}
+      },
+    )
+
+    const { refreshAccess } = await import('./browser-refresh.js')
+    const outcome = await refreshAccess(fetchImpl)
+
+    expect(outcome).toEqual({ ok: true, accessToken: 'plain-http' })
+    expect(refreshCount).toBe(1)
+  })
+
   it('没有 Web Locks 时页内仍然单飞，并且广播结果', async () => {
     const channel = syncChannel()
     let refreshCount = 0
@@ -88,6 +123,28 @@ describe('业务端刷新互斥', () => {
     expect(right).toEqual(left)
     expect(refreshCount).toBe(1)
     expect(channel.messages).toEqual([{ ok: true, accessToken: 'in-page' }])
+  })
+
+  it('摘下来的 window.fetch 仍能发出刷新', async () => {
+    const channel = syncChannel()
+    const calls: unknown[] = []
+    const native = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      calls.push(this)
+      if (this === undefined) throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+      void input
+      void init
+      return json({ accessToken: 'bound' })
+    }
+    const previous = globalThis.fetch
+    globalThis.fetch = native as typeof fetch
+    const page = createRefreshCoordinator({ portal: 'admin', fetchImpl: globalThis.fetch, locks: null, channel })
+    try {
+      const outcome = await page.refresh()
+      expect(outcome).toEqual({ ok: true, accessToken: 'bound' })
+      expect(calls).toEqual([globalThis])
+    } finally {
+      globalThis.fetch = previous
+    }
   })
 
   it('刷新失败也广播，等锁的标签使用这一次失败而不再请求', async () => {

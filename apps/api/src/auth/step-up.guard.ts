@@ -30,6 +30,7 @@ export class StepUpGuard implements CanActivate {
     const permission = stepUpPermission(operation)
     if (!permission) throw new ForbiddenException('没有这个权限')
     const session = await this.sessions.openAdmin(request.headers.authorization)
+    if (!session.permissions.includes(permission)) throw new ForbiddenException('没有这个权限')
     if (!session.stepUpOpen) {
       const denied = new ForbiddenException('免问窗口未开')
       const body = denied.getResponse()
@@ -38,7 +39,6 @@ export class StepUpGuard implements CanActivate {
       }
       throw denied
     }
-    if (!session.permissions.includes(permission)) throw new ForbiddenException('没有这个权限')
     return true
   }
 }

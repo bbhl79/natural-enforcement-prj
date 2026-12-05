@@ -371,6 +371,15 @@ e2e_run_playwright() { # 返回 Playwright 退出码（探索发现=非零，由
   return "$rc"
 }
 
+# 阶段 3 浏览器旅程（#180）。同一条命令跑 tests/journey 里的两段旅程。
+# 只有这次 run 的入口是 static-internet。失败是任务失败，回收数据，不钉住。
+e2e_run_journey_playwright() {
+  local rc=0
+  e2e_compose run --rm -T e2e \
+    pnpm --filter @ne/e2e exec playwright test --config=playwright.journey.config.ts >&2 || rc=$?
+  return "$rc"
+}
+
 # --- 产物导出与运行清单 -------------------------------------------------------
 e2e_export_artifacts() { # → $E2E_RUN_DIR（docker cp，无 bind）
   local vol="${E2E_PROJECT}_e2e-artifacts" cid rc=0 svc c
@@ -609,6 +618,77 @@ cmd_explore() { # 探索轨道：失败=产出（exit 4 + 证据路径），不�
   final ok 0 runId="$rid" track=explore artifacts="$E2E_RUN_DIR" \
     database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME" \
     ${charter_kv[@]+"${charter_kv[@]}"}
+}
+
+cmd_journey() { # 阶段 3 浏览器旅程：一次 static-internet run 跑完两段
+  local rid=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run-id) [[ $# -ge 2 ]] || die 2 "--run-id 需要值"; rid="$2"; shift 2 ;;
+      *) die 2 "未知参数：$1（用法：journey [--run-id ID]）" ;;
+    esac
+  done
+  [[ -n "$rid" ]] || rid="jrn-${WT_SUFFIX}-$(date +%s)-${RANDOM}"
+  e2e_run_id_validate "$rid"
+
+  lease_acquire "stack-$WT_SUFFIX" 120
+  require_services db redis rustfs
+  e2e_recycle_cleanup
+  ensure_fresh_workspace
+  e2e_build_image "$ENSURE_SNAPSHOT_HASH"
+
+  e2e_derive_names "$rid" "journey"
+  E2E_ACTIVE_RUN_ID=""
+  mkdir -p "$E2E_RUN_DIR"
+  e2e_admission_begin
+  note "e2e 旅程 run=${rid}：入口 static-internet；db=${E2E_DB_NAME}"
+
+  e2e_connect_infra
+  ev step.started target="e2e database"
+  e2e_db_purge
+  e2e_migrate
+  ev step.completed target="e2e database"
+  export E2E_AUTH_ENTRY_MODE=static-internet
+  e2e_stack_start
+
+  local test_rc=0 export_rc=0
+  ev step.started target="journey suite" runId="$rid"
+  e2e_run_journey_playwright || test_rc=$?
+  if (( test_rc == 0 )); then
+    ev step.completed target="journey suite" verdict="passed"
+  else
+    ev step.completed target="journey suite" verdict="failed" exitCode="$test_rc"
+  fi
+
+  e2e_export_artifacts || export_rc=$?
+  if (( export_rc != 0 )); then
+    warn "e2e 产物导出失败（docker cp，退出码 ${export_rc}）：$E2E_RUN_DIR"
+  fi
+  local status="ok"
+  (( test_rc != 0 || export_rc != 0 )) && status="failed"
+  e2e_write_manifest "$test_rc" "$status" || warn "run.json 写入失败：$E2E_RUN_DIR/run.json"
+
+  e2e_teardown
+  local final_code=0
+  if (( test_rc != 0 || export_rc != 0 )); then final_code=4; fi
+  e2e_registry_write "$status" "$final_code"
+  E2E_ACTIVE_RUN_ID=""
+  lock_release_one "$(e2e_owner_lock_name)"
+
+  if (( test_rc != 0 )); then
+    note "浏览器旅程失败（退出码 ${test_rc}）。证据：${E2E_RUN_DIR}/"
+    final failed 4 runId="$rid" track=journey artifacts="$E2E_RUN_DIR" \
+      database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME"
+    exit 4
+  fi
+  if (( export_rc != 0 )); then
+    final failed 4 runId="$rid" track=journey artifacts="$E2E_RUN_DIR" reason=artifact-export
+    die 4 "浏览器旅程通过但产物导出失败（退出码 ${export_rc}）"
+  fi
+  note "浏览器旅程通过（run=${rid}）"
+  note "证据：${E2E_RUN_DIR}/"
+  final ok 0 runId="$rid" track=journey artifacts="$E2E_RUN_DIR" \
+    database="$E2E_DB_NAME" bucket="$E2E_BUCKET" queue="$E2E_QUEUE_NAME"
 }
 
 cmd_e2e_build() { # e2e 执行器镜像显式构建（AC1：可经 devenv 构建）

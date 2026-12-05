@@ -29,8 +29,9 @@ export function AdminUserScreen({
   const [renameName, setRenameName] = useState('')
   const [resetPassword, setResetPassword] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [listed, setListed] = useState(0)
 
-  useEffect(() => {
+  const load = (): void => {
     const token = accessToken()
     void fetchImpl(new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl()), {
       headers: token ? { authorization: `Bearer ${token}` } : {},
@@ -42,7 +43,11 @@ export function AdminUserScreen({
         setUsers(parsed.data.users)
       })
       .catch(() => undefined)
-  }, [fetchImpl])
+  }
+
+  useEffect(() => {
+    load()
+  }, [fetchImpl, listed])
 
   const post = async (path: string, body: unknown): Promise<Response> => {
     const token = accessToken()
@@ -62,6 +67,7 @@ export function AdminUserScreen({
     if (!response.ok) return
     AdminUserCreatedSchema.parse(await response.json())
     setPassword('')
+    setListed((value) => value + 1)
   }
 
   const target = users.find((user) => user.id === selectedId) ?? users[0]

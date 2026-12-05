@@ -195,6 +195,9 @@ devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md
                             --charter 绑定已认领探索任务书（五要素复核；charter 入登记册/产物；
                             session sheet 回答「被检验的规则是否被违反」）；
                             run 默认钉住（数据环境+产物豁免窗口）；启动机会式回收 + 钉住门（超期/上限 exit 6）
+  journey [--run-id ID]     阶段 3 浏览器旅程：一次 run 跑完 tests/journey 两段；
+                            只有这次 run 的入口是 static-internet；失败是任务失败（exit 4）；
+                            结束回收数据，不钉住；产物导出 .artifacts/e2e/<run-id>/
 
 GitHub App 认证入口（身份：GitHub App，非个人账号）：
   gh <args...>              以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库）
@@ -1639,7 +1642,7 @@ case "$CMD" in
   # doctor 自带软引擎检查（体检报告全部检查项，不在首个失败处退出）
   doctor)                 worktree_register; cmd_doctor "$@" ;;
   # 工程栈命令：先解析/校验/报告引擎端点（Spec：每条命令报告实际端点+引擎身份）
-  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|ci|migrate|migrate:create|seed|wait|status|images|reclaim-images|web|gen|e2e|explore)
+  prefetch|build|up|down|restart|ps|logs|exec|shell|test|test:unit|lint|typecheck|verify|ci|migrate|migrate:create|seed|wait|status|images|reclaim-images|web|gen|e2e|explore|journey)
     worktree_register  # #75 机器级 worktree 登记（best-effort；回收核对的事实源之一）
     engine_init
     case "$CMD" in
@@ -1669,6 +1672,7 @@ case "$CMD" in
       gen)            cmd_gen "$@";;
       e2e)            cmd_e2e "$@";;
       explore)        cmd_explore "$@";;
+      journey)        cmd_journey "$@";;
     esac
     ;;
   *)
