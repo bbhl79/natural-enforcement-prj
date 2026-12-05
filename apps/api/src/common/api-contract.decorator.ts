@@ -6,6 +6,7 @@ import {
   ApiBody,
   ApiConsumes,
   ApiHeader,
+  ApiParam,
   ApiResponse,
   type SchemaObject,
 } from '@nestjs/swagger'
@@ -85,6 +86,17 @@ export function ApiContractMediaBody(options: {
  * 请求头契约：逐项生成 OpenAPI in: header 参数（名称/required/schema 与 zod 契约同源）。
  * 注意：@Headers() 本身不会让 swagger 生成参数——这正是需要本装饰器的地方。
  */
+/** 路径参数契约：schema 与 zod 路径参数同源，避免 Nest 默认 string 和 min(1) 对不上。 */
+export function ApiContractPathParams(schema: ZodObject): MethodDecorator {
+  const json = openApiSchemaOf(schema, 'input')
+  const properties = (json.properties ?? {}) as Record<string, SchemaObject>
+  const required = new Set(Array.isArray(json.required) ? (json.required as string[]) : [])
+  const decorators = Object.entries(properties).map(([name, propSchema]) =>
+    ApiParam({ name, required: required.has(name), schema: propSchema }),
+  )
+  return applyDecorators(...decorators)
+}
+
 export function ApiContractHeaders(schema: ZodObject): MethodDecorator {
   const json = openApiSchemaOf(schema, 'input')
   const properties = (json.properties ?? {}) as Record<string, SchemaObject>
