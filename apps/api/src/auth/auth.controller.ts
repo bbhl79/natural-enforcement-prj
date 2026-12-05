@@ -7,10 +7,13 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 import {
+  ADMIN_STEP_UP_ROUTES,
   AUTH_ROUTES,
   CallerScopesSchema,
   CurrentUserSchema,
   HttpErrorSchema,
+  StepUpOpenedSchema,
+  StepUpRequestSchema,
   ChangePasswordRequestSchema,
   LoginRequestSchema,
   LoginResultSchema,
@@ -35,6 +38,8 @@ import {
   type RefreshRequest,
   type RefreshResult,
   type SecondFactorRequest,
+  type StepUpOpened,
+  type StepUpRequest,
   type VoluntaryPasswordRequest,
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
@@ -242,6 +247,25 @@ export class AuthController {
       if (error instanceof PasswordRejected) throw new BadRequestException('新口令未通过')
       throw error
     })
+  }
+
+  @Post(ADMIN_STEP_UP_ROUTES.stepUp)
+  @HttpCode(200)
+  @ApiBearerAuth('bearer')
+  @ApiContractResponse({
+    status: 200,
+    description: '打开这条管理会话的免问窗口，不签发访问令牌',
+    schema: StepUpOpenedSchema,
+  })
+  @ApiBadRequestResponse({ description: '请求体契约校验失败', standardSchema: ValidationErrorSchema })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效，或动态口令未通过', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '不是管理会话', standardSchema: HttpErrorSchema })
+  stepUp(
+    @Headers('authorization') authorization: string | undefined,
+    @Body({ schema: StepUpRequestSchema, pipes: [zodPipe] }) body: StepUpRequest,
+    @Req() req: ZoneRequest,
+  ): Promise<StepUpOpened> {
+    return this.loginService.openStepUp(authorization, body, clientZone(req))
   }
 
   @Post(AUTH_ROUTES.logoutAll)

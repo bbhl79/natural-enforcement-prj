@@ -4,6 +4,8 @@ import type { Portal } from '@ne/contracts'
 
 export const ACCESS_AUDIENCE = 'ne-access'
 export const ACCESS_TTL_MS = 5 * 60 * 1000
+/** 管理会话的访问令牌可以活过 5 分钟的免问窗口，但仍不超过该端的空闲时长。 */
+export const ADMIN_ACCESS_TTL_MS = 15 * 60 * 1000
 
 export interface AccessClaims {
   sub: string
@@ -11,7 +13,7 @@ export interface AccessClaims {
   ver: number
   run: string
   portal: Portal
-  /** 当前时钟加 5 分钟、最后活动加空闲、绝对寿命，三者中最早的那个，毫秒。 */
+  /** 当前时钟加访问令牌寿命、最后活动加空闲、绝对寿命，三者中最早的那个，毫秒。 */
   expMs: number
 }
 
@@ -23,7 +25,8 @@ export function accessIssuer(secret: Uint8Array, issuer: string, run: string): A
   return {
     async issue(claims, nowMs): Promise<string> {
       if (claims.run !== run) throw new Error('访问令牌 run 必须是当前进程')
-      const capped = Math.min(nowMs + ACCESS_TTL_MS, claims.expMs)
+      const ttl = claims.portal === 'admin' ? ADMIN_ACCESS_TTL_MS : ACCESS_TTL_MS
+      const capped = Math.min(nowMs + ttl, claims.expMs)
       return new SignJWT({
         sid: claims.sid,
         ver: claims.ver,

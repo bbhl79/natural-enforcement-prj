@@ -144,7 +144,7 @@ describe('身份种子', () => {
           totp: TOTPS.NE_SEED_SYSADMIN_TOTP,
           role: 'sysadmin',
           preset: true,
-          permissions: ['admin:enter'],
+          permissions: ['admin:enter', 'org:manage', 'user:manage'],
         },
         {
           login: LOGINS.NE_SEED_SECADMIN_LOGIN,
@@ -152,7 +152,17 @@ describe('身份种子', () => {
           totp: TOTPS.NE_SEED_SECADMIN_TOTP,
           role: 'secadmin',
           preset: true,
-          permissions: ['admin:enter'],
+          permissions: [
+            'admin:enter',
+            'user:read',
+            'org:read',
+            'role:manage',
+            'grant:manage',
+            'taskforce:manage',
+            'session:revoke',
+            'lock:clear',
+            'mfa:unbind',
+          ],
         },
         {
           login: LOGINS.NE_SEED_AUDITADMIN_LOGIN,
@@ -160,7 +170,7 @@ describe('身份种子', () => {
           totp: TOTPS.NE_SEED_AUDITADMIN_TOTP,
           role: 'auditadmin',
           preset: true,
-          permissions: ['admin:enter'],
+          permissions: ['admin:enter', 'audit:read', 'audit:export'],
         },
       ]
       const snapshot = new Map<string, { passwordHash: string; totpSecret: string | null; grantId: string }>()

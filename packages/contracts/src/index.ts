@@ -1,6 +1,7 @@
 export * from './api-contract.js'
 export * from './permissions.js'
 export * from './api-registry.js'
+export * from './admin-step-up.js'
 export * from './auth.js'
 export * from './enforcement-point.js'
 export * from './evidence.js'

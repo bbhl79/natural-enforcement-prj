@@ -1,7 +1,15 @@
 // 口令登录（#157，路径 1 与需要后续步骤时只发步骤凭证）。
 // 登录成功与审计同一事务，提交之后才发令牌。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { HttpException, HttpStatus, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
+import {
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common'
 import type {
   ChangePasswordRequest,
   LoginRequest,
@@ -9,6 +17,8 @@ import type {
   PasswordChanged,
   Portal,
   SecondFactorRequest,
+  StepUpOpened,
+  StepUpRequest,
   VoluntaryPasswordRequest,
 } from '@ne/contracts'
 import { createPasswordHasher, type PasswordHasher } from '../identity/password-hasher.js'
@@ -22,7 +32,15 @@ import {
 import { endSessionsForPasswordReset } from './password-reset.js'
 import { createTotpSecretCipher, type TotpSecretCipher } from '../identity/totp-secret-cipher.js'
 import { PrismaService } from '../prisma/prisma.service.js'
-import { accessIssuer, authRunId, jwtIssuerName, jwtSecret, type AccessTokenIssuer } from './access-token.js'
+import {
+  ACCESS_TTL_MS,
+  ADMIN_ACCESS_TTL_MS,
+  accessIssuer,
+  authRunId,
+  jwtIssuerName,
+  jwtSecret,
+  type AccessTokenIssuer,
+} from './access-token.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import { CLOCK, type Clock } from './clock.js'
 import { clientAddress } from './client-address.js'
@@ -189,6 +207,49 @@ export class LoginService {
     if (aged.mustChangePassword) return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
     await this.failures.clear(qualified.loginName)
     return this.establish(aged, portal)
+  }
+
+  /**
+   * 打开这条管理会话的免问窗口。动态口令错误计入该用户的鉴别失败和地址退避。
+   * 打开窗口用掉的时间步与登录共用防重放。失败不打开窗口，响应里没有到期时刻。
+   */
+  async openStepUp(
+    authorization: string | undefined,
+    input: StepUpRequest,
+    zone?: { peer?: string; forwardedFor?: string },
+  ): Promise<StepUpOpened> {
+    await this.rejectBackoff(zone)
+    const session = await this.sessions.openForPassword(authorization)
+    const user = await this.findQualified(session.loginName)
+    if (!user || user.id !== session.userId || !user.admin) {
+      throw new ForbiddenException('端不符')
+    }
+    if (await this.observeUnlock(user)) user.lockedUntil = null
+    if (user.lockedUntil && user.lockedUntil.getTime() > this.clock.now()) {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    let secret: Buffer | null = null
+    if (user.totpSecret) {
+      try {
+        secret = this.totpCipher.decrypt(user.totpSecret, user.id)
+      } catch {
+        secret = null
+      }
+    }
+    const match = secret ? verifyTotp(secret, input.totp, this.clock.now()) : { ok: false as const }
+    if (!match.ok) {
+      await this.failAuthentication(user, user.loginName, zone, session.id)
+      await this.sessions.noteStepUpFailed(authorization)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const fresh = await this.totpReplay.claim(user.id, match.step)
+    if (!fresh) {
+      await this.failAuthentication(user, user.loginName, zone, session.id)
+      await this.sessions.noteStepUpFailed(authorization)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    await this.failures.clear(user.loginName)
+    return this.sessions.openStepUp(authorization)
   }
 
   async changePassword(
@@ -496,7 +557,7 @@ export class LoginService {
         ver: generation,
         run,
         portal,
-        expMs: Math.min(now + 5 * 60 * 1000, now + idle, now + absolute),
+        expMs: Math.min(now + (portal === 'admin' ? ADMIN_ACCESS_TTL_MS : ACCESS_TTL_MS), now + idle, now + absolute),
       },
       now,
     )

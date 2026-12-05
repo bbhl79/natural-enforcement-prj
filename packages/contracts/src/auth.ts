@@ -80,19 +80,24 @@ export const SecondFactorRequestSchema = z
   .strict()
 export type SecondFactorRequest = z.infer<typeof SecondFactorRequestSchema>
 
+const permissionIds = PERMISSIONS.map((item) => item.id) as [
+  (typeof PERMISSIONS)[number]['id'],
+  ...(typeof PERMISSIONS)[number]['id'][],
+]
+
 export const CurrentUserSchema = z
   .object({
     loginName: z.string(),
     displayName: z.string(),
     portal: PortalSchema,
+    mfaBound: z.boolean(),
+    /** 免问窗口的到期时刻。窗口关着，或这条会话不是管理会话时，为 null。 */
+    stepUpExpiresAt: z.string().datetime().nullable(),
+    /** 这个用户在当前端上仍有效的权限点。另一端的权限点不在这里。 */
+    permissions: z.array(z.enum(permissionIds)),
   })
   .strict()
 export type CurrentUser = z.infer<typeof CurrentUserSchema>
-
-const permissionIds = PERMISSIONS.map((item) => item.id) as [
-  (typeof PERMISSIONS)[number]['id'],
-  ...(typeof PERMISSIONS)[number]['id'][],
-]
 
 export const ScopeRoleSchema = z
   .object({

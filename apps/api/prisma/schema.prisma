@@ -129,6 +129,8 @@ model Session {
   absoluteExpiresAt DateTime
   idleExpiresAt    DateTime
   revokedAt        DateTime?
+  // 免问窗口的到期时刻。空表示窗口关着。到期拿它和当前时钟比，不靠键的剩余时间。
+  stepUpExpiresAt  DateTime?
 }
 
 model StepCredential {

@@ -12,6 +12,7 @@ import {
 } from './enforcement-point.js'
 import { ValidationErrorSchema } from './http-errors.js'
 import { API_CONTRACT_ENDPOINTS } from './api-registry.js'
+import { ADMIN_STEP_UP_ENDPOINTS, ADMIN_STEP_UP_ROUTES, StepUpRequestSchema } from './admin-step-up.js'
 import { PERMISSIONS } from './permissions.js'
 import { SecurityMarkSchema } from './enforcement-point.js'
 
@@ -269,5 +270,46 @@ describe('改标记契约', () => {
     expect(
       SecurityMarkSchema.safeParse({ clearance: 'restricted', categories: ['clue', 'parcel'] }).success,
     ).toBe(true)
+  })
+})
+
+describe('管理权限点全集', () => {
+  it('管理端权限点都不允许自定义角色选用', () => {
+    const admin = PERMISSIONS.filter((item) => item.portal === 'admin').map((item) => ({
+      id: item.id,
+      displayName: item.displayName,
+      customRoleAllowed: item.customRoleAllowed,
+    }))
+    expect(admin).toEqual([
+      { id: 'admin:enter', displayName: '进入管理后台', customRoleAllowed: false },
+      { id: 'org:manage', displayName: '管理组织', customRoleAllowed: false },
+      { id: 'user:manage', displayName: '管理用户', customRoleAllowed: false },
+      { id: 'user:read', displayName: '查看用户', customRoleAllowed: false },
+      { id: 'org:read', displayName: '查看组织', customRoleAllowed: false },
+      { id: 'role:manage', displayName: '管理角色', customRoleAllowed: false },
+      { id: 'grant:manage', displayName: '管理授权', customRoleAllowed: false },
+      { id: 'taskforce:manage', displayName: '管理专班', customRoleAllowed: false },
+      { id: 'session:revoke', displayName: '结束他人会话', customRoleAllowed: false },
+      { id: 'lock:clear', displayName: '提前解锁', customRoleAllowed: false },
+      { id: 'mfa:unbind', displayName: '解除双因素绑定', customRoleAllowed: false },
+      { id: 'audit:read', displayName: '查询审计', customRoleAllowed: false },
+      { id: 'audit:export', displayName: '导出审计', customRoleAllowed: false },
+    ])
+  })
+
+  it('打开免问窗口进入契约注册表并声明 bearer，正文只接受六位动态口令', () => {
+    const endpoint = ADMIN_STEP_UP_ENDPOINTS.find(
+      (item) => item.method === 'post' && item.path === ADMIN_STEP_UP_ROUTES.stepUp,
+    )
+    expect(endpoint?.path).toBe('/api/admin/step-up')
+    expect(endpoint?.bearer).toBe(true)
+    expect(endpoint?.requestBody).toBe(StepUpRequestSchema)
+    expect(endpoint?.responses[200]).toBeDefined()
+    expect(endpoint?.responses[401]).toBeDefined()
+    expect(endpoint?.responses[403]).toBeDefined()
+    expect(API_CONTRACT_ENDPOINTS).toEqual(expect.arrayContaining([endpoint]))
+    expect(StepUpRequestSchema.safeParse({ totp: '123456' }).success).toBe(true)
+    expect(StepUpRequestSchema.safeParse({ totp: '123456', extra: true }).success).toBe(false)
+    expect(StepUpRequestSchema.safeParse({ totp: '12345' }).success).toBe(false)
   })
 })

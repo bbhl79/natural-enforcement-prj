@@ -18,6 +18,22 @@ const FIELD_PERMISSIONS = [
   'evidence:read',
 ] as const satisfies readonly PermissionId[]
 
+const PRESET_PERMISSIONS = {
+  sysadmin: ['admin:enter', 'org:manage', 'user:manage'],
+  secadmin: [
+    'admin:enter',
+    'user:read',
+    'org:read',
+    'role:manage',
+    'grant:manage',
+    'taskforce:manage',
+    'session:revoke',
+    'lock:clear',
+    'mfa:unbind',
+  ],
+  auditadmin: ['admin:enter', 'audit:read', 'audit:export'],
+} as const satisfies Record<string, readonly PermissionId[]>
+
 const POINTS = [
   { name: '越秀公园执法点', lat: 23.136, lng: 113.265 },
   { name: '沙面执法点', lat: 23.109, lng: 113.243 },
@@ -129,6 +145,7 @@ function totpKey(raw: string): Buffer {
 type SeedTx = {
   user: PrismaService['user']
   role: PrismaService['role']
+  rolePermission: PrismaService['rolePermission']
   organization: PrismaService['organization']
   $executeRaw: PrismaService['$executeRaw']
 }
@@ -146,6 +163,28 @@ async function insertPoints(tx: SeedTx): Promise<void> {
              ARRAY[]::TEXT[]
       FROM (SELECT "id" FROM "Organization" WHERE "isRoot") AS root
       ON CONFLICT ("name") DO NOTHING`
+  }
+}
+
+async function ensurePresetPermissions(tx: SeedTx): Promise<void> {
+  const roles = await tx.role.findMany({
+    where: { code: { in: Object.keys(PRESET_PERMISSIONS) }, preset: true },
+    include: { permissions: { select: { permissionId: true } } },
+  })
+  const missing: { roleId: string; permissionId: string }[] = []
+  for (const role of roles) {
+    const wanted = PRESET_PERMISSIONS[role.code as keyof typeof PRESET_PERMISSIONS]
+    const held = new Set(role.permissions.map((item) => item.permissionId))
+    for (const permissionId of wanted) {
+      if (!held.has(permissionId)) missing.push({ roleId: role.id, permissionId })
+    }
+  }
+  if (missing.length === 0) return
+  await tx.$executeRaw`ALTER TABLE "RolePermission" DISABLE TRIGGER role_permission_immutable`
+  try {
+    await tx.rolePermission.createMany({ data: missing, skipDuplicates: true })
+  } finally {
+    await tx.$executeRaw`ALTER TABLE "RolePermission" ENABLE TRIGGER role_permission_immutable`
   }
 }
 
@@ -207,6 +246,7 @@ async function runSeed(
       for (const account of creates) {
         hashes.set(account.login, await hasher.hash(account.password))
       }
+      await ensurePresetPermissions(tx)
       await ensureSeedFieldRole(tx)
       const roles = await tx.role.findMany({
         where: { code: { in: accounts.map((account) => account.roleCode) } },

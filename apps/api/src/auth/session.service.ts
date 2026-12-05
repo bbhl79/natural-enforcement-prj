@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import {
   ACCESS_TTL_MS,
+  ADMIN_ACCESS_TTL_MS,
   accessIssuer,
   authRunId,
   jwtIssuerName,
@@ -29,6 +30,7 @@ import {
   verifyAccessToken,
 } from './access-token.js'
 import { CLOCK, type Clock } from './clock.js'
+import { STEP_UP_MS } from './step-up.js'
 
 @Injectable()
 export class SessionService implements OnModuleDestroy {
@@ -59,11 +61,52 @@ export class SessionService implements OnModuleDestroy {
 
   async currentUser(authorization: string | undefined): Promise<CurrentUser> {
     const session = await this.openSession(authorization)
+    const permissions = await this.portalPermissions(session.userId, session.portal)
+    const open = this.stepUpOpen(session.stepUpExpiresAt)
     return {
       loginName: session.user.loginName,
       displayName: session.user.displayName,
       portal: session.portal,
+      mfaBound: session.user.totpSecret !== null,
+      stepUpExpiresAt: session.portal === 'admin' && open ? session.stepUpExpiresAt!.toISOString() : null,
+      permissions,
     }
+  }
+
+  /** 窗口开着只看记下的时刻是否晚于当前时钟。空或已到点都是关着。 */
+  private stepUpOpen(expiresAt: Date | null): boolean {
+    return expiresAt !== null && expiresAt.getTime() > this.clock.now()
+  }
+
+  /** 当前端上仍有效的权限点。停用的组织、角色和另一端的权限点不计入。 */
+  private async portalPermissions(userId: string, portal: Portal): Promise<PermissionId[]> {
+    const affiliations = await this.db.organizationAffiliation.findMany({
+      where: { userId, organization: { enabled: true } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
+            },
+          },
+        },
+      },
+    })
+    const held = new Set<PermissionId>()
+    for (const affiliation of affiliations) {
+      for (const grant of affiliation.grants) {
+        if (!grant.role.enabled) continue
+        for (const item of grant.role.permissions) {
+          if (!isPermission(item.permissionId)) continue
+          const catalog = PERMISSIONS.find((entry) => entry.id === item.permissionId)
+          if (catalog?.portal === portal) held.add(item.permissionId)
+        }
+      }
+    }
+    return PERMISSIONS.map((entry) => entry.id).filter((id) => held.has(id))
   }
 
   /** 两端已建立的会话都能看自己的作用域。不查权限点，也不拨空闲。 */
@@ -139,6 +182,77 @@ export class SessionService implements OnModuleDestroy {
     return { userId: session.userId }
   }
 
+  /** 管理接口只接受管理会话。免问窗口是否开着拿记下的时刻和当前时钟比。 */
+  async openAdmin(authorization: string | undefined): Promise<{
+    id: string
+    userId: string
+    permissions: PermissionId[]
+    stepUpOpen: boolean
+  }> {
+    const session = await this.openSession(authorization)
+    if (session.portal !== 'admin') throw new ForbiddenException('端不符')
+    const permissions = await this.portalPermissions(session.userId, 'admin')
+    return {
+      id: session.id,
+      userId: session.userId,
+      permissions,
+      stepUpOpen: this.stepUpOpen(session.stepUpExpiresAt),
+    }
+  }
+
+  /**
+   * 打开这条管理会话的免问窗口。窗口标记和审计同一事务；审计写不进去则窗口不开。
+   * 不拨空闲，也不改 12 小时绝对寿命。
+   */
+  async openStepUp(authorization: string | undefined): Promise<{ stepUpExpiresAt: string }> {
+    const session = await this.openSession(authorization)
+    if (session.portal !== 'admin') throw new ForbiddenException('端不符')
+    const now = this.clock.now()
+    const expiresAt = new Date(now + STEP_UP_MS)
+    await this.db.$transaction(async (tx) => {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await tx.session.update({
+        where: { id: session.id },
+        data: { stepUpExpiresAt: expiresAt },
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: new Date(now),
+          eventType: 'step-up.opened',
+          success: true,
+          actorLogin: session.user.loginName,
+          actorDisplay: session.user.displayName,
+          targetLogin: session.user.loginName,
+          targetDisplay: session.user.displayName,
+          afterSnapshot: { sessionId: session.id, stepUpExpiresAt: expiresAt.toISOString() },
+        },
+      })
+    })
+    return { stepUpExpiresAt: expiresAt.toISOString() }
+  }
+
+  /** 确认失败尽力写审计。写不进去不把这次拒绝改成通过。 */
+  async noteStepUpFailed(authorization: string | undefined): Promise<void> {
+    try {
+      const session = await this.openSession(authorization)
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await this.db.auditRecord.create({
+        data: {
+          occurredAt: new Date(this.clock.now()),
+          eventType: 'step-up.failed',
+          success: false,
+          actorLogin: session.user.loginName,
+          actorDisplay: session.user.displayName,
+          targetLogin: session.user.loginName,
+          targetDisplay: session.user.displayName,
+          afterSnapshot: { sessionId: session.id },
+        },
+      })
+    } catch (error) {
+      this.logger.error(`二次确认失败审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /**
    * 只认刷新 Cookie。声明的端不符时在旋转之前拒绝：哈希不变，会话仍可用。
    * 访问令牌不参与这次判定。
@@ -207,7 +321,11 @@ export class SessionService implements OnModuleDestroy {
         ver: session.generation,
         run,
         portal,
-        expMs: Math.min(now + ACCESS_TTL_MS, session.idleExpiresAt.getTime(), session.absoluteExpiresAt.getTime()),
+        expMs: Math.min(
+          now + (portal === 'admin' ? ADMIN_ACCESS_TTL_MS : ACCESS_TTL_MS),
+          session.idleExpiresAt.getTime(),
+          session.absoluteExpiresAt.getTime(),
+        ),
       },
       now,
     )
@@ -320,7 +438,8 @@ export class SessionService implements OnModuleDestroy {
     userId: string
     portal: Portal
     refreshHash: string
-    user: { loginName: string; displayName: string }
+    stepUpExpiresAt: Date | null
+    user: { loginName: string; displayName: string; totpSecret: string | null }
   }> {
     const token = bearer(authorization)
     let verified: { sub: string; sid: string; ver: number }
@@ -340,7 +459,8 @@ export class SessionService implements OnModuleDestroy {
         revokedAt: true,
         idleExpiresAt: true,
         absoluteExpiresAt: true,
-        user: { select: { loginName: true, displayName: true, enabled: true, generation: true } },
+        stepUpExpiresAt: true,
+        user: { select: { loginName: true, displayName: true, enabled: true, generation: true, totpSecret: true } },
       },
     })
     if (session && session.userId === verified.sub) {
@@ -363,6 +483,7 @@ export class SessionService implements OnModuleDestroy {
       userId: session.userId,
       portal: session.portal,
       refreshHash: session.refreshHash,
+      stepUpExpiresAt: session.stepUpExpiresAt,
       user: session.user,
     }
   }
