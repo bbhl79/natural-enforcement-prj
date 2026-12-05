@@ -11,12 +11,30 @@ export const ORGANIZATION_ROUTES = {
 } as const
 
 // 与点位名称同一套入口清洗：拒绝控制字符和首尾空白，不改写后入库。
+// 禁集按码位拼出，避免源文件里出现行分隔符和双向控制符。
+function displayNamePattern(): RegExp {
+  const pieces: ReadonlyArray<readonly [number, number]> = [
+    [0x0000, 0x001f],
+    [0x007f, 0x009f],
+    [0x2028, 0x2028],
+    [0x2029, 0x2029],
+    [0x202a, 0x202e],
+    [0x2066, 0x2069],
+  ]
+  const forbidden = pieces
+    .map(([from, to]) => {
+      const start = String.fromCodePoint(from)
+      return from === to ? start : `${start}-${String.fromCodePoint(to)}`
+    })
+    .join('')
+  return new RegExp('^(?!' + '\\' + 's)[^' + forbidden + ']*(?<!' + '\\' + 's)$')
+}
+
 const displayNameSchema = z
   .string()
   .min(1)
   .max(200)
-  // eslint-disable-next-line no-control-regex -- 与点位名称同一 forbidden 集合：C0/C1、行段分隔符、双向控制符
-  .regex(/^(?!\s)[^\u0000-\u001F\u007F-\u009F  ‪-‮⁦-⁩]*(?<!\s)$/, {
+  .regex(displayNamePattern(), {
     message: '显示名不能包含控制字符或双向控制符，且首尾不得为空白字符',
   })
 
