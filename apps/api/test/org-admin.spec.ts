@@ -164,6 +164,42 @@ describe('停用整枝', () => {
       await app.close()
     }
   })
+
+  it('打开窗口后停用整枝：被点名的组织是自身停用，下级只因这次级联', async () => {
+    const issuedAt = 1_700_300_600_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const parent = await createdOrg(baseUrl, session.accessToken, root.id, `t171-branch-${user.loginName}`)
+      const child = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-leaf-${user.loginName}`)
+      const sibling = await createdOrg(baseUrl, session.accessToken, root.id, `t171-side-${user.loginName}`)
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      const disabled = await postOrg(baseUrl, session.accessToken, `${parent.id}/disable`)
+      expect(disabled.status).toBe(200)
+      const orgs = await listedOrgs(baseUrl, session.accessToken)
+      expect(orgs.find((org) => org.id === root.id)).toMatchObject({ enabled: true, disabledReason: null })
+      expect(orgs.find((org) => org.id === parent.id)).toMatchObject({
+        enabled: false,
+        disabledReason: 'self',
+        parentId: root.id,
+      })
+      expect(orgs.find((org) => org.id === child.id)).toMatchObject({
+        enabled: false,
+        disabledReason: 'cascade',
+        parentId: parent.id,
+      })
+      expect(orgs.find((org) => org.id === sibling.id)).toMatchObject({ enabled: true, disabledReason: null })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
 
 describe('建立组织', () => {
@@ -241,6 +277,26 @@ describe('建立组织', () => {
     }
   })
 })
+
+async function createdOrg(
+  baseUrl: string,
+  accessToken: string,
+  parentId: string,
+  displayName: string,
+): Promise<OrgNode> {
+  const response = await createOrg(baseUrl, accessToken, parentId, displayName)
+  if (response.status !== 201) throw new Error(`建立组织失败：${response.status}`)
+  return (await response.json()) as OrgNode
+}
+
+async function openWindow(baseUrl: string, accessToken: string, secret: Uint8Array, nowMs: number): Promise<void> {
+  const opened = await fetch(`${baseUrl}/api/admin/step-up`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ totp: totpCode(secret, totpStep(nowMs) + 1) }),
+  })
+  if (opened.status !== 200) throw new Error(`免问窗口未打开：${opened.status}`)
+}
 
 function postOrg(baseUrl: string, accessToken: string, path: string, body?: unknown): Promise<Response> {
   return fetch(`${baseUrl}/api/admin/orgs/${path}`, {
