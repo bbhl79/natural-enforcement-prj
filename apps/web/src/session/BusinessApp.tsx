@@ -25,7 +25,7 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
         portal="admin"
         fetchImpl={fetchImpl}
         signedInLanding="/admin"
-        home={<AdminHome />}
+        home={<AdminHome fetchImpl={fetchImpl} />}
       />
     )
   }

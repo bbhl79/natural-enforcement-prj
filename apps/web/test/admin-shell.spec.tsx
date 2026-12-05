@@ -1,0 +1,269 @@
+// 管理端外壳与免问窗口（#169，规格 §17、§22）。
+// 菜单是当前用户权限点的投影。未实现的屏幕只占位。浏览器测试只用 data-testid。
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { WebProviders } from '../src/lib/root.js'
+import { createAppStore } from '../src/store.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+const MENUS = [
+  ['/admin/orgs', 'menu-orgs', 'org-tree'],
+  ['/admin/users', 'menu-users', 'user-list'],
+  ['/admin/roles', 'menu-roles', 'role-list'],
+  ['/admin/grants', 'menu-grants', 'grant-board'],
+  ['/admin/taskforces', 'menu-taskforces', 'taskforce-list'],
+  ['/admin/sessions', 'menu-sessions', 'session-board'],
+  ['/admin/audit', 'menu-audit', 'audit-board'],
+] as const
+
+const SYSADMIN = ['admin:enter', 'org:manage', 'user:manage']
+const SECADMIN = [
+  'admin:enter',
+  'user:read',
+  'org:read',
+  'role:manage',
+  'grant:manage',
+  'taskforce:manage',
+  'session:revoke',
+  'lock:clear',
+  'mfa:unbind',
+]
+const AUDITADMIN = ['admin:enter', 'audit:read', 'audit:export']
+
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  window.history.replaceState(null, '', '/')
+})
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function renderAt(path: string, fetchImpl: typeof fetch): void {
+  window.history.replaceState(null, '', path)
+  render(
+    <WebProviders store={createAppStore()}>
+      <BusinessApp fetchImpl={fetchImpl} />
+    </WebProviders>,
+  )
+}
+
+function adminFetch(options: {
+  code: 'sysadmin' | 'secadmin' | 'auditadmin'
+  permissions: readonly string[]
+  mfaBound: boolean
+  stepUpExpiresAt: string | null
+  onStepUp?: (body: unknown) => Response
+}): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (path === '/auth/me') {
+      return json({
+        loginName: 'from-session',
+        displayName: options.code,
+        portal: 'admin',
+        mfaBound: options.mfaBound,
+        stepUpExpiresAt: options.stepUpExpiresAt,
+        permissions: options.permissions,
+      })
+    }
+    if (path === '/auth/scopes') {
+      return json({
+        scopes: [
+          {
+            scopeKind: 'orgAffiliation',
+            scopeId: `aff-${options.code}`,
+            dataScope: 'all',
+            roles: [
+              {
+                id: `role-${options.code}`,
+                code: options.code,
+                permissions: options.permissions,
+                clearance: 'routine',
+                categories: [],
+              },
+            ],
+            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+          },
+        ],
+      })
+    }
+    if (path === '/api/admin/step-up') {
+      return options.onStepUp?.(JSON.parse(await request.clone().text()) as unknown) ?? json({ stepUpExpiresAt: null }, 401)
+    }
+    if (path === '/health') return json({ status: 'ok', uptime: 1 })
+    return json({})
+  }
+}
+
+describe('管理菜单', () => {
+  it.each([
+    ['sysadmin', SYSADMIN, ['menu-orgs', 'menu-users'], ['menu-roles', 'menu-audit']],
+    [
+      'secadmin',
+      SECADMIN,
+      ['menu-users', 'menu-orgs', 'menu-roles', 'menu-grants', 'menu-taskforces', 'menu-sessions'],
+      ['menu-audit'],
+    ],
+    ['auditadmin', AUDITADMIN, ['menu-audit'], ['menu-orgs', 'menu-users']],
+  ] as const)('%s 只看到自己权限点投影出的菜单', async (code, permissions, visible, hidden) => {
+    rememberAccessToken(`access-${code}`)
+    renderAt('/admin/orgs', adminFetch({ code, permissions, mfaBound: true, stepUpExpiresAt: null }))
+    for (const testId of visible) {
+      expect(await screen.findByTestId(testId)).toBeInTheDocument()
+    }
+    for (const testId of hidden) {
+      expect(screen.queryByTestId(testId)).not.toBeInTheDocument()
+    }
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('打开没有权限点的菜单路径时停在原路径并表明拒绝，可见菜单仍可去', async () => {
+    rememberAccessToken('access-audit')
+    renderAt(
+      '/admin/orgs',
+      adminFetch({ code: 'auditadmin', permissions: AUDITADMIN, mfaBound: true, stepUpExpiresAt: null }),
+    )
+    expect(await screen.findByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/orgs')
+    fireEvent.click(screen.getByTestId('menu-audit'))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/audit'))
+    expect(screen.queryByTestId('admin-menu-unavailable')).not.toBeInTheDocument()
+    expect(screen.getByTestId('audit-board')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('每个可见菜单打开自己的占位屏', async () => {
+    rememberAccessToken('access-sec')
+    renderAt('/admin/users', adminFetch({ code: 'secadmin', permissions: SECADMIN, mfaBound: true, stepUpExpiresAt: null }))
+    expect(await screen.findByTestId('user-list')).toBeInTheDocument()
+    for (const [path, menu, screenId] of MENUS) {
+      if (!screen.queryByTestId(menu)) continue
+      fireEvent.click(screen.getByTestId(menu))
+      await waitFor(() => expect(window.location.pathname).toBe(path))
+      expect(screen.getByTestId(screenId)).toBeInTheDocument()
+    }
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('管理会话条', () => {
+  it('已绑定双因素时有免问窗口、剩余时间、恢复码、改密、登出和退出全部', async () => {
+    rememberAccessToken('access-bound')
+    renderAt(
+      '/admin/users',
+      adminFetch({ code: 'secadmin', permissions: SECADMIN, mfaBound: true, stepUpExpiresAt: null }),
+    )
+    expect(await screen.findByTestId('step-up')).toHaveAccessibleName('打开免问窗口')
+    expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'false')
+    expect(screen.getByTestId('recovery-codes')).toBeInTheDocument()
+    expect(screen.getByTestId('change-password')).toBeInTheDocument()
+    expect(screen.getByTestId('logout')).toBeInTheDocument()
+    expect(screen.getByTestId('logout-all')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('未绑定时不放恢复码，业务壳也不放', async () => {
+    rememberAccessToken('access-unbound')
+    renderAt(
+      '/admin/orgs',
+      adminFetch({ code: 'sysadmin', permissions: SYSADMIN, mfaBound: false, stepUpExpiresAt: null }),
+    )
+    expect(await screen.findByTestId('step-up')).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument()
+
+    cleanup()
+    window.history.replaceState(null, '', '/')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp
+          fetchImpl={async (input, init) => {
+            const path = new URL(new Request(input, init).url).pathname
+            if (path === '/auth/me') {
+              return json({
+                loginName: 'from-session',
+                displayName: '一线',
+                portal: 'business',
+                mfaBound: false,
+                stepUpExpiresAt: null,
+                permissions: ['business:enter'],
+              })
+            }
+            if (path === '/auth/scopes') return json({ scopes: [] })
+            if (path === '/health') return json({ status: 'ok', uptime: 1 })
+            return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+          }}
+        />
+      </WebProviders>,
+    )
+    expect(await screen.findByTestId('business-shell')).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('剩余时间按记下的到期时刻显示，刷新页面不把五分钟往后推', async () => {
+    const expiresAt = new Date(Date.now() + 4 * 60 * 1000).toISOString()
+    rememberAccessToken('access-window')
+    window.history.replaceState(null, '', '/admin/users')
+    const fetchImpl = adminFetch({
+      code: 'secadmin',
+      permissions: SECADMIN,
+      mfaBound: true,
+      stepUpExpiresAt: expiresAt,
+    })
+    const { unmount } = render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp fetchImpl={fetchImpl} />
+      </WebProviders>,
+    )
+    const first = await screen.findByTestId('step-up-remaining')
+    expect(first).toHaveAttribute('data-open', 'true')
+    const shown = Number(first.getAttribute('data-remaining-ms'))
+    expect(shown).toBeLessThanOrEqual(4 * 60 * 1000)
+    expect(shown).toBeGreaterThan(3 * 60 * 1000)
+
+    unmount()
+    window.history.replaceState(null, '', '/admin/users')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp fetchImpl={fetchImpl} />
+      </WebProviders>,
+    )
+    const again = await screen.findByTestId('step-up-remaining')
+    const restored = Number(again.getAttribute('data-remaining-ms'))
+    expect(again).toHaveAttribute('data-open', 'true')
+    expect(restored).toBeLessThanOrEqual(shown)
+    expect(restored).toBeGreaterThan(3 * 60 * 1000)
+    expect(again).not.toHaveAttribute('data-remaining-ms', '300000')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('打开免问窗口只提交动态口令，成功后剩余时间从响应里的到期时刻算', async () => {
+    rememberAccessToken('access-open')
+    const seen: unknown[] = []
+    renderAt(
+      '/admin/users',
+      adminFetch({
+        code: 'secadmin',
+        permissions: SECADMIN,
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        onStepUp: (body) => {
+          seen.push(body)
+          return json({ stepUpExpiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() })
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByTestId('step-up'))
+    const field = screen.getByTestId('step-up-totp')
+    if (field instanceof HTMLInputElement) field.value = '654321'
+    fireEvent.change(field, { target: { value: '654321' } })
+    fireEvent.click(screen.getByTestId('step-up-submit'))
+    await waitFor(() => expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true'))
+    const shown = Number(screen.getByTestId('step-up-remaining').getAttribute('data-remaining-ms'))
+    expect(shown).toBeLessThanOrEqual(5 * 60 * 1000)
+    expect(shown).toBeGreaterThan(4 * 60 * 1000)
+    expect(seen).toEqual([{ totp: '654321' }])
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

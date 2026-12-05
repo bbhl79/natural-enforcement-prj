@@ -68,7 +68,7 @@ describe('强制改密屏', () => {
         return json({ accessToken: 'access-after-change' })
       }
       if (path === '/auth/me') {
-        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] })
       }
       if (path === '/auth/scopes') return json({ scopes: [] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
@@ -135,7 +135,7 @@ describe('强制改密屏', () => {
         return json({ accessToken: 'access-after-both' })
       }
       if (path === '/auth/me') {
-        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] })
       }
       if (path === '/auth/scopes') return json({ scopes: [] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
@@ -203,7 +203,7 @@ describe('强制改密屏', () => {
         return json({ accessToken: 'access-admin' })
       }
       if (path === '/auth/me') {
-        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin' })
+        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin', mfaBound: true, stepUpExpiresAt: null, permissions: ['admin:enter', 'org:manage', 'user:manage'] })
       }
       if (path === '/auth/scopes') {
         return json({
@@ -256,9 +256,9 @@ describe('强制改密屏', () => {
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it.each([
-    ['secadmin', '/admin/users'],
-    ['auditadmin', '/admin/audit'],
-  ] as const)('管理端 %s 登录后落到 %s，菜单屏只有拒绝停留', async (code, landing) => {
+    ['secadmin', '/admin/users', 'user-list', ['admin:enter', 'user:read', 'org:read']],
+    ['auditadmin', '/admin/audit', 'audit-board', ['admin:enter', 'audit:read', 'audit:export']],
+  ] as const)('管理端 %s 登录后落到 %s', async (code, landing, screenId, permissions) => {
     const fetchImpl: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
       const path = new URL(request.url).pathname
@@ -270,24 +270,31 @@ describe('强制改密屏', () => {
               scopeKind: 'orgAffiliation',
               scopeId: `aff-${code}`,
               dataScope: 'all',
-              roles: [{ id: `role-${code}`, code, permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              roles: [{ id: `role-${code}`, code, permissions: [...permissions], clearance: 'routine', categories: [] }],
               orgs: [{ orgId: 'org-root', displayName: '根组织' }],
             },
           ],
         })
       }
-      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: code, portal: 'admin' })
+      if (path === '/auth/me') {
+        return json({
+          loginName: 'from-session',
+          displayName: code,
+          portal: 'admin',
+          mfaBound: true,
+          stepUpExpiresAt: null,
+          permissions,
+        })
+      }
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
       return json({})
     }
     renderAt('/admin/login', fetchImpl)
     typeLogin()
     await waitFor(() => expect(window.location.pathname).toBe(landing))
-    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId(screenId)).toBeInTheDocument()
+    expect(screen.queryByTestId('admin-menu-unavailable')).not.toBeInTheDocument()
     expect(screen.getByTestId('change-password')).toBeInTheDocument()
-    expect(screen.queryByTestId('org-tree')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('user-list')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('audit-board')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('管理端角色不是三员时留在 /admin/login', async () => {
@@ -310,7 +317,7 @@ describe('强制改密屏', () => {
           ],
         })
       }
-      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '其他', portal: 'admin' })
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '其他', portal: 'admin', mfaBound: false, stepUpExpiresAt: null, permissions: ['admin:enter'] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
       return json({})
     }
@@ -333,7 +340,7 @@ describe('强制改密屏', () => {
         seen.push(JSON.parse(await request.clone().text()) as unknown)
         return json({ accessToken: 'access-after-totp' })
       }
-      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] })
       if (path === '/auth/scopes') return json({ scopes: [] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
       return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
@@ -407,7 +414,7 @@ describe('自愿改密', () => {
         if (request.headers.get('authorization') === 'Bearer access-before-change') {
           return json({ message: 'unauthorized' }, 401)
         }
-        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] })
       }
       if (path === '/auth/scopes') return json({ scopes: [] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
@@ -462,10 +469,10 @@ describe('自愿改密', () => {
         authorizations.push(request.headers.get('authorization'))
       }
       if (path === '/auth/me') {
-        if (request.headers.get('authorization') === 'Bearer access-before-admin-change') {
+        if (changed && request.headers.get('authorization') === 'Bearer access-before-admin-change') {
           return json({ message: 'unauthorized' }, 401)
         }
-        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin' })
+        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin', mfaBound: true, stepUpExpiresAt: null, permissions: ['admin:enter', 'org:manage', 'user:manage'] })
       }
       if (path === '/auth/scopes') {
         return json({
@@ -485,8 +492,8 @@ describe('自愿改密', () => {
     }
 
     renderAt('/admin', fetchImpl)
-    await waitFor(() => expect(window.location.pathname).toBe('/admin/orgs'))
-    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(await screen.findByTestId('org-tree')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/orgs')
     fireEvent.click(screen.getByTestId('change-password'))
     expect(await screen.findByTestId('account-password-form')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/account/password')
@@ -541,19 +548,20 @@ describe('尚未实现的步骤与已有会话', () => {
               scopeKind: 'orgAffiliation',
               scopeId: 'aff-sec',
               dataScope: 'all',
-              roles: [{ id: 'role-sec', code: 'secadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              roles: [{ id: 'role-sec', code: 'secadmin', permissions: ['admin:enter', 'user:read'], clearance: 'routine', categories: [] }],
               orgs: [{ orgId: 'org-root', displayName: '根组织' }],
             },
           ],
         })
       }
-      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '安全管理员', portal: 'admin' })
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '安全管理员', portal: 'admin', mfaBound: true, stepUpExpiresAt: null, permissions: ['admin:enter', 'user:read'] })
       if (path === '/health') return json({ status: 'ok', uptime: 1 })
       return json({})
     }
     renderAt('/admin/login', fetchImpl)
     await waitFor(() => expect(window.location.pathname).toBe('/admin/users'))
-    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId('user-list')).toBeInTheDocument()
+    expect(screen.queryByTestId('admin-menu-unavailable')).not.toBeInTheDocument()
     expect(screen.getByTestId('change-password')).toBeInTheDocument()
     expect(accessToken()).toBe('access-sec-existing')
   }, SLOW_QEMU_TIMEOUT_MS)

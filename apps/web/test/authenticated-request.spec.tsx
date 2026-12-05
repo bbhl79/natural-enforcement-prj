@@ -46,7 +46,7 @@ describe('业务会话的请求', () => {
           return new Response(JSON.stringify({ message: 'unauthorized' }), { status: 401 })
         }
         return new Response(
-          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
       }

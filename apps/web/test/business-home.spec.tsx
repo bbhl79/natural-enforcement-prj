@@ -52,7 +52,7 @@ function renderHome(scopes: CallerScope[]): void {
     }
     if (path === '/auth/me') {
       return new Response(
-        JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+        JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
