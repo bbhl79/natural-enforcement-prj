@@ -24,7 +24,13 @@ import {
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
-import { OrganizationGuard, type OrganizationRequest } from './organization.guard.js'
+import { StepUpGuard } from '../auth/step-up.guard.js'
+import {
+  DisableOrganizationStep,
+  OrganizationGuard,
+  OrganizationManageGuard,
+  type OrganizationRequest,
+} from './organization.guard.js'
 import { OrganizationService } from './organization.service.js'
 
 const zodPipe = new ZodValidationPipe()
@@ -64,6 +70,20 @@ export class OrganizationController {
     @Body({ schema: CreateOrganizationSchema, pipes: [zodPipe] }) dto: CreateOrganizationDto,
   ): Promise<OrganizationNode> {
     return this.orgs.create(actorOf(req), dto)
+  }
+
+  @Post(':id/disable')
+  @HttpCode(200)
+  @UseGuards(OrganizationManageGuard, DisableOrganizationStep, StepUpGuard)
+  @ApiContractResponse({
+    status: 200,
+    description: '停用这个组织及其下级',
+    schema: OrganizationListSchema,
+  })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '没有权限，或免问窗口未开', standardSchema: HttpErrorSchema })
+  disable(): Promise<OrganizationList> {
+    return this.orgs.list()
   }
 
   @Post(':id')
