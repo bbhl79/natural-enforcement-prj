@@ -1,0 +1,157 @@
+// 授权屏幕（#174，规格 §22）。只替换 grant-board。
+// 挡路关系列出来，界面不自己删。窗口未开时停在 /admin/grants。
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { WebProviders } from '../src/lib/root.js'
+import { createAppStore } from '../src/store.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  window.history.replaceState(null, '', '/')
+})
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+const USER = {
+  id: '11111111-1111-4111-8111-111111111111',
+  loginName: '13900001111',
+  displayName: '一线用户',
+  enabled: true,
+  presetAdminRole: null,
+}
+
+const AFFILIATION = {
+  id: '22222222-2222-4222-8222-222222222222',
+  userId: USER.id,
+  organizationId: '33333333-3333-4333-8333-333333333333',
+  dataScope: 'org',
+  roles: [{ code: 'field-view', preset: false }],
+}
+
+function renderAt(fetchImpl: typeof fetch): void {
+  rememberAccessToken('access-sec')
+  window.history.replaceState(null, '', '/admin/grants')
+  render(
+    <WebProviders store={createAppStore()}>
+      <BusinessApp fetchImpl={fetchImpl} />
+    </WebProviders>,
+  )
+}
+
+function boardFetch(options: {
+  users?: unknown
+  affiliations?: unknown
+  onWrite?: (path: string, method: string, body: unknown) => Response
+}): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (path === '/auth/me') {
+      return json({
+        loginName: 'from-session',
+        displayName: '安全管理员',
+        portal: 'admin',
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        permissions: ['admin:enter', 'grant:manage', 'user:read'],
+      })
+    }
+    if (path === '/auth/scopes') {
+      return json({
+        scopes: [
+          {
+            scopeKind: 'orgAffiliation',
+            scopeId: 'aff-sec',
+            dataScope: 'all',
+            roles: [
+              {
+                id: 'role-sec',
+                code: 'secadmin',
+                permissions: ['admin:enter', 'grant:manage'],
+                clearance: 'routine',
+                categories: [],
+              },
+            ],
+            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+          },
+        ],
+      })
+    }
+    if (path === '/api/admin/users' && request.method === 'GET') return json({ users: options.users ?? [USER] })
+    if (path === '/api/admin/affiliations' && request.method === 'GET') {
+      return json({ affiliations: options.affiliations ?? [AFFILIATION] })
+    }
+    if (path.startsWith('/api/admin/affiliations')) {
+      const body = request.headers.get('content-type') ? (JSON.parse(await request.clone().text()) as unknown) : null
+      return options.onWrite?.(path, request.method, body) ?? json({})
+    }
+    if (path === '/health') return json({ status: 'ok', uptime: 1 })
+    return json({})
+  }
+}
+
+describe('授权屏幕', () => {
+  it('列出归属，动作都在；挡路关系出现后原行还在', async () => {
+    renderAt(
+      boardFetch({
+        onWrite: (path) => {
+          if (path.endsWith('/grants')) {
+            return json(
+              {
+                message: '还有挡路关系',
+                statusCode: 409,
+                code: 'ADMIN_ROLE_GRANT_BLOCKED',
+                grants: [{ kind: 'affiliation', loginName: USER.loginName, organizationName: '下级组织' }],
+              },
+              409,
+            )
+          }
+          return json({})
+        },
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    expect(await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    expect(screen.getByTestId('affiliation-create')).toBeInTheDocument()
+    expect(screen.getByTestId('affiliation-remove')).toBeInTheDocument()
+    expect(screen.getByTestId('scope-narrow')).toBeInTheDocument()
+    expect(screen.getByTestId('scope-widen')).toBeInTheDocument()
+    expect(screen.getByTestId('role-grant')).toBeInTheDocument()
+    expect(screen.getByTestId('role-revoke')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('role-grant'))
+    expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
+    expect(screen.getByTestId('grant-blocker-remove')).toBeInTheDocument()
+    expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('窗口未开时停在 /admin/grants', async () => {
+    renderAt(
+      boardFetch({
+        onWrite: () => json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403),
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    expect(await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('scope-widen'))
+    expect(await screen.findByTestId('grant-step-up-required')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/grants')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('列表响应不是归属列表时，授权屏仍然在', async () => {
+    renderAt(boardFetch({ users: {}, affiliations: {} }))
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    expect(screen.getByTestId('grant-user')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

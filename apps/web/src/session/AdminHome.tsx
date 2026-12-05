@@ -5,6 +5,7 @@ import { AuditScreen } from './AuditScreen.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
 import { AdminUserScreen } from './AdminUserScreen.js'
+import { GrantBoard } from './GrantBoard.js'
 import { OrgTree } from './OrgTree.js'
 import { RoleListScreen } from './RoleListScreen.js'
 import { SessionBoard } from './SessionBoard.js'
@@ -49,6 +50,15 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
   if (!scopes.data || accessToken() === null) return <span hidden data-testid="admin-home-pending" />
   const menu = current.data ? adminMenuAt(path) : undefined
   const allowed = menu !== undefined && menus.some((item) => item.path === menu.path)
+  const placeholder =
+    menu &&
+    allowed &&
+    menu.screenTestId !== 'org-tree' &&
+    menu.screenTestId !== 'user-list' &&
+    menu.screenTestId !== 'role-list' &&
+    menu.screenTestId !== 'grant-board' &&
+    menu.screenTestId !== 'audit-board' &&
+    menu.screenTestId !== 'session-board'
   return (
     <>
       <nav data-testid="admin-menu">
@@ -68,11 +78,10 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
         />
       ) : null}
       {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
+      {menu && allowed && menu.screenTestId === 'grant-board' ? <GrantBoard fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'audit-board' ? <AuditScreen fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'session-board' ? <SessionBoard fetchImpl={fetchImpl} /> : null}
-      {menu && allowed && menu.screenTestId !== 'org-tree' && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' && menu.screenTestId !== 'audit-board' && menu.screenTestId !== 'session-board' ? (
-        <div data-testid={menu.screenTestId} />
-      ) : null}
+      {placeholder ? <div data-testid={menu.screenTestId} /> : null}
     </>
   )
 }

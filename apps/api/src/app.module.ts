@@ -10,6 +10,7 @@ import { AdminUserModule } from './admin-user/admin-user.module.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
 import { OrganizationModule } from './organization/organization.module.js'
 import { RoleModule } from './role/role.module.js'
+import { AffiliationModule } from './affiliation/affiliation.module.js'
 // @gen:module-import
 
 @Module({
@@ -21,6 +22,7 @@ import { RoleModule } from './role/role.module.js'
     OrganizationModule,
     AdminUserModule,
     RoleModule,
+    AffiliationModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],
