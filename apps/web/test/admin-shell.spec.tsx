@@ -102,6 +102,7 @@ function adminFetch(options: {
     if (path === '/api/admin/step-up') {
       return options.onStepUp?.(JSON.parse(await request.clone().text()) as unknown) ?? json({ stepUpExpiresAt: null }, 401)
     }
+    if (path === '/api/admin/roles' && request.method === 'GET') return json({ roles: [] })
     if (path === '/health') return json({ status: 'ok', uptime: 1 })
     return json({})
   }

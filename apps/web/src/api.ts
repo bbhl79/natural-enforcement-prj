@@ -9,6 +9,7 @@ import {
   type FetchBaseQueryError,
 } from '@reduxjs/toolkit/query/react'
 import {
+  ADMIN_ROLE_ROUTES,
   AUTH_ROUTES,
   CallerScopesSchema,
   CreateEnforcementPointResultSchema,
@@ -19,14 +20,20 @@ import {
   HEALTH_ROUTES,
   HealthResultSchema,
   NearbyResultSchema,
+  RoleDefinitionSchema,
+  RoleListSchema,
   type CallerScopes,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
+  type CreateRoleRequest,
   type CurrentUser,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
+  type RoleDefinition,
+  type RoleList,
+  type UpdateRoleRequest,
 } from '@ne/contracts'
 import { buildEvidenceUploadRequest, type EvidenceUploadInput } from './lib/evidence.js'
 import { validated } from './lib/validate.js'
@@ -109,7 +116,7 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
 export const neApi = createApi({
   reducerPath: 'neApi',
   baseQuery: dynamicBaseQuery,
-  tagTypes: ['Points', 'Evidence'],
+  tagTypes: ['Points', 'Evidence', 'Roles'],
   endpoints: (b) => ({
     health: b.query<HealthResult, void>({
       query: () => HEALTH_ROUTES.base,
@@ -151,6 +158,46 @@ export const neApi = createApi({
       transformResponse: validated(EvidenceRecordDtoSchema),
       providesTags: (_result, _error, id) => [{ type: 'Evidence', id }],
     }),
+
+    roles: b.query<RoleList, void>({
+      query: () => ADMIN_ROLE_ROUTES.base,
+      transformResponse: validated(RoleListSchema),
+      providesTags: ['Roles'],
+    }),
+
+    createRole: b.mutation<RoleDefinition, CreateRoleRequest>({
+      query: (body) => ({ url: ADMIN_ROLE_ROUTES.base, method: 'POST', body }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    updateRole: b.mutation<RoleDefinition, { code: string; body: UpdateRoleRequest }>({
+      query: ({ code, body }) => ({
+        url: ADMIN_ROLE_ROUTES.one.replace(':code', encodeURIComponent(code)),
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    disableRole: b.mutation<RoleDefinition, string>({
+      query: (code) => ({
+        url: ADMIN_ROLE_ROUTES.disable.replace(':code', encodeURIComponent(code)),
+        method: 'POST',
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    enableRole: b.mutation<RoleDefinition, string>({
+      query: (code) => ({
+        url: ADMIN_ROLE_ROUTES.enable.replace(':code', encodeURIComponent(code)),
+        method: 'POST',
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
   }),
 })
 
@@ -162,4 +209,9 @@ export const {
   useCreatePointMutation,
   useUploadEvidenceMutation,
   useGetEvidenceQuery,
+  useRolesQuery,
+  useCreateRoleMutation,
+  useUpdateRoleMutation,
+  useDisableRoleMutation,
+  useEnableRoleMutation,
 } = neApi

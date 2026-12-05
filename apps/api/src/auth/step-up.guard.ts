@@ -1,5 +1,6 @@
 // 清单内操作的窗口守卫。只挂在需要它的路由上，不进 AppModule。
 // 窗口未开或已过期是 403，code 为 STEP_UP_REQUIRED。没有权限点的 403 不带这个 code。
+// 探测路由把操作标识放在 params.operation。真实路由把操作标识写在路由元数据上。
 import { ForbiddenException, Inject, Injectable, Optional, type CanActivate, type ExecutionContext } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
 import { SessionService } from './session.service.js'

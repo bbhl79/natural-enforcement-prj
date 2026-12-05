@@ -7,6 +7,7 @@ import type { AuditFailure } from './auth/audit-failure.js'
 import type { Clock } from './auth/clock.js'
 import { AdminUserModule } from './admin-user/admin-user.module.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
+import { RoleModule } from './role/role.module.js'
 // @gen:module-import
 
 @Module({
@@ -15,6 +16,7 @@ import { EvidenceModule } from './evidence/evidence.module.js'
     EnforcementPointModule,
     EvidenceModule,
     AdminUserModule,
+    RoleModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],
