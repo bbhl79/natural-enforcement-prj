@@ -22,19 +22,23 @@ import {
   sha256Hex,
   waitForEvidenceTerminal,
 } from '../common.js'
+import { authorizationHeader, evidenceScopeHeaders, signInFieldScope } from '../field-session.js'
 
 // 地理背景：广州市中心（项目为广州市自然资源部门开发，种子/测试用广州坐标）
 const CENTER = { lat: 23.1291, lng: 113.2644 }
 
 async function nearby(
   request: import('@playwright/test').APIRequestContext,
+  accessToken: string,
 ): Promise<NearbyResult> {
   const params = new URLSearchParams({
     lat: String(CENTER.lat),
     lng: String(CENTER.lng),
     radiusM: '5000',
   })
-  const res = await request.get(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.nearby}?${params.toString()}`)
+  const res = await request.get(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.nearby}?${params.toString()}`, {
+    headers: authorizationHeader(accessToken),
+  })
   expect(res.status(), 'nearby 查询应成功（本 run API/DB 可用）').toBe(200)
   return (await res.json()) as NearbyResult
 }
@@ -43,14 +47,16 @@ test('本 run 的 DB 与队列/worker 绑定：点位读回 + 证据 ready + 同
   request,
 }, testInfo) => {
   const name = pointName(testInfo)
+  const field = await signInFieldScope(request)
 
   // 1) DB 绑定：写入经 API → PostGIS，读路径必须在本 run 数据库里看到自己的点位。
   const created = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-    data: { name, ...CENTER },
+    headers: authorizationHeader(field.accessToken),
+    data: { name, ...CENTER, ...field.scope },
   })
   expect(created.status(), '创建点位应 201').toBe(201)
 
-  const first = await nearby(request)
+  const first = await nearby(request, field.accessToken)
   expect(
     first.points.some((p) => p.name === name),
     '本 run 写入的点位未在本 run 读路径出现（API 未绑定本 run 数据库）',
@@ -63,6 +69,8 @@ test('本 run 的 DB 与队列/worker 绑定：点位读回 + 证据 ready + 同
     headers: {
       'content-type': EVIDENCE_CONTENT_TYPE,
       [ORIGINAL_NAME_HEADER]: encodeOriginalName(`证据-${RUN_ID}.bin`),
+      ...authorizationHeader(field.accessToken),
+      ...evidenceScopeHeaders(field.scope),
     },
     data: Buffer.from(payload),
   })
@@ -70,7 +78,7 @@ test('本 run 的 DB 与队列/worker 绑定：点位读回 + 证据 ready + 同
   const record = (await uploaded.json()) as EvidenceRecordDto
   expect(record.status).toBe('pending')
 
-  const terminal = await waitForEvidenceTerminal(request, record.id)
+  const terminal = await waitForEvidenceTerminal(request, record.id, field.accessToken)
   expect(
     terminal.status,
     '证据未被本 run worker 处理（队列前缀/worker 绑定被破坏或被别的 run 消费）',
@@ -78,7 +86,9 @@ test('本 run 的 DB 与队列/worker 绑定：点位读回 + 证据 ready + 同
   expect(terminal.sha256).toBe(sha256Hex(payload))
 
   // 3) 同源下载：字节与上传一致（对象存储绑定在本 run bucket 上也能经 HTTP 面闭环）。
-  const content = await request.get(`${API_BASE}${terminal.contentPath}`)
+  const content = await request.get(`${API_BASE}${terminal.contentPath}`, {
+    headers: authorizationHeader(field.accessToken),
+  })
   expect(content.status()).toBe(200)
   expect(Buffer.from(await content.body()).equals(Buffer.from(payload))).toBe(true)
 
@@ -86,7 +96,7 @@ test('本 run 的 DB 与队列/worker 绑定：点位读回 + 证据 ready + 同
   //    都说明两个 run 共用了数据库。PARALLEL_SOAK_MS=0 时只做一次快照检查。
   const deadline = Date.now() + PARALLEL_SOAK_MS
   for (;;) {
-    const current = await nearby(request)
+    const current = await nearby(request, field.accessToken)
     const foreign = foreignPointNames(current.points)
     expect(
       foreign,

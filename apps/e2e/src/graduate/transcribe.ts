@@ -127,14 +127,38 @@ function failLine(id: string): string {
   return `  ${FAIL_LINE_PREFIX} // expected-fail：${id} 未修复；修复确认走 devenv e2e confirm-fix（摘除此行）`
 }
 
+/** 阶段 2 之后的机械转写：访问令牌必带；建证据补请求头作用域，建点位由调用方展开作用域。 */
+function authenticatedHeaders(req: CounterexampleRequest): Record<string, string> {
+  const headers: Record<string, string> = { ...req.headers, authorization: 'Bearer ${field.accessToken}' }
+  if (req.method === 'POST' && req.path === '/evidence') {
+    headers['x-scope-kind'] = '${field.scope.scopeKind}'
+    headers['x-scope-id'] = '${field.scope.scopeId}'
+    headers['x-org-id'] = '${field.scope.orgId}'
+  }
+  return headers
+}
+
+/** 转写里的令牌与作用域是模板占位，不能被 JSON.stringify 成字面量。 */
+function templateValue(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll('"Bearer ${field.accessToken}"', '`Bearer ${field.accessToken}`')
+    .replaceAll('"${field.scope.scopeKind}"', 'field.scope.scopeKind')
+    .replaceAll('"${field.scope.scopeId}"', 'field.scope.scopeId')
+    .replaceAll('"${field.scope.orgId}"', 'field.scope.orgId')
+}
+
 function reqCall(req: CounterexampleRequest): string {
   const method = req.method.toLowerCase()
   const parts: string[] = [JSON.stringify(req.path)]
-  const opts: string[] = []
-  if (req.headers !== undefined && Object.keys(req.headers).length > 0) opts.push(`headers: ${JSON.stringify(req.headers)}`)
-  if (req.body !== undefined) opts.push(`data: ${JSON.stringify(req.body)}`)
-  else if (req.bodyBase64 !== undefined) opts.push(`data: Buffer.from(${JSON.stringify(req.bodyBase64)}, 'base64')`)
-  if (opts.length > 0) parts.push(`{ ${opts.join(', ')} }`)
+  const opts: string[] = [`headers: ${templateValue(authenticatedHeaders(req))}`]
+  if (req.body !== undefined) {
+    const data = JSON.stringify(req.body)
+    const scoped = req.method === 'POST' && req.path === '/enforcement-points' && data.startsWith('{')
+    opts.push(scoped ? `data: { ...field.scope, ${data.slice(1)}` : `data: ${data}`)
+  } else if (req.bodyBase64 !== undefined) {
+    opts.push(`data: Buffer.from(${JSON.stringify(req.bodyBase64)}, 'base64')`)
+  }
+  parts.push(`{ ${opts.join(', ')} }`)
   return `await request.${method}(${parts.join(', ')})`
 }
 
@@ -167,11 +191,19 @@ export function transcribeMechanical(d: DefectRecord, withFailLine: boolean): st
   }
   lines.push(
     `import { expect, test } from '@playwright/test'`,
+    `import { signInFieldScope } from '../field-session.js'`,
     ``,
     `test(${JSON.stringify(`${d.id} ${d.title}`)}, async ({ request }, testInfo) => {`,
   )
   if (withFailLine) lines.push(failLine(d.id))
-  lines.push(`  const resp = ${reqCall(request)}`, receiptLine(request), `  ${assertion}`, `})`, ``)
+  lines.push(
+    `  const field = await signInFieldScope(request)`,
+    `  const resp = ${reqCall(request)}`,
+    receiptLine(request),
+    `  ${assertion}`,
+    `})`,
+    ``,
+  )
   return lines.join('\n')
 }
 

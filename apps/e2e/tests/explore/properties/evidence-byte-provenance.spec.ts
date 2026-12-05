@@ -16,6 +16,7 @@ import {
   encodeOriginalName,
 } from '@ne/contracts'
 import { API_BASE, sha256Hex, waitForEvidenceTerminal } from '../../common.js'
+import { authorizationHeader, evidenceScopeHeaders, signInFieldScope } from '../../field-session.js'
 import { payloadBase64Arb, safeDisplayNameArb } from './arbitraries.js'
 import { runProperty } from './harness.js'
 
@@ -26,6 +27,7 @@ const REF = {
 } as const
 
 test('EV-BYTES-01 上传字节同源：下载逐位一致 + sha256 一致 + 无内部地址泄漏', async ({ request }, testInfo) => {
+  const field = await signInFieldScope(request)
   await runProperty(
     testInfo,
     REF,
@@ -35,18 +37,22 @@ test('EV-BYTES-01 上传字节同源：下载逐位一致 + sha256 一致 + 无�
         headers: {
           'content-type': EVIDENCE_CONTENT_TYPE,
           [ORIGINAL_NAME_HEADER]: encodeOriginalName(name),
+          ...authorizationHeader(field.accessToken),
+          ...evidenceScopeHeaders(field.scope),
         },
         data: payload,
       })
       expect(uploaded.status()).toBe(201)
       const created = EvidenceRecordDtoSchema.parse(await uploaded.json())
-      const terminal = await waitForEvidenceTerminal(request, created.id)
+      const terminal = await waitForEvidenceTerminal(request, created.id, field.accessToken)
       expect(terminal.status, '健康栈上合法上传应处理到 ready').toBe('ready')
       expect(terminal.sha256).toBe(sha256Hex(payload))
       expect(terminal.bytes).toBe(payload.byteLength)
 
       // 同源下载：字节逐位一致（对象存储往返不改动证据本体）
-      const content = await request.get(`${API_BASE}${terminal.contentPath}`)
+      const content = await request.get(`${API_BASE}${terminal.contentPath}`, {
+        headers: authorizationHeader(field.accessToken),
+      })
       expect(content.status()).toBe(200)
       const downloaded = Buffer.from(await content.body())
       expect(downloaded.equals(payload), '下载字节必须与上传字节逐位一致').toBe(true)
@@ -76,6 +82,8 @@ test('EV-BYTES-01 上传字节同源：下载逐位一致 + sha256 一致 + 无�
           headers: {
             'content-type': EVIDENCE_CONTENT_TYPE,
             [ORIGINAL_NAME_HEADER]: encodeOriginalName(name),
+            ...authorizationHeader(field.accessToken),
+            ...evidenceScopeHeaders(field.scope),
           },
           bodyBase64: payloadBase64,
         }

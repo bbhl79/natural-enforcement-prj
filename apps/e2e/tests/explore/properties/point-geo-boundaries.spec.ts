@@ -15,6 +15,7 @@ import {
   type NearbyResult,
 } from '@ne/contracts'
 import { API_BASE, uniqueName } from '../../common.js'
+import { authorizationHeader, signInFieldScope } from '../../field-session.js'
 import { runProperty } from './harness.js'
 
 const GZ = { lat: 23.1291, lng: 113.2644 }
@@ -66,7 +67,14 @@ test('PT-BOUND-01 创建点位坐标边界：lat∈[-90,90] ∧ lng∈[-180,180]
       fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
       async (lat, lng) => {
         const expected = lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
-        const result = CreateEnforcementPointSchema.safeParse({ name: '边界探针', lat, lng })
+        const result = CreateEnforcementPointSchema.safeParse({
+          name: '边界探针',
+          lat,
+          lng,
+          scopeKind: 'orgAffiliation',
+          scopeId: 'scope',
+          orgId: 'org',
+        })
         expect(result.success).toBe(expected)
       },
     ),
@@ -89,17 +97,21 @@ function destination(center: { lat: number; lng: number }, bearingDeg: number, d
 
 async function nearby(
   request: APIRequestContext,
+  accessToken: string,
   lat: number | string,
   lng: number | string,
   radiusM: number | string,
 ): Promise<{ status: number; result: NearbyResult | null }> {
   const params = new URLSearchParams({ lat: String(lat), lng: String(lng), radiusM: String(radiusM) })
-  const res = await request.get(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.nearby}?${params.toString()}`)
+  const res = await request.get(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.nearby}?${params.toString()}`, {
+    headers: authorizationHeader(accessToken),
+  })
   const status = res.status()
   return { status, result: status === 200 ? ((await res.json()) as NearbyResult) : null }
 }
 
 test('PT-GEO-01 nearby 半径米语义：r<d 不命中 / r≥d 命中 + 升序 + center 回显', async ({ request }, testInfo) => {
+  const field = await signInFieldScope(request)
   await runProperty(
     test.info(),
     GEO_REF,
@@ -110,19 +122,20 @@ test('PT-GEO-01 nearby 半径米语义：r<d 不命中 / r≥d 命中 + 升序 +
         const target = destination(GZ, bearing, d)
         const name = uniqueName(testInfo, '地理')
         const created = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-          data: { name, lat: target.lat, lng: target.lng },
+          headers: authorizationHeader(field.accessToken),
+          data: { name, lat: target.lat, lng: target.lng, ...field.scope },
         })
         expect(created.status(), '界内坐标创建点位应 201').toBe(201)
 
         // 半径 < 距离（0.5d 裕量 ≫ 球面/椭球误差）：本点不得命中
         const rOut = Math.max(1, Math.floor(d * 0.5))
-        const outside = await nearby(request, GZ.lat, GZ.lng, rOut)
+        const outside = await nearby(request, field.accessToken, GZ.lat, GZ.lng, rOut)
         expect(outside.status).toBe(200)
         expect(outside.result?.points.some((p) => p.name === name), `radius=${rOut} < d=${d} 不应命中本点`).toBe(false)
 
         // 半径 ≥ 距离（1.5d+100 裕量）：本点必须命中，distanceM ≤ radius 且 ≈ d
         const rIn = Math.min(100_000, Math.ceil(d * 1.5) + 100)
-        const inside = await nearby(request, GZ.lat, GZ.lng, rIn)
+        const inside = await nearby(request, field.accessToken, GZ.lat, GZ.lng, rIn)
         expect(inside.status).toBe(200)
         const result = inside.result
         expect(result).not.toBeNull()
@@ -146,6 +159,7 @@ test('PT-GEO-01 nearby 半径米语义：r<d 不命中 / r≥d 命中 + 升序 +
 })
 
 test('PT-BOUND-01 nearby 边界 HTTP 边缘：越界 400 / 边界值 200（绝不 5xx）', async ({ request }) => {
+  const field = await signInFieldScope(request)
   const bad: ReadonlyArray<[string, string, string]> = [
     ['90.0001', '113.2644', '1000'],
     ['23.1291', '180.0001', '1000'],
@@ -155,7 +169,7 @@ test('PT-BOUND-01 nearby 边界 HTTP 边缘：越界 400 / 边界值 200（绝�
     ['abc', '113.2644', '1000'],
   ]
   for (const [lat, lng, radiusM] of bad) {
-    const res = await nearby(request, lat, lng, radiusM)
+    const res = await nearby(request, field.accessToken, lat, lng, radiusM)
     expect(res.status, `越界 query(${lat},${lng},${radiusM}) 应 400`).toBe(400)
   }
   const good: ReadonlyArray<[string, string, string]> = [
@@ -164,7 +178,7 @@ test('PT-BOUND-01 nearby 边界 HTTP 边缘：越界 400 / 边界值 200（绝�
     ['23.1291', '113.2644', '100000'],
   ]
   for (const [lat, lng, radiusM] of good) {
-    const res = await nearby(request, lat, lng, radiusM)
+    const res = await nearby(request, field.accessToken, lat, lng, radiusM)
     expect(res.status, `边界值 query(${lat},${lng},${radiusM}) 应 200`).toBe(200)
   }
 })

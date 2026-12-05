@@ -20,6 +20,7 @@ import {
   encodeOriginalName,
 } from '@ne/contracts'
 import { API_BASE, sha256Hex, waitForEvidenceTerminal } from '../../common.js'
+import { authorizationHeader, evidenceScopeHeaders, signInFieldScope } from '../../field-session.js'
 import { payloadBase64Arb, safeDisplayNameArb } from './arbitraries.js'
 import { runProperty } from './harness.js'
 
@@ -33,6 +34,7 @@ const REF = {
 } as const
 
 test('EV-STATE-01 证据处理状态机：合法转移与终态不变量', async ({ request }, testInfo) => {
+  const field = await signInFieldScope(request)
   await runProperty(
     testInfo,
     REF,
@@ -42,6 +44,8 @@ test('EV-STATE-01 证据处理状态机：合法转移与终态不变量', async
         headers: {
           'content-type': EVIDENCE_CONTENT_TYPE,
           [ORIGINAL_NAME_HEADER]: encodeOriginalName(name),
+          ...authorizationHeader(field.accessToken),
+          ...evidenceScopeHeaders(field.scope),
         },
         data: payload,
       })
@@ -56,7 +60,7 @@ test('EV-STATE-01 证据处理状态机：合法转移与终态不变量', async
       expect(created.originalName).toBe(name)
 
       // 合法转移：pending → ready | failed（终态二选一，不得停在 pending）
-      const terminal = await waitForEvidenceTerminal(request, created.id)
+      const terminal = await waitForEvidenceTerminal(request, created.id, field.accessToken)
       expect(['ready', 'failed']).toContain(terminal.status)
       if (terminal.status === 'ready') {
         expect(terminal.bytes).toBe(payload.byteLength)
@@ -70,7 +74,9 @@ test('EV-STATE-01 证据处理状态机：合法转移与终态不变量', async
 
       // 终态稳定：合法操作序列（只读重查）下终态与校验和不漂移
       const detailPath = EVIDENCE_ROUTES.detail.replace(':id', encodeURIComponent(created.id))
-      const again = await request.get(`${API_BASE}${detailPath}`)
+      const again = await request.get(`${API_BASE}${detailPath}`, {
+        headers: authorizationHeader(field.accessToken),
+      })
       expect(again.status()).toBe(200)
       const reread = EvidenceRecordDtoSchema.parse(await again.json())
       expect(reread.status).toBe(terminal.status)
@@ -88,6 +94,8 @@ test('EV-STATE-01 证据处理状态机：合法转移与终态不变量', async
           headers: {
             'content-type': EVIDENCE_CONTENT_TYPE,
             [ORIGINAL_NAME_HEADER]: encodeOriginalName(name),
+            ...authorizationHeader(field.accessToken),
+            ...evidenceScopeHeaders(field.scope),
           },
           bodyBase64: payloadBase64,
         }
