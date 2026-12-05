@@ -4,6 +4,7 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
+import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { MutableClock } from '../src/auth/clock.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
@@ -200,6 +201,305 @@ describe('停用整枝', () => {
       await app.close()
     }
   })
+
+  it('走到已经自身停用的下级就停，那个节点和它的下级不改写', async () => {
+    const issuedAt = 1_700_300_700_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const parent = await createdOrg(baseUrl, session.accessToken, root.id, `t171-stop-${user.loginName}`)
+      const held = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-held-${user.loginName}`)
+      const underHeld = await createdOrg(baseUrl, session.accessToken, held.id, `t171-under-held-${user.loginName}`)
+      const openChild = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-open-child-${user.loginName}`)
+      await app.get(PrismaService).organization.update({
+        where: { id: held.id },
+        data: { enabled: false, disabledReason: 'self' },
+      })
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      const disabled = await postOrg(baseUrl, session.accessToken, `${parent.id}/disable`)
+      expect(disabled.status).toBe(200)
+      const orgs = await listedOrgs(baseUrl, session.accessToken)
+      expect(orgs.find((org) => org.id === parent.id)).toMatchObject({ enabled: false, disabledReason: 'self' })
+      expect(orgs.find((org) => org.id === openChild.id)).toMatchObject({ enabled: false, disabledReason: 'cascade' })
+      expect(orgs.find((org) => org.id === held.id)).toMatchObject({ enabled: false, disabledReason: 'self' })
+      expect(orgs.find((org) => org.id === underHeld.id)).toMatchObject({ enabled: true, disabledReason: null })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('审计写不进去时整枝回滚，组织仍启用', async () => {
+    const issuedAt = 1_700_300_800_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, clock, auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const parent = await createdOrg(baseUrl, session.accessToken, root.id, `t171-audit-${user.loginName}`)
+      const child = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-audit-leaf-${user.loginName}`)
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      audit.arm(1)
+      const blocked = await postOrg(baseUrl, session.accessToken, `${parent.id}/disable`)
+      expect(blocked.status).not.toBe(200)
+      const rolled = await listedOrgs(baseUrl, session.accessToken)
+      expect(rolled.find((org) => org.id === parent.id)).toMatchObject({ enabled: true, disabledReason: null })
+      expect(rolled.find((org) => org.id === child.id)).toMatchObject({ enabled: true, disabledReason: null })
+      const later = await postOrg(baseUrl, session.accessToken, `${parent.id}/disable`)
+      expect(later.status).toBe(200)
+      const after = await listedOrgs(baseUrl, session.accessToken)
+      expect(after.find((org) => org.id === parent.id)).toMatchObject({ enabled: false, disabledReason: 'self' })
+      expect(after.find((org) => org.id === child.id)).toMatchObject({ enabled: false, disabledReason: 'cascade' })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('重新启用', () => {
+  it('父组织仍停用时子组织不能单独启用；启用自身和只因这次级联的下级，自身停用的节点留下', async () => {
+    const issuedAt = 1_700_300_900_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const parent = await createdOrg(baseUrl, session.accessToken, root.id, `t171-resume-${user.loginName}`)
+      const cascade = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-resume-leaf-${user.loginName}`)
+      const own = await createdOrg(baseUrl, session.accessToken, parent.id, `t171-resume-own-${user.loginName}`)
+      const underOwn = await createdOrg(baseUrl, session.accessToken, own.id, `t171-resume-under-${user.loginName}`)
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      const disabledOwn = await postOrg(baseUrl, session.accessToken, `${own.id}/disable`)
+      expect(disabledOwn.status).toBe(200)
+      const disabled = await postOrg(baseUrl, session.accessToken, `${parent.id}/disable`)
+      expect(disabled.status).toBe(200)
+      const alone = await postOrg(baseUrl, session.accessToken, `${cascade.id}/enable`)
+      expect(alone.status).toBe(409)
+      const still = await listedOrgs(baseUrl, session.accessToken)
+      expect(still.find((org) => org.id === cascade.id)).toMatchObject({ enabled: false, disabledReason: 'cascade' })
+      const enabled = await postOrg(baseUrl, session.accessToken, `${parent.id}/enable`)
+      expect(enabled.status).toBe(200)
+      const orgs = await listedOrgs(baseUrl, session.accessToken)
+      expect(orgs.find((org) => org.id === parent.id)).toMatchObject({ enabled: true, disabledReason: null })
+      expect(orgs.find((org) => org.id === cascade.id)).toMatchObject({ enabled: true, disabledReason: null })
+      expect(orgs.find((org) => org.id === own.id)).toMatchObject({ enabled: false, disabledReason: 'self' })
+      expect(orgs.find((org) => org.id === underOwn.id)).toMatchObject({ enabled: false, disabledReason: 'cascade' })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('审计写不进去时重新启用回滚', async () => {
+    const issuedAt = 1_700_301_000_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, clock, auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const node = await createdOrg(baseUrl, session.accessToken, root.id, `t171-enable-audit-${user.loginName}`)
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      expect((await postOrg(baseUrl, session.accessToken, `${node.id}/disable`)).status).toBe(200)
+      audit.arm(1)
+      const blocked = await postOrg(baseUrl, session.accessToken, `${node.id}/enable`)
+      expect(blocked.status).not.toBe(200)
+      expect((await listedOrgs(baseUrl, session.accessToken)).find((org) => org.id === node.id)).toMatchObject({
+        enabled: false,
+        disabledReason: 'self',
+      })
+      expect((await postOrg(baseUrl, session.accessToken, `${node.id}/enable`)).status).toBe(200)
+      expect((await listedOrgs(baseUrl, session.accessToken)).find((org) => org.id === node.id)).toMatchObject({
+        enabled: true,
+        disabledReason: null,
+      })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('权限与停用期间的授予', () => {
+  it('没有 org:manage 的管理会话停用组织得到 403，且 code 不是 STEP_UP_REQUIRED', async () => {
+    const issuedAt = 1_700_301_100_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const manager = await temporaryAdmin(app, issuedAt)
+      const reader = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const managed = await adminLogin(app, baseUrl, manager, issuedAt)
+      const read = await adminLogin(app, baseUrl, reader, issuedAt)
+      const root = await rootOf(baseUrl, managed.accessToken)
+      const node = await createdOrg(baseUrl, managed.accessToken, root.id, `t171-reader-${manager.loginName}`)
+      await openWindow(baseUrl, read.accessToken, reader.secret, issuedAt)
+      const denied = await postOrg(baseUrl, read.accessToken, `${node.id}/disable`)
+      expect(denied.status).toBe(403)
+      expect((await denied.json()) as { code?: string }).not.toMatchObject({ code: 'STEP_UP_REQUIRED' })
+      expect((await listedOrgs(baseUrl, managed.accessToken)).find((org) => org.id === node.id)?.enabled).toBe(true)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('审计管理员不能建立、改名、停用或重新启用组织', async () => {
+    const issuedAt = 1_700_301_200_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const manager = await temporaryAdmin(app, issuedAt)
+      const auditor = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const managed = await adminLogin(app, baseUrl, manager, issuedAt)
+      const audit = await adminLogin(app, baseUrl, auditor, issuedAt)
+      const root = await rootOf(baseUrl, managed.accessToken)
+      const node = await createdOrg(baseUrl, managed.accessToken, root.id, `t171-auditor-${manager.loginName}`)
+      await openWindow(baseUrl, audit.accessToken, auditor.secret, issuedAt)
+      expect((await createOrg(baseUrl, audit.accessToken, root.id, `t171-by-audit-${auditor.loginName}`)).status).toBe(403)
+      expect((await renameOrg(baseUrl, audit.accessToken, node.id, `t171-renamed-by-audit-${auditor.loginName}`)).status).toBe(
+        403,
+      )
+      expect((await postOrg(baseUrl, audit.accessToken, `${node.id}/disable`)).status).toBe(403)
+      await openWindow(baseUrl, managed.accessToken, manager.secret, issuedAt)
+      expect((await postOrg(baseUrl, managed.accessToken, `${node.id}/disable`)).status).toBe(200)
+      expect((await postOrg(baseUrl, audit.accessToken, `${node.id}/enable`)).status).toBe(403)
+      const still = (await listedOrgs(baseUrl, managed.accessToken)).find((org) => org.id === node.id)
+      expect(still).toMatchObject({ displayName: `t171-auditor-${manager.loginName}`, enabled: false, disabledReason: 'self' })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('停用暂停归属上的授予，授予行还在；重新启用后没被解除的授予再次生效', async () => {
+    const issuedAt = 1_700_301_300_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const manager = await temporaryAdmin(app, issuedAt)
+      const managed = await adminLogin(app, baseUrl, manager, issuedAt)
+      const root = await rootOf(baseUrl, managed.accessToken)
+      const node = await createdOrg(baseUrl, managed.accessToken, root.id, `t171-grant-${manager.loginName}`)
+      const member = await affiliatedMember(app, node.id)
+      const login = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: member.loginName, password: member.password, portal: 'business' }),
+      })
+      expect(login.status).toBe(200)
+      const session = (await login.json()) as { accessToken: string }
+      const before = await fetch(`${baseUrl}/auth/me`, { headers: { authorization: `Bearer ${session.accessToken}` } })
+      expect(before.status).toBe(200)
+      expect(((await before.json()) as { permissions: string[] }).permissions).toContain('business:enter')
+      const grants = await app.get(PrismaService).roleGrant.count({
+        where: { affiliation: { userId: member.id, organizationId: node.id } },
+      })
+      expect(grants).toBe(1)
+      await openWindow(baseUrl, managed.accessToken, manager.secret, issuedAt)
+      expect((await postOrg(baseUrl, managed.accessToken, `${node.id}/disable`)).status).toBe(200)
+      const paused = await fetch(`${baseUrl}/auth/me`, { headers: { authorization: `Bearer ${session.accessToken}` } })
+      expect(((await paused.json()) as { permissions: string[] }).permissions).not.toContain('business:enter')
+      expect(
+        await app.get(PrismaService).roleGrant.count({
+          where: { affiliation: { userId: member.id, organizationId: node.id } },
+        }),
+      ).toBe(1)
+      expect((await postOrg(baseUrl, managed.accessToken, `${node.id}/enable`)).status).toBe(200)
+      const restored = await fetch(`${baseUrl}/auth/me`, { headers: { authorization: `Bearer ${session.accessToken}` } })
+      expect(((await restored.json()) as { permissions: string[] }).permissions).toContain('business:enter')
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('已有点位的所属组织在停用和更名之后仍是原节点', async () => {
+    const issuedAt = 1_700_301_400_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const node = await createdOrg(baseUrl, session.accessToken, root.id, `t171-point-${user.loginName}`)
+      const pointId = randomInt(800_000_000, 900_000_000)
+      await app.get(PrismaService).$executeRaw`
+        INSERT INTO "EnforcementPoint"
+          ("id", "name", "organizationId", "clearance", "categories")
+        VALUES
+          (${pointId}, ${`t171-point-${user.loginName}`}, ${node.id}, 'routine', ARRAY[]::TEXT[])
+      `
+      const renamed = await renameOrg(baseUrl, session.accessToken, node.id, `t171-point-renamed-${user.loginName}`)
+      expect(renamed.status).toBe(200)
+      await openWindow(baseUrl, session.accessToken, user.secret, issuedAt)
+      expect((await postOrg(baseUrl, session.accessToken, `${node.id}/disable`)).status).toBe(200)
+      const rows = await app.get(PrismaService).$queryRaw<{ organizationId: string }[]>`
+        SELECT "organizationId" FROM "EnforcementPoint" WHERE "id" = ${pointId}
+      `
+      expect(rows[0]?.organizationId).toBe(node.id)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('不同上级可以同名', async () => {
+    const issuedAt = 1_700_301_500_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const other = await createdOrg(baseUrl, session.accessToken, root.id, `t171-other-parent-${user.loginName}`)
+      const shared = `t171-shared-${user.loginName}`
+      const first = await createdOrg(baseUrl, session.accessToken, root.id, shared)
+      const second = await createOrg(baseUrl, session.accessToken, other.id, shared)
+      expect(second.status).toBe(201)
+      const node = (await second.json()) as OrgNode
+      expect(node.displayName).toBe(shared)
+      expect(node.parentId).toBe(other.id)
+      expect(node.id).not.toBe(first.id)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
 
 describe('建立组织', () => {
@@ -386,6 +686,48 @@ async function temporaryAdmin(
     },
   })
   return { id, loginName, password: TEMP_PASSWORD, secret }
+}
+
+async function affiliatedMember(
+  app: INestApplication,
+  organizationId: string,
+): Promise<{ id: string; loginName: string; password: string }> {
+  const db = app.get(PrismaService)
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(TEMP_PASSWORD),
+      mustChangePassword: false,
+      passwordChangedAt: new Date(),
+      affiliations: {
+        create: {
+          organizationId,
+          dataScope: 'org',
+          grants: {
+            create: {
+              role: {
+                create: {
+                  code: `t171g-${loginName}`,
+                  displayName: `临时${loginName}`,
+                  preset: false,
+                  clearance: 'routine',
+                  categories: [],
+                  enabled: true,
+                  permissions: { create: [{ permissionId: 'business:enter' }] },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  return { id, loginName, password: TEMP_PASSWORD }
 }
 
 async function temporaryBusiness(app: INestApplication): Promise<{ loginName: string; password: string }> {

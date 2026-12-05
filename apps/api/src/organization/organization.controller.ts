@@ -13,6 +13,7 @@ import {
   CreateOrganizationSchema,
   HttpErrorSchema,
   ORGANIZATION_ROUTES,
+  OrganizationIdParamsSchema,
   OrganizationListSchema,
   OrganizationNodeSchema,
   RenameOrganizationSchema,
@@ -22,11 +23,12 @@ import {
   type OrganizationNode,
   type RenameOrganizationDto,
 } from '@ne/contracts'
-import { ApiContractResponse } from '../common/api-contract.decorator.js'
+import { ApiContractPathParams, ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
 import { StepUpGuard } from '../auth/step-up.guard.js'
 import {
   DisableOrganizationStep,
+  EnableOrganizationStep,
   OrganizationGuard,
   OrganizationManageGuard,
   type OrganizationRequest,
@@ -75,6 +77,7 @@ export class OrganizationController {
   @Post(':id/disable')
   @HttpCode(200)
   @UseGuards(OrganizationManageGuard, DisableOrganizationStep, StepUpGuard)
+  @ApiContractPathParams(OrganizationIdParamsSchema)
   @ApiContractResponse({
     status: 200,
     description: '停用这个组织及其下级',
@@ -82,12 +85,31 @@ export class OrganizationController {
   })
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '没有权限，或免问窗口未开', standardSchema: HttpErrorSchema })
-  disable(): Promise<OrganizationList> {
-    return this.orgs.list()
+  @ApiNotFoundResponse({ description: '组织不存在', standardSchema: HttpErrorSchema })
+  disable(@Req() req: OrganizationRequest, @Param('id') id: string): Promise<OrganizationList> {
+    return this.orgs.disable(actorOf(req), id)
+  }
+
+  @Post(':id/enable')
+  @HttpCode(200)
+  @UseGuards(OrganizationManageGuard, EnableOrganizationStep, StepUpGuard)
+  @ApiContractPathParams(OrganizationIdParamsSchema)
+  @ApiContractResponse({
+    status: 200,
+    description: '重新启用这个组织，以及只因这次级联而停用的下级',
+    schema: OrganizationListSchema,
+  })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '没有权限，或免问窗口未开', standardSchema: HttpErrorSchema })
+  @ApiNotFoundResponse({ description: '组织不存在', standardSchema: HttpErrorSchema })
+  @ApiConflictResponse({ description: '上级仍停用，不能单独启用', standardSchema: ConflictErrorSchema })
+  enable(@Req() req: OrganizationRequest, @Param('id') id: string): Promise<OrganizationList> {
+    return this.orgs.enable(actorOf(req), id)
   }
 
   @Post(':id')
   @HttpCode(200)
+  @ApiContractPathParams(OrganizationIdParamsSchema)
   @ApiContractResponse({
     status: 200,
     description: '只改组织的显示名',

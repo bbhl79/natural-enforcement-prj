@@ -69,8 +69,10 @@ model Organization {
   parentId     String?
   parent       Organization?  @relation("OrgTree", fields: [parentId], references: [id], onDelete: Restrict)
   children     Organization[] @relation("OrgTree")
-  enabled      Boolean      @default(true)
-  isRoot       Boolean      @default(false)
+  enabled        Boolean      @default(true)
+  // 启用时为空。停用时是 self，或只因上级级联的 cascade。
+  disabledReason String?
+  isRoot         Boolean      @default(false)
   createdAt    DateTime     @default(now())
   affiliations OrganizationAffiliation[]
   points       EnforcementPoint[]

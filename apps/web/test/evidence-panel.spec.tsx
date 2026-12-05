@@ -66,7 +66,7 @@ describe('证据标记', () => {
       />,
     )
     expect(screen.queryByTestId('evidence-mark')).not.toBeInTheDocument()
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 })
 
 describe('EvidenceDetails（同源文件证据展示）', () => {

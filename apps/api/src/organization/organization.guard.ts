@@ -50,3 +50,12 @@ export class DisableOrganizationStep implements CanActivate {
     return true
   }
 }
+
+@Injectable()
+export class EnableOrganizationStep implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<{ params: { operation?: string } }>()
+    request.params.operation = 'organization.enable'
+    return true
+  }
+}

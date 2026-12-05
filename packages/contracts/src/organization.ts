@@ -73,6 +73,8 @@ export const RenameOrganizationSchema = z
   .strict()
 export type RenameOrganizationDto = z.infer<typeof RenameOrganizationSchema>
 
+export const OrganizationIdParamsSchema = z.object({ id: z.string().min(1) }).strict()
+
 export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'get',
@@ -102,7 +104,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
     path: ORGANIZATION_ROUTES.byId,
     bearer: true,
     requestBody: RenameOrganizationSchema,
-    pathParams: z.object({ id: z.string().min(1) }).strict(),
+    pathParams: OrganizationIdParamsSchema,
     responses: {
       200: OrganizationNodeSchema,
       400: ValidationErrorSchema,
@@ -116,7 +118,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
     method: 'post',
     path: ORGANIZATION_ROUTES.disable,
     bearer: true,
-    pathParams: z.object({ id: z.string().min(1) }).strict(),
+    pathParams: OrganizationIdParamsSchema,
     responses: {
       200: OrganizationListSchema,
       401: HttpErrorSchema,
@@ -128,7 +130,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
     method: 'post',
     path: ORGANIZATION_ROUTES.enable,
     bearer: true,
-    pathParams: z.object({ id: z.string().min(1) }).strict(),
+    pathParams: OrganizationIdParamsSchema,
     responses: {
       200: OrganizationListSchema,
       401: HttpErrorSchema,
