@@ -1,9 +1,31 @@
-import { Controller, Get, UseGuards } from '@nestjs/common'
-import { ApiBearerAuth, ApiForbiddenResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger'
-import { HttpErrorSchema, ORGANIZATION_ROUTES, OrganizationListSchema, type OrganizationList } from '@ne/contracts'
+import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common'
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger'
+import {
+  ConflictErrorSchema,
+  CreateOrganizationSchema,
+  HttpErrorSchema,
+  ORGANIZATION_ROUTES,
+  OrganizationListSchema,
+  OrganizationNodeSchema,
+  ValidationErrorSchema,
+  type CreateOrganizationDto,
+  type OrganizationList,
+  type OrganizationNode,
+} from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
-import { OrganizationGuard } from './organization.guard.js'
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
+import { OrganizationGuard, type OrganizationRequest } from './organization.guard.js'
 import { OrganizationService } from './organization.service.js'
+
+const zodPipe = new ZodValidationPipe()
 
 @ApiTags('admin-organizations')
 @ApiBearerAuth('bearer')
@@ -23,4 +45,31 @@ export class OrganizationController {
   list(): Promise<OrganizationList> {
     return this.orgs.list()
   }
+
+  @Post()
+  @ApiContractResponse({
+    status: 201,
+    description: '在启用的上级下建立组织',
+    schema: OrganizationNodeSchema,
+  })
+  @ApiBadRequestResponse({ description: '显示名不合入口清洗', standardSchema: ValidationErrorSchema })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '没有管理组织的权限', standardSchema: HttpErrorSchema })
+  @ApiNotFoundResponse({ description: '上级组织不存在', standardSchema: HttpErrorSchema })
+  @ApiConflictResponse({ description: '上级已停用，或同一上级下显示名已占用', standardSchema: ConflictErrorSchema })
+  create(
+    @Req() req: OrganizationRequest,
+    @Body({ schema: CreateOrganizationSchema, pipes: [zodPipe] }) dto: CreateOrganizationDto,
+  ): Promise<OrganizationNode> {
+    return this.orgs.create(actorOf(req), dto)
+  }
+}
+
+function actorOf(req: OrganizationRequest): {
+  loginName: string
+  displayName: string
+  permissions: readonly string[]
+} {
+  if (!req.admin) throw new Error('组织守卫未写入操作者')
+  return req.admin
 }

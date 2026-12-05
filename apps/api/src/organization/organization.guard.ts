@@ -7,6 +7,8 @@ export interface OrganizationRequest {
   headers: { authorization?: string }
   admin?: {
     userId: string
+    loginName: string
+    displayName: string
     permissions: readonly PermissionId[]
   }
 }
@@ -19,7 +21,12 @@ export class OrganizationGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<OrganizationRequest>()
     const session = await this.sessions.openAdmin(request.headers.authorization)
     await this.sessions.touchActivity(request.headers.authorization)
-    request.admin = { userId: session.userId, permissions: session.permissions }
+    request.admin = {
+      userId: session.userId,
+      loginName: session.loginName,
+      displayName: session.displayName,
+      permissions: session.permissions,
+    }
     return true
   }
 }
