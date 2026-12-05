@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -15,10 +15,12 @@ import {
   ORGANIZATION_ROUTES,
   OrganizationListSchema,
   OrganizationNodeSchema,
+  RenameOrganizationSchema,
   ValidationErrorSchema,
   type CreateOrganizationDto,
   type OrganizationList,
   type OrganizationNode,
+  type RenameOrganizationDto,
 } from '@ne/contracts'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
@@ -62,6 +64,25 @@ export class OrganizationController {
     @Body({ schema: CreateOrganizationSchema, pipes: [zodPipe] }) dto: CreateOrganizationDto,
   ): Promise<OrganizationNode> {
     return this.orgs.create(actorOf(req), dto)
+  }
+
+  @Post(':id')
+  @ApiContractResponse({
+    status: 200,
+    description: '只改组织的显示名',
+    schema: OrganizationNodeSchema,
+  })
+  @ApiBadRequestResponse({ description: '显示名不合入口清洗', standardSchema: ValidationErrorSchema })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '没有管理组织的权限', standardSchema: HttpErrorSchema })
+  @ApiNotFoundResponse({ description: '组织不存在', standardSchema: HttpErrorSchema })
+  @ApiConflictResponse({ description: '同一上级下显示名已占用，原显示名不变', standardSchema: ConflictErrorSchema })
+  rename(
+    @Req() req: OrganizationRequest,
+    @Param('id') id: string,
+    @Body({ schema: RenameOrganizationSchema, pipes: [zodPipe] }) dto: RenameOrganizationDto,
+  ): Promise<OrganizationNode> {
+    return this.orgs.rename(actorOf(req), id, dto)
   }
 }
 

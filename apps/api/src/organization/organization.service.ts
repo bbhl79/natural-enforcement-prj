@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common'
-import type { CreateOrganizationDto, OrganizationList, OrganizationNode } from '@ne/contracts'
+import type { CreateOrganizationDto, OrganizationList, OrganizationNode, RenameOrganizationDto } from '@ne/contracts'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import { PrismaService } from '../prisma/prisma.service.js'
@@ -82,6 +82,53 @@ export class OrganizationService {
       enabled: created.enabled,
       isRoot: created.isRoot,
       disabledReason: null,
+    }
+  }
+
+  async rename(actor: OrganizationActor, id: string, dto: RenameOrganizationDto): Promise<OrganizationNode> {
+    this.requireManage(actor)
+    const current = await this.db.organization.findUnique({
+      where: { id },
+      select: { id: true, displayName: true, parentId: true, enabled: true, isRoot: true },
+    })
+    if (!current || current.isRoot || current.parentId === null) throw new NotFoundException('组织不存在')
+    if (current.displayName !== dto.displayName) {
+      const taken = await this.db.organization.findFirst({
+        where: { parentId: current.parentId, displayName: dto.displayName, NOT: { id: current.id } },
+        select: { id: true },
+      })
+      if (taken) throw new ConflictException('同一上级下已有这个显示名')
+    }
+    const now = new Date(this.clock.now())
+    const renamed = await this.db.$transaction(async (tx) => {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      const row = await tx.organization.update({
+        where: { id: current.id },
+        data: { displayName: dto.displayName },
+        select: { id: true, displayName: true, parentId: true, enabled: true, isRoot: true },
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: now,
+          eventType: 'organization.renamed',
+          success: true,
+          actorLogin: actor.loginName,
+          actorDisplay: actor.displayName,
+          targetDisplay: row.displayName,
+          beforeSnapshot: { id: current.id, displayName: current.displayName },
+          afterSnapshot: { id: row.id, displayName: row.displayName, parentId: row.parentId },
+        },
+      })
+      return row
+    })
+    if (renamed.parentId === null) throw new Error('组织没有上级')
+    return {
+      id: renamed.id,
+      displayName: renamed.displayName,
+      parentId: renamed.parentId,
+      enabled: renamed.enabled,
+      isRoot: renamed.isRoot,
+      disabledReason: renamed.enabled ? null : 'self',
     }
   }
 
