@@ -186,6 +186,8 @@ export class SessionService implements OnModuleDestroy {
   async openAdmin(authorization: string | undefined): Promise<{
     id: string
     userId: string
+    loginName: string
+    displayName: string
     permissions: PermissionId[]
     stepUpOpen: boolean
   }> {
@@ -195,6 +197,8 @@ export class SessionService implements OnModuleDestroy {
     return {
       id: session.id,
       userId: session.userId,
+      loginName: session.user.loginName,
+      displayName: session.user.displayName,
       permissions,
       stepUpOpen: this.stepUpOpen(session.stepUpExpiresAt),
     }
@@ -391,6 +395,11 @@ export class SessionService implements OnModuleDestroy {
       return user.generation
     })
     await this.writeGeneration(session.userId, generation)
+  }
+
+  /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */
+  async publishGeneration(userId: string, generation: number): Promise<void> {
+    await this.writeGeneration(userId, generation)
   }
 
   async onModuleDestroy(): Promise<void> {

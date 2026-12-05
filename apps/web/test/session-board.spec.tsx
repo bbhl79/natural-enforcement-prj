@@ -1,0 +1,127 @@
+// 会话与锁定屏（#176，规格 §22）。不能对自己做。收到 STEP_UP_REQUIRED 时停在本屏。
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { WebProviders } from '../src/lib/root.js'
+import { createAppStore } from '../src/store.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+const ME = 'from-session'
+const OTHER = 'other-person'
+
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  window.history.replaceState(null, '', '/')
+})
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function boardFetch(onAction?: (path: string) => Response): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (path === '/auth/me') {
+      return json({
+        loginName: ME,
+        displayName: '安全管理员',
+        portal: 'admin',
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        permissions: ['admin:enter', 'session:revoke', 'lock:clear', 'mfa:unbind'],
+      })
+    }
+    if (path === '/auth/scopes') {
+      return json({
+        scopes: [
+          {
+            scopeKind: 'orgAffiliation',
+            scopeId: 'aff-sec',
+            dataScope: 'all',
+            roles: [
+              {
+                id: 'role-sec',
+                code: 'secadmin',
+                permissions: ['admin:enter', 'session:revoke', 'lock:clear', 'mfa:unbind'],
+                clearance: 'routine',
+                categories: [],
+              },
+            ],
+            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+          },
+        ],
+      })
+    }
+    if (path === '/api/admin/sessions' && request.method === 'GET') {
+      return json({
+        people: [
+          {
+            loginName: ME,
+            displayName: '安全管理员',
+            lockedUntil: '2026-12-05T12:00:00.000Z',
+            sessions: [
+              {
+                portal: 'admin',
+                createdAt: '2026-12-05T10:00:00.000Z',
+                lastActivityAt: '2026-12-05T11:00:00.000Z',
+                absoluteExpiresAt: '2026-12-05T22:00:00.000Z',
+              },
+            ],
+          },
+          {
+            loginName: OTHER,
+            displayName: '一线',
+            lockedUntil: null,
+            sessions: [],
+          },
+        ],
+      })
+    }
+    if (path.startsWith('/api/admin/sessions/') && onAction) return onAction(path)
+    if (path === '/health') return json({ status: 'ok', uptime: 1 })
+    return json({})
+  }
+}
+
+function renderBoard(fetchImpl: typeof fetch): void {
+  rememberAccessToken('access-sec')
+  window.history.replaceState(null, '', '/admin/sessions')
+  render(
+    <WebProviders store={createAppStore()}>
+      <BusinessApp fetchImpl={fetchImpl} />
+    </WebProviders>,
+  )
+}
+
+describe('会话与锁定屏', () => {
+  it('当前用户那一行没有提前解锁、强制结束和解除绑定', async () => {
+    renderBoard(boardFetch())
+    const board = await screen.findByTestId('session-board', {}, { timeout: SLOW_QEMU_TIMEOUT_MS })
+    const mine = await within(board).findByTestId(`session-person-${ME}`)
+    const other = within(board).getByTestId(`session-person-${OTHER}`)
+    await waitFor(() => {
+      expect(within(mine).queryByTestId('session-unlock')).not.toBeInTheDocument()
+      expect(within(mine).queryByTestId('session-revoke')).not.toBeInTheDocument()
+      expect(within(mine).queryByTestId('mfa-unbind')).not.toBeInTheDocument()
+    })
+    expect(within(other).getByTestId('session-unlock')).toBeInTheDocument()
+    expect(within(other).getByTestId('session-revoke')).toBeInTheDocument()
+    expect(within(other).getByTestId('mfa-unbind')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('收到 STEP_UP_REQUIRED 时停在 /admin/sessions', async () => {
+    renderBoard(
+      boardFetch(() => json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403)),
+    )
+    const other = await screen.findByTestId(`session-person-${OTHER}`, {}, { timeout: SLOW_QEMU_TIMEOUT_MS })
+    fireEvent.click(within(other).getByTestId('session-unlock'))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/sessions'))
+    expect(screen.getByTestId('session-board')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
