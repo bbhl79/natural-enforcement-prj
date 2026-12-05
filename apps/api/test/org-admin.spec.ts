@@ -137,7 +137,63 @@ describe('建立组织', () => {
       await app.close()
     }
   })
+
+  it('停用的兄弟仍占显示名，撞名被拒绝；停用组织下面不能新建下级', async () => {
+    const issuedAt = 1_700_300_300_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const displayName = `t171-taken-${user.loginName}`
+      const created = await createOrg(baseUrl, session.accessToken, root.id, displayName)
+      expect(created.status).toBe(201)
+      const paused = (await created.json()) as OrgNode
+      await app.get(PrismaService).organization.update({
+        where: { id: paused.id },
+        data: { enabled: false },
+      })
+      const collision = await createOrg(baseUrl, session.accessToken, root.id, displayName)
+      expect(collision.status).toBe(409)
+      const again = await rootOf(baseUrl, session.accessToken)
+      const siblings = (await listedOrgs(baseUrl, session.accessToken)).filter((org) => org.parentId === again.id)
+      expect(siblings.filter((org) => org.displayName === displayName)).toHaveLength(1)
+
+      const underPaused = await createOrg(baseUrl, session.accessToken, paused.id, `t171-under-${user.loginName}`)
+      expect(underPaused.status).toBe(409)
+      expect((await listedOrgs(baseUrl, session.accessToken)).some((org) => org.parentId === paused.id)).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
+
+function createOrg(
+  baseUrl: string,
+  accessToken: string,
+  parentId: string,
+  displayName: string,
+): Promise<Response> {
+  return fetch(`${baseUrl}/api/admin/orgs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ displayName, parentId }),
+  })
+}
+
+async function listedOrgs(baseUrl: string, accessToken: string): Promise<OrgNode[]> {
+  const response = await fetch(`${baseUrl}/api/admin/orgs`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  })
+  if (response.status !== 200) throw new Error(`组织列表失败：${response.status}`)
+  const body = (await response.json()) as { organizations: OrgNode[] }
+  return body.organizations
+}
 
 async function rootOf(baseUrl: string, accessToken: string): Promise<OrgNode> {
   const response = await fetch(`${baseUrl}/api/admin/orgs`, {
