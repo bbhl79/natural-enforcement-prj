@@ -3,8 +3,8 @@ import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { rememberAccessToken } from './memory.js'
-import { forcedPasswordPath, secondFactorPath } from './paths.js'
-import type { StepCredential } from './step.js'
+import { forcedPasswordPath, recoveryCodesPath, secondFactorPath } from './paths.js'
+import type { ShownRecoveryCodes, StepCredential } from './step.js'
 
 export interface SecondFactorScreenProps {
   portal: Portal
@@ -12,6 +12,7 @@ export interface SecondFactorScreenProps {
   fetchImpl?: typeof fetch
   onStep: (step: StepCredential) => void
   onSession: (accessToken: string) => void
+  onCodes?: (shown: ShownRecoveryCodes) => void
 }
 
 export function SecondFactorScreen({
@@ -20,6 +21,7 @@ export function SecondFactorScreen({
   fetchImpl = fetch,
   onStep,
   onSession,
+  onCodes,
 }: SecondFactorScreenProps) {
   const [totp, setTotp] = useState('')
   const [recoveryCode, setRecoveryCode] = useState('')
@@ -32,11 +34,19 @@ export function SecondFactorScreen({
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const code = totp.trim()
-    if (!/^\d{6}$/.test(code) || recoveryCode.trim() !== '') return
+    const recovery = recoveryCode.trim()
+    const totpReady = /^\d{6}$/.test(code)
+    const body =
+      totpReady && recovery === ''
+        ? { stepToken: step.stepToken, totp: code }
+        : !totpReady && recovery !== ''
+          ? { stepToken: step.stepToken, recoveryCode: recovery }
+          : null
+    if (!body) return
     const response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
+      body: JSON.stringify(body),
     })
     const result = LoginResultSchema.parse(await response.json())
     if ('stepToken' in result) {
@@ -53,6 +63,11 @@ export function SecondFactorScreen({
     }
     rememberAccessToken(result.accessToken)
     onSession(result.accessToken)
+    if ('recoveryCodes' in result && onCodes) {
+      onCodes({ portal, codes: result.recoveryCodes })
+      go(recoveryCodesPath(portal))
+      return
+    }
     go(portal === 'admin' ? '/admin' : '/')
   }
 

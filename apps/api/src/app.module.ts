@@ -5,6 +5,7 @@ import { EnforcementPointModule } from './enforcement-point/enforcement-point.mo
 import { AuthModule } from './auth/auth.module.js'
 import type { AuditFailure } from './auth/audit-failure.js'
 import type { Clock } from './auth/clock.js'
+import { AdminUserModule } from './admin-user/admin-user.module.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
 import { OrganizationModule } from './organization/organization.module.js'
 // @gen:module-import
@@ -15,6 +16,7 @@ import { OrganizationModule } from './organization/organization.module.js'
     EnforcementPointModule,
     EvidenceModule,
     OrganizationModule,
+    AdminUserModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],

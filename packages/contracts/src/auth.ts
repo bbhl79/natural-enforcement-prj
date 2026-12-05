@@ -16,12 +16,13 @@ export const AUTH_ROUTES = {
   logout: '/auth/logout',
   logoutAll: '/auth/logout-all',
   password: '/auth/password',
+  recoveryCodesRegenerate: '/auth/recovery-codes/regenerate',
 } as const
 
 export const PortalSchema = z.enum(['business', 'admin'])
 export type Portal = z.infer<typeof PortalSchema>
 
-export const LoginStepSchema = z.enum(['changePassword', 'secondFactor'])
+export const LoginStepSchema = z.enum(['changePassword', 'secondFactor', 'bindSecondFactor'])
 export type LoginStep = z.infer<typeof LoginStepSchema>
 
 export const LoginRequestSchema = z
@@ -40,15 +41,41 @@ export const SessionEstablishedSchema = z
   .strict()
 export type SessionEstablished = z.infer<typeof SessionEstablishedSchema>
 
-export const LoginStepRequiredSchema = z
+const PendingStepSchema = z
   .object({
     stepToken: z.string().min(1),
-    step: LoginStepSchema,
+    step: z.enum(['changePassword', 'secondFactor']),
   })
   .strict()
+
+/** 尚未绑定但策略要求。临时种子只在这次响应里，校验通过才写入用户。 */
+export const BindSecondFactorRequiredSchema = z
+  .object({
+    stepToken: z.string().min(1),
+    step: z.literal('bindSecondFactor'),
+    otpauthUri: z.string().min(1),
+    secret: z.string().min(1),
+  })
+  .strict()
+export type BindSecondFactorRequired = z.infer<typeof BindSecondFactorRequiredSchema>
+
+export const LoginStepRequiredSchema = z.union([PendingStepSchema, BindSecondFactorRequiredSchema])
 export type LoginStepRequired = z.infer<typeof LoginStepRequiredSchema>
 
-export const LoginResultSchema = z.union([SessionEstablishedSchema, LoginStepRequiredSchema])
+/** 绑定刚刚完成：会话之外，当次给出 10 枚恢复码明文。 */
+export const BoundSessionSchema = z
+  .object({
+    accessToken: z.string().min(1),
+    recoveryCodes: z.array(z.string().min(1)).length(10),
+  })
+  .strict()
+export type BoundSession = z.infer<typeof BoundSessionSchema>
+
+export const LoginResultSchema = z.union([
+  SessionEstablishedSchema,
+  BoundSessionSchema,
+  LoginStepRequiredSchema,
+])
 export type LoginResult = z.infer<typeof LoginResultSchema>
 
 /** 强制改密。身份在步骤凭证里，不在访问令牌里。 */
@@ -72,12 +99,36 @@ export type VoluntaryPasswordRequest = z.infer<typeof VoluntaryPasswordRequestSc
 export const PasswordChangedSchema = z.object({}).strict()
 export type PasswordChanged = z.infer<typeof PasswordChangedSchema>
 
-export const SecondFactorRequestSchema = z
+/** 重新生成只认当前动态口令。恢复码不能换出一组新码。 */
+export const RegenerateRecoveryCodesRequestSchema = z
   .object({
-    stepToken: z.string().min(1),
     totp: z.string().regex(/^\d{6}$/),
   })
   .strict()
+export type RegenerateRecoveryCodesRequest = z.infer<typeof RegenerateRecoveryCodesRequestSchema>
+
+export const RecoveryCodesIssuedSchema = z
+  .object({
+    recoveryCodes: z.array(z.string().min(1)).length(10),
+  })
+  .strict()
+export type RecoveryCodesIssued = z.infer<typeof RecoveryCodesIssuedSchema>
+
+/** 一次提交只带动态口令或一枚恢复码。恢复码不代替登录口令。 */
+export const SecondFactorRequestSchema = z.union([
+  z
+    .object({
+      stepToken: z.string().min(1),
+      totp: z.string().regex(/^\d{6}$/),
+    })
+    .strict(),
+  z
+    .object({
+      stepToken: z.string().min(1),
+      recoveryCode: z.string().min(1).max(128),
+    })
+    .strict(),
+])
 export type SecondFactorRequest = z.infer<typeof SecondFactorRequestSchema>
 
 const permissionIds = PERMISSIONS.map((item) => item.id) as [
@@ -243,6 +294,17 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     requestBody: VoluntaryPasswordRequestSchema,
     responses: {
       200: PasswordChangedSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: AUTH_ROUTES.recoveryCodesRegenerate,
+    bearer: true,
+    requestBody: RegenerateRecoveryCodesRequestSchema,
+    responses: {
+      200: RecoveryCodesIssuedSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
     },

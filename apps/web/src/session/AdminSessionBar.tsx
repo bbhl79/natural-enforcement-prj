@@ -3,7 +3,7 @@ import { Button } from 'antd'
 import { ADMIN_STEP_UP_ROUTES, AUTH_ROUTES, StepUpOpenedSchema } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
 import { accessToken, forgetAccessToken } from './memory.js'
-import { accountPasswordPath, loginPath } from './paths.js'
+import { accountPasswordPath, accountRecoveryPath, loginPath } from './paths.js'
 
 export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
@@ -88,7 +88,14 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         data-remaining-ms={open ? String(remainingMs) : '0'}
       />
       {current.data?.mfaBound ? (
-        <Button data-testid="recovery-codes" htmlType="button">
+        <Button
+          data-testid="recovery-codes"
+          htmlType="button"
+          onClick={() => {
+            window.history.pushState(null, '', accountRecoveryPath('admin'))
+            window.dispatchEvent(new PopStateEvent('popstate'))
+          }}
+        >
           恢复码
         </Button>
       ) : null}

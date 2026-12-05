@@ -21,8 +21,10 @@ import {
   PasswordChangedSchema,
   LogoutRequestSchema,
   LogoutResultSchema,
+  RecoveryCodesIssuedSchema,
   RefreshRequestSchema,
   RefreshResultSchema,
+  RegenerateRecoveryCodesRequestSchema,
   SecondFactorRequestSchema,
   ValidationErrorSchema,
   VoluntaryPasswordRequestSchema,
@@ -35,8 +37,10 @@ import {
   type LogoutRequest,
   type LogoutResult,
   type PasswordChanged,
+  type RecoveryCodesIssued,
   type RefreshRequest,
   type RefreshResult,
+  type RegenerateRecoveryCodesRequest,
   type SecondFactorRequest,
   type StepUpOpened,
   type StepUpRequest,
@@ -247,6 +251,24 @@ export class AuthController {
       if (error instanceof PasswordRejected) throw new BadRequestException('新口令未通过')
       throw error
     })
+  }
+
+  @Post(AUTH_ROUTES.recoveryCodesRegenerate)
+  @HttpCode(200)
+  @ApiBearerAuth('bearer')
+  @ApiContractResponse({
+    status: 200,
+    description: '当前动态口令通过后作废整组旧码，返回新的 10 枚',
+    schema: RecoveryCodesIssuedSchema,
+  })
+  @ApiBadRequestResponse({ description: '请求体契约校验失败', standardSchema: ValidationErrorSchema })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效，或动态口令未通过', standardSchema: HttpErrorSchema })
+  regenerateRecoveryCodes(
+    @Headers('authorization') authorization: string | undefined,
+    @Body({ schema: RegenerateRecoveryCodesRequestSchema, pipes: [zodPipe] }) body: RegenerateRecoveryCodesRequest,
+    @Req() req: ZoneRequest,
+  ): Promise<RecoveryCodesIssued> {
+    return this.loginService.regenerateRecoveryCodes(authorization, body, clientZone(req))
   }
 
   @Post(ADMIN_STEP_UP_ROUTES.stepUp)
