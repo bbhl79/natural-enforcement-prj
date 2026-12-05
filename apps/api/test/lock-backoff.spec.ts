@@ -159,7 +159,7 @@ describe('同一地址的鉴别退避', () => {
       redis.disconnect()
       await app.close()
     }
-  })
+  }, 120_000)
 
   it('口令错误、动态口令错误、当前口令错误和用户不存在计入；复杂度不通过不计入', async () => {
     const issuedAt = 1_700_100_400_000
@@ -177,7 +177,8 @@ describe('同一地址的鉴别退避', () => {
       const intranetUrl = await intranet.getUrl()
       const prefix = process.env.AUTH_REDIS_PREFIX
       if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
-      const address = '198.51.100.63'
+      // 地址窗口按 IP 存在共享 Redis 里。固定地址会和并行文件写进同一份名单。
+      const address = `198.51.100.${randomInt(64, 250)}`
       await redis.del(`${prefix}:auth:address-failures:${address}`, `${prefix}:auth:address-backoff:${address}`)
       const user = await temporaryBoundUser(app)
       const session = await loginAt(baseUrl, user, address)

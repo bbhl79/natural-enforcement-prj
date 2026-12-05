@@ -467,8 +467,8 @@ describe('步骤凭证不能当访问令牌', () => {
   })
 })
 
-describe('健康和证据仍不需要会话', () => {
-  it('健康检查不带令牌；点位经种子一线会话建立后，证据上传和读取仍不带令牌', async () => {
+describe('健康不需要会话，证据写入仍要求会话', () => {
+  it('健康检查不带令牌；点位和证据经种子一线会话建立后才能读写', async () => {
     const health = await jfetch('/health')
     expect(health.status).toBe(200)
     expect((await health.json() as { status: string }).status).toBe('ok')
@@ -503,12 +503,18 @@ describe('健康和证据仍不需要会话', () => {
         'content-type': EVIDENCE_CONTENT_TYPE,
         [ORIGINAL_NAME_HEADER]: encodeOriginalName(`${prefix}.txt`),
         [POINT_ID_HEADER]: String(point.id),
+        'x-scope-kind': scope.scopeKind,
+        'x-scope-id': scope.scopeId,
+        'x-org-id': scope.orgId,
+        authorization: `Bearer ${scope.token}`,
       },
       body: new Uint8Array([1, 2, 3, 4]),
     })
     expect(uploaded.status).toBe(201)
     const record = (await uploaded.json()) as { id: string }
-    const got = await jfetch(`${EVIDENCE_ROUTES.base}/${record.id}`)
+    const got = await jfetch(`${EVIDENCE_ROUTES.base}/${record.id}`, {
+      headers: { authorization: `Bearer ${scope.token}` },
+    })
     expect(got.status).toBe(200)
 
     await ctx.app!.get(StorageService).delete(`evidence/${record.id}`).catch(() => undefined)

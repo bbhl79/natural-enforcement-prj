@@ -17,7 +17,10 @@ export default function CreatePointForm({ scopes = [] }: { scopes?: readonly Cal
   const [form] = Form.useForm<FormValues>()
   const { message } = AntApp.useApp()
   const [createPoint, { isLoading }] = useCreatePointMutation()
-  const choices = pointScopes.length > 0 ? pointScopes : scopes
+  // 作用域已经到达、但没有任何角色能创建时不渲染。
+  // 不能回落到全部作用域，否则没权限的表单仍会出现。
+  // 作用域还没到时保持表单本身，供不传作用域的渲染使用。
+  const choices = scopes.length > 0 ? pointScopes : scopes
   const [scopeId, setScopeId] = useState('')
   const [chosen, setChosen] = useState(false)
   const soleScope = only(choices.map((scope) => scope.scopeId))
