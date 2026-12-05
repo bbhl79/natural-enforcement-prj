@@ -26,7 +26,7 @@ function scope(
     scopeKind: 'orgAffiliation',
     scopeId: id,
     dataScope: 'org',
-    roles: [{ id: `role-${id}`, permissions, clearance: 'routine', categories: [] }],
+    roles: [{ id: `role-${id}`, code: `code-${id}`, permissions, clearance: 'routine', categories: [] }],
     orgs,
   }
 }

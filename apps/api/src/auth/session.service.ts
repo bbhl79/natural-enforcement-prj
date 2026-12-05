@@ -82,6 +82,7 @@ export class SessionService implements OnModuleDestroy {
               role: {
                 select: {
                   id: true,
+                  code: true,
                   enabled: true,
                   clearance: true,
                   categories: true,
@@ -117,7 +118,7 @@ export class SessionService implements OnModuleDestroy {
         for (const item of role.permissions) {
           if (isPermission(item.permissionId)) permissions.push(item.permissionId)
         }
-        roles.push({ id: role.id, permissions, clearance: role.clearance, categories })
+        roles.push({ id: role.id, code: role.code, permissions, clearance: role.clearance, categories })
       }
       scopes.push({
         scopeKind: 'orgAffiliation' as const,

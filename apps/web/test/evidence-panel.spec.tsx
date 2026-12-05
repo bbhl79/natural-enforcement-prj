@@ -46,7 +46,7 @@ describe('证据标记', () => {
     scopeKind: 'orgAffiliation',
     scopeId: 'scope-1',
     dataScope: 'all',
-    roles: [{ id: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
+    roles: [{ id: 'role-1', code: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
     orgs: [],
   })
 

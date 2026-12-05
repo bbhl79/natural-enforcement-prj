@@ -1,5 +1,5 @@
 // 业务登录屏（#165，规格 §22）：只提交 portal=business 与口令。
-// 直接建会话进入 /；响应若是 stepToken，停在 login-step-blocked，不建立会话，也不按 step 跳转。
+// 直接建会话进入 /。changePassword 去强制改密屏，不建立会话（#168）。
 import { afterEach, describe, expect, it } from 'vitest'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -71,7 +71,6 @@ describe('业务登录屏', () => {
     fireEvent.click(screen.getByTestId('login-submit'))
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
-    expect(screen.queryByTestId('login-step-blocked')).not.toBeInTheDocument()
     expect(accessToken()).toBe('access-from-login')
     expect(window.localStorage.length).toBe(0)
     expect(window.sessionStorage.length).toBe(0)
@@ -85,7 +84,7 @@ describe('业务登录屏', () => {
     ])
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('响应是 stepToken 时停在 login-step-blocked，不建会话，也不按 step 跳转', async () => {
+  it('changePassword 去强制改密屏，不建会话', async () => {
     const fetchImpl: typeof fetch = async () =>
       new Response(JSON.stringify({ stepToken: 'step-1', step: 'changePassword' }), {
         status: 200,
@@ -97,10 +96,9 @@ describe('业务登录屏', () => {
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
     fireEvent.click(screen.getByTestId('login-submit'))
 
-    expect(await screen.findByTestId('login-step-blocked')).toBeInTheDocument()
+    expect(await screen.findByTestId('login-password-form')).toBeInTheDocument()
     expect(accessToken()).toBeNull()
-    expect(window.location.pathname).toBe('/login')
-    expect(window.location.pathname).not.toBe('/login/password')
+    expect(window.location.pathname).toBe('/login/password')
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('未登录打开 / 时进入 /login', async () => {

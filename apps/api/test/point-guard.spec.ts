@@ -273,7 +273,7 @@ describe('调用者自己的作用域', () => {
     const role = affiliation?.grants[0]?.role
     expect(scope).toMatchObject({
       scopeId: affiliation?.id,
-      roles: [{ id: role?.id, clearance: 'routine', categories: [] }],
+      roles: [{ id: role?.id, code: role?.code, clearance: 'routine', categories: [] }],
     })
     expect(scope?.orgs).toEqual(
       expect.arrayContaining([{ orgId: affiliation?.organizationId, displayName: '根组织' }]),

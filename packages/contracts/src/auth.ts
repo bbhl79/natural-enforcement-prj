@@ -97,6 +97,7 @@ const permissionIds = PERMISSIONS.map((item) => item.id) as [
 export const ScopeRoleSchema = z
   .object({
     id: z.string().min(1),
+    code: z.string().min(1),
     permissions: z.array(z.enum(permissionIds)),
     clearance: z.enum(CLEARANCES),
     categories: z.array(z.enum(CATEGORIES)),

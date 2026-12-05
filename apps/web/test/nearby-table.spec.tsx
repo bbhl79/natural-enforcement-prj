@@ -33,7 +33,7 @@ describe('NearbyTable（纯展示组件）', () => {
       scopeKind: 'orgAffiliation',
       scopeId: 'scope-1',
       dataScope: 'all',
-      roles: [{ id: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
+      roles: [{ id: 'role-1', code: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
       orgs: [{ orgId: 'org-root', displayName: '根组织' }],
     })
     const { rerender } = render(

@@ -1,0 +1,560 @@
+// 鉴别屏与账户改密（#168，规格 §3、§6、§22）。
+// 业务路径写在前面；管理端把 /admin 加在同样的路径前，data-testid 相同。
+// 步骤凭证由屏幕持有，不做成输入框。浏览器测试只用 data-testid 定位。
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { WebProviders } from '../src/lib/root.js'
+import { createAppStore } from '../src/store.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { accessToken, forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+const LOGIN_NAME = 'typed-on-the-login-screen'
+const PASSWORD = 'typed-on-the-login-screen'
+const NEW_PASSWORD = 'typed-as-the-new-password'
+
+interface SeenCall {
+  url: string
+  body: unknown
+  authorization: string | null
+}
+
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  window.history.replaceState(null, '', '/')
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function renderAt(path: string, fetchImpl: typeof fetch): void {
+  window.history.replaceState(null, '', path)
+  render(
+    <WebProviders store={createAppStore()}>
+      <BusinessApp fetchImpl={fetchImpl} />
+    </WebProviders>,
+  )
+}
+
+function typeLogin(): void {
+  fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
+  fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
+  fireEvent.click(screen.getByTestId('login-submit'))
+}
+
+describe('强制改密屏', () => {
+  it('业务端 changePassword 进入 /login/password，提交成功后建立会话', async () => {
+    const seen: SeenCall[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        seen.push({ url: path, body: JSON.parse(await request.clone().text()) as unknown, authorization: null })
+        return json({ stepToken: 'step-change', step: 'changePassword' })
+      }
+      if (path === '/auth/login/password') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ accessToken: 'access-after-change' })
+      }
+      if (path === '/auth/me') {
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+      }
+      if (path === '/auth/scopes') return json({ scopes: [] })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+
+    renderAt('/login', fetchImpl)
+    typeLogin()
+
+    expect(await screen.findByTestId('login-password-form')).toBeInTheDocument()
+    expect(screen.queryByTestId('login-step-blocked')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('login-step-token')).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login/password')
+    expect(accessToken()).toBeNull()
+
+    fireEvent.change(screen.getByTestId('login-new-password'), { target: { value: NEW_PASSWORD } })
+    fireEvent.click(screen.getByTestId('login-password-submit'))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(screen.getByTestId('business-shell')).toBeInTheDocument()
+    expect(accessToken()).toBe('access-after-change')
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    expect(document.cookie).toBe('')
+    expect(window.location.href).not.toContain('step-change')
+    expect(window.location.href).not.toContain('access-after-change')
+    expect(seen).toEqual([
+      {
+        url: '/auth/login',
+        body: { loginName: LOGIN_NAME, password: PASSWORD, portal: 'business' },
+        authorization: null,
+      },
+      {
+        url: '/auth/login/password',
+        body: { stepToken: 'step-change', password: NEW_PASSWORD },
+        authorization: null,
+      },
+    ])
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('业务端先强制改密再校验动态口令，两次提交后进入会话', async () => {
+    const seen: SeenCall[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        seen.push({ url: path, body: JSON.parse(await request.clone().text()) as unknown, authorization: null })
+        return json({ stepToken: 'step-change', step: 'changePassword' })
+      }
+      if (path === '/auth/login/password') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ stepToken: 'step-factor', step: 'secondFactor' })
+      }
+      if (path === '/auth/login/second-factor') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ accessToken: 'access-after-both' })
+      }
+      if (path === '/auth/me') {
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+      }
+      if (path === '/auth/scopes') return json({ scopes: [] })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+
+    renderAt('/login', fetchImpl)
+    typeLogin()
+
+    expect(await screen.findByTestId('login-password-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login/password')
+    expect(accessToken()).toBeNull()
+    fireEvent.change(screen.getByTestId('login-new-password'), { target: { value: NEW_PASSWORD } })
+    fireEvent.click(screen.getByTestId('login-password-submit'))
+
+    expect(await screen.findByTestId('login-mfa-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login/mfa')
+    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByTestId('login-mfa-submit'))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(screen.getByTestId('business-shell')).toBeInTheDocument()
+    expect(accessToken()).toBe('access-after-both')
+    expect(seen.map((call) => call.url)).toEqual([
+      '/auth/login',
+      '/auth/login/password',
+      '/auth/login/second-factor',
+    ])
+    expect(seen[1]).toEqual({
+      url: '/auth/login/password',
+      body: { stepToken: 'step-change', password: NEW_PASSWORD },
+      authorization: null,
+    })
+    expect(seen[2]).toEqual({
+      url: '/auth/login/second-factor',
+      body: { stepToken: 'step-factor', totp: '123456' },
+      authorization: null,
+    })
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+
+  it('管理端走同样的强制改密和动态口令，路径带 /admin，标识相同', async () => {
+    const seen: SeenCall[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        seen.push({ url: path, body: JSON.parse(await request.clone().text()) as unknown, authorization: null })
+        return json({ stepToken: 'step-change-admin', step: 'changePassword' })
+      }
+      if (path === '/auth/login/password') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ stepToken: 'step-factor-admin', step: 'secondFactor' })
+      }
+      if (path === '/auth/login/second-factor') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ accessToken: 'access-admin' })
+      }
+      if (path === '/auth/me') {
+        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin' })
+      }
+      if (path === '/auth/scopes') {
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-admin',
+              dataScope: 'all',
+              roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+
+    renderAt('/admin/login', fetchImpl)
+    typeLogin()
+
+    expect(await screen.findByTestId('login-password-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/login/password')
+    fireEvent.change(screen.getByTestId('login-new-password'), { target: { value: NEW_PASSWORD } })
+    fireEvent.click(screen.getByTestId('login-password-submit'))
+
+    expect(await screen.findByTestId('login-mfa-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/login/mfa')
+    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '654321' } })
+    fireEvent.click(screen.getByTestId('login-mfa-submit'))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/orgs'))
+    expect(accessToken()).toBe('access-admin')
+    expect(screen.queryByTestId('login-form')).not.toBeInTheDocument()
+    expect(seen[0]).toEqual({
+      url: '/auth/login',
+      body: { loginName: LOGIN_NAME, password: PASSWORD, portal: 'admin' },
+      authorization: null,
+    })
+    expect(seen[1]).toEqual({
+      url: '/auth/login/password',
+      body: { stepToken: 'step-change-admin', password: NEW_PASSWORD },
+      authorization: null,
+    })
+    expect(seen[2]).toEqual({
+      url: '/auth/login/second-factor',
+      body: { stepToken: 'step-factor-admin', totp: '654321' },
+      authorization: null,
+    })
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it.each([
+    ['secadmin', '/admin/users'],
+    ['auditadmin', '/admin/audit'],
+  ] as const)('管理端 %s 登录后落到 %s，菜单屏只有拒绝停留', async (code, landing) => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') return json({ accessToken: `access-${code}` })
+      if (path === '/auth/scopes') {
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: `aff-${code}`,
+              dataScope: 'all',
+              roles: [{ id: `role-${code}`, code, permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: code, portal: 'admin' })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({})
+    }
+    renderAt('/admin/login', fetchImpl)
+    typeLogin()
+    await waitFor(() => expect(window.location.pathname).toBe(landing))
+    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId('change-password')).toBeInTheDocument()
+    expect(screen.queryByTestId('org-tree')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('user-list')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('audit-board')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('管理端角色不是三员时留在 /admin/login', async () => {
+    let scopesSeen = 0
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') return json({ accessToken: 'access-other' })
+      if (path === '/auth/scopes') {
+        scopesSeen += 1
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-other',
+              dataScope: 'all',
+              roles: [{ id: 'role-other', code: 'custom-admin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '其他', portal: 'admin' })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({})
+    }
+    renderAt('/admin/login', fetchImpl)
+    typeLogin()
+    await waitFor(() => expect(scopesSeen).toBeGreaterThan(0))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(screen.getByTestId('login-form')).toBeInTheDocument()
+    expect(accessToken()).toBeNull()
+    expect(screen.queryByTestId('admin-session-bar')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('业务端 secondFactor 直接进入 /login/mfa，只提交动态口令', async () => {
+    const seen: unknown[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') return json({ stepToken: 'step-only-factor', step: 'secondFactor' })
+      if (path === '/auth/login/second-factor') {
+        seen.push(JSON.parse(await request.clone().text()) as unknown)
+        return json({ accessToken: 'access-after-totp' })
+      }
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+      if (path === '/auth/scopes') return json({ scopes: [] })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+    renderAt('/login', fetchImpl)
+    typeLogin()
+    expect(await screen.findByTestId('login-mfa-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login/mfa')
+    fireEvent.change(screen.getByTestId('login-recovery-code'), { target: { value: 'recovery-one' } })
+    fireEvent.click(screen.getByTestId('login-mfa-submit'))
+    expect(screen.getByTestId('login-mfa-form')).toBeInTheDocument()
+    expect(seen).toEqual([])
+    fireEvent.change(screen.getByTestId('login-recovery-code'), { target: { value: '' } })
+    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByTestId('login-mfa-submit'))
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(seen).toEqual([{ stepToken: 'step-only-factor', totp: '123456' }])
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+})
+
+describe('没有步骤凭证', () => {
+  it('打开业务端强制改密或双因素屏时回到 /login', async () => {
+    renderAt('/login/password', fetch)
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    expect(screen.queryByTestId('login-password-form')).not.toBeInTheDocument()
+
+    window.history.pushState(null, '', '/login/mfa')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    expect(screen.queryByTestId('login-mfa-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('打开管理端强制改密或双因素屏时回到 /admin/login', async () => {
+    renderAt('/admin/login/password', fetch)
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/login')
+    expect(screen.queryByTestId('login-password-form')).not.toBeInTheDocument()
+
+    window.history.pushState(null, '', '/admin/login/mfa')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/login')
+    expect(screen.queryByTestId('login-mfa-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('自愿改密', () => {
+  it('业务端提交成功后，改密前的访问令牌被拒绝，并回到 /login', async () => {
+    rememberAccessToken('access-before-change')
+    const seen: SeenCall[] = []
+    const authorizations: Array<string | null> = []
+    let changed = false
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/password') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({})
+      }
+      if (changed && (path === '/auth/me' || path === '/auth/scopes')) {
+        authorizations.push(request.headers.get('authorization'))
+      }
+      if (path === '/auth/me') {
+        if (request.headers.get('authorization') === 'Bearer access-before-change') {
+          return json({ message: 'unauthorized' }, 401)
+        }
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business' })
+      }
+      if (path === '/auth/scopes') return json({ scopes: [] })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+
+    renderAt('/', fetchImpl)
+    fireEvent.click(await screen.findByTestId('change-password'))
+    expect(await screen.findByTestId('account-password-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/account/password')
+    fireEvent.change(screen.getByTestId('account-current-password'), { target: { value: PASSWORD } })
+    fireEvent.change(screen.getByTestId('account-new-password'), { target: { value: NEW_PASSWORD } })
+    fireEvent.click(screen.getByTestId('account-password-submit'))
+    changed = true
+
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
+    expect(screen.getByTestId('login-form')).toBeInTheDocument()
+    expect(accessToken()).toBeNull()
+    expect(seen).toEqual([
+      {
+        url: '/auth/password',
+        body: { currentPassword: PASSWORD, password: NEW_PASSWORD },
+        authorization: 'Bearer access-before-change',
+      },
+    ])
+    const again = authorizations.length
+    window.history.pushState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
+    expect(screen.queryByTestId('business-shell')).not.toBeInTheDocument()
+    expect(accessToken()).toBeNull()
+    expect(authorizations.slice(again)).not.toContain('Bearer access-before-change')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('管理端提交成功后，改密前的访问令牌被拒绝，并回到 /admin/login', async () => {
+    rememberAccessToken('access-before-admin-change')
+    const seen: SeenCall[] = []
+    const authorizations: Array<string | null> = []
+    let changed = false
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/password') {
+        seen.push({
+          url: path,
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({})
+      }
+      if (changed && (path === '/auth/me' || path === '/auth/scopes')) {
+        authorizations.push(request.headers.get('authorization'))
+      }
+      if (path === '/auth/me') {
+        if (request.headers.get('authorization') === 'Bearer access-before-admin-change') {
+          return json({ message: 'unauthorized' }, 401)
+        }
+        return json({ loginName: 'from-session', displayName: '系统管理员', portal: 'admin' })
+      }
+      if (path === '/auth/scopes') {
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-admin',
+              dataScope: 'all',
+              roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+
+    renderAt('/admin', fetchImpl)
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/orgs'))
+    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('change-password'))
+    expect(await screen.findByTestId('account-password-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/account/password')
+    fireEvent.change(screen.getByTestId('account-current-password'), { target: { value: PASSWORD } })
+    fireEvent.change(screen.getByTestId('account-new-password'), { target: { value: NEW_PASSWORD } })
+    fireEvent.click(screen.getByTestId('account-password-submit'))
+    changed = true
+
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(screen.getByTestId('login-form')).toBeInTheDocument()
+    expect(accessToken()).toBeNull()
+    expect(seen).toEqual([
+      {
+        url: '/auth/password',
+        body: { currentPassword: PASSWORD, password: NEW_PASSWORD },
+        authorization: 'Bearer access-before-admin-change',
+      },
+    ])
+    const again = authorizations.length
+    window.history.pushState(null, '', '/admin/orgs')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(screen.queryByTestId('admin-menu-unavailable')).not.toBeInTheDocument()
+    expect(accessToken()).toBeNull()
+    expect(authorizations.slice(again)).not.toContain('Bearer access-before-admin-change')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+})
+
+describe('尚未实现的步骤与已有会话', () => {
+  it('bindSecondFactor 留在业务登录屏，不建立会话', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      json({ stepToken: 'step-bind', step: 'bindSecondFactor' })
+    renderAt('/login', fetchImpl)
+    typeLogin()
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    expect(accessToken()).toBeNull()
+    expect(screen.queryByTestId('login-password-form')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('login-mfa-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('已持有管理会话时再打开 /admin/login，安全管理员去 /admin/users', async () => {
+    rememberAccessToken('access-sec-existing')
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/scopes') {
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-sec',
+              dataScope: 'all',
+              roles: [{ id: 'role-sec', code: 'secadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/auth/me') return json({ loginName: 'from-session', displayName: '安全管理员', portal: 'admin' })
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({})
+    }
+    renderAt('/admin/login', fetchImpl)
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/users'))
+    expect(screen.getByTestId('admin-menu-unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId('change-password')).toBeInTheDocument()
+    expect(accessToken()).toBe('access-sec-existing')
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

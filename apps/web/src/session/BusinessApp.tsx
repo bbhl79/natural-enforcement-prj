@@ -3,39 +3,45 @@ import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl, setApiFetch, useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
 import App from '../App.js'
-import { LoginScreen } from './LoginScreen.js'
+import { AdminHome } from './AdminHome.js'
 import { accessToken, forgetAccessToken } from './memory.js'
+import { PortalApp } from './PortalApp.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
 }
 
-function currentPath(): string {
-  return window.location.pathname
-}
-
 export function BusinessApp({ fetchImpl }: BusinessAppProps) {
   if (fetchImpl) setApiFetch(fetchImpl)
-  const [path, setPath] = useState(currentPath)
-  const [signedIn, setSignedIn] = useState(accessToken() !== null)
-
+  const [path, setPath] = useState(() => window.location.pathname)
   useEffect(() => {
-    const sync = (): void => {
-      const next = currentPath()
-      const hasSession = accessToken() !== null
-      if (!hasSession && next !== '/login') {
-        window.history.replaceState(null, '', '/login')
-      } else if (hasSession && next === '/login') {
-        window.history.replaceState(null, '', '/')
-      }
-      setPath(currentPath())
-      setSignedIn(accessToken() !== null)
-    }
-    sync()
+    const sync = (): void => setPath(window.location.pathname)
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [path, signedIn])
+  }, [])
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    return (
+      <PortalApp
+        portal="admin"
+        fetchImpl={fetchImpl}
+        signedInLanding="/admin"
+        home={<AdminHome />}
+      />
+    )
+  }
+  return (
+    <PortalApp
+      portal="business"
+      fetchImpl={fetchImpl}
+      signedInLanding="/"
+      home={<BusinessShell fetchImpl={fetchImpl} />}
+    />
+  )
+}
 
+function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
+  const current = useCurrentUserQuery()
+  const scopes = useCallerScopesQuery()
   const leave = (path: string, body?: string): void => {
     const token = accessToken()
     forgetAccessToken()
@@ -50,19 +56,18 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
       ...(body ? { body } : {}),
     })
   }
-
-  if (!signedIn) return <LoginScreen fetchImpl={fetchImpl} />
-  return <BusinessShell leave={leave} />
-}
-
-function BusinessShell({ leave }: { leave: (path: string, body?: string) => void }) {
-  const current = useCurrentUserQuery()
-  const scopes = useCallerScopesQuery()
   return (
     <div data-testid="business-shell">
       <span data-testid="current-user">{current.data?.loginName}</span>
       <App scopes={scopes.data?.scopes ?? []} />
-      <Button data-testid="change-password" htmlType="button">
+      <Button
+        data-testid="change-password"
+        htmlType="button"
+        onClick={() => {
+          window.history.pushState(null, '', '/account/password')
+          window.dispatchEvent(new PopStateEvent('popstate'))
+        }}
+      >
         改密
       </Button>
       <Button
