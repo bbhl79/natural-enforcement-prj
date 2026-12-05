@@ -26,8 +26,9 @@ export interface CreateAppOptions {
 
 /** 统一装配：main / 集成测试 / OpenAPI 派生共用（保证测试与运行时同构） */
 export async function createApp(opts: CreateAppOptions = {}): Promise<INestApplication> {
-  // 始终走 forRoot：静态 AppModule 也导入 AuthModule，若再叠一份动态模块，
-  // 来源校验会被注册两次，空的那份会拒绝合法源。
+  // 始终走 forRoot。AuthModule 是全局模块，只在这里装配一次。
+  // 点位和证据不再各自导入静态 AuthModule，否则那份 NoAuditFailure
+  // 会盖住这里注入的审计桩，来源校验也会被注册两次。
   const root = AppModule.forRoot({
     entryMode: opts.entryMode,
     clock: opts.clock,

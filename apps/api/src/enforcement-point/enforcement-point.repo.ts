@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import type { CreateEnforcementPointResult, SecurityMark } from '@ne/contracts'
+import type { AuditFailure } from '../auth/audit-failure.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import type { LatLng } from '../util/geo.js'
 
@@ -60,19 +61,7 @@ function isDuplicatePointNameError(err: unknown): boolean {
  */
 @Injectable()
 export class EnforcementPointRepo {
-  private markAuditShouldFail = false
-
   constructor(private readonly db: PrismaService) {}
-
-  /** 下一次标记变更的审计写入失败。用尽后恢复。测试经本仓库调用，不挂 HTTP。 */
-  failNextMarkAudit(): void {
-    this.markAuditShouldFail = true
-  }
-
-  /** 注入的审计桩已经决定这次要失败时才记下。没失败不清除测试已经记下的那一次。 */
-  failNextMarkAuditIf(shouldFail: boolean): void {
-    if (shouldFail) this.markAuditShouldFail = true
-  }
 
   async create(
     name: string,
@@ -252,19 +241,19 @@ export class EnforcementPointRepo {
   }
 
   /** 标记与审计同一事务。审计写不进去时这一笔回滚，标记保持原样。 */
-  async assignMark(input: {
-    pointId: number
-    before: SecurityMark
-    after: SecurityMark
-    occurredAt: Date
-    actorLogin: string
-    actorDisplay: string
-  }): Promise<void> {
+  async assignMark(
+    input: {
+      pointId: number
+      before: SecurityMark
+      after: SecurityMark
+      occurredAt: Date
+      actorLogin: string
+      actorDisplay: string
+    },
+    auditFailure: AuditFailure,
+  ): Promise<void> {
     await this.db.$transaction(async (tx) => {
-      if (this.markAuditShouldFail) {
-        this.markAuditShouldFail = false
-        throw new Error('审计写入失败')
-      }
+      if (auditFailure.failNext()) throw new Error('审计写入失败')
       const updated = await tx.$executeRaw`
         UPDATE "EnforcementPoint"
         SET clearance = ${input.after.clearance},

@@ -79,11 +79,6 @@ export class EnforcementPointService {
     }
   }
 
-  /** 下一次标记变更的审计写入失败。用尽后恢复。 */
-  failNextMarkAudit(): void {
-    this.repo.failNextMarkAudit()
-  }
-
   /** 只改这一条点位的标记。范围或标记不通过时对外与记录不存在相同。 */
   async assignMark(userId: string, id: number, dto: AssignMarkDto): Promise<AssignMarkResult> {
     const { affiliations, parents } = await this.access(userId)
@@ -107,15 +102,17 @@ export class EnforcementPointService {
     }
     const actor = await this.repo.actorOf(userId)
     if (!actor) throw new NotFoundException('执法点位不存在')
-    this.repo.failNextMarkAuditIf(this.auditFailure.failNext())
-    await this.repo.assignMark({
-      pointId: id,
-      before: current,
-      after: dto.mark,
-      occurredAt: new Date(this.clock.now()),
-      actorLogin: actor.loginName,
-      actorDisplay: actor.displayName,
-    })
+    await this.repo.assignMark(
+      {
+        pointId: id,
+        before: current,
+        after: dto.mark,
+        occurredAt: new Date(this.clock.now()),
+        actorLogin: actor.loginName,
+        actorDisplay: actor.displayName,
+      },
+      this.auditFailure,
+    )
     return { id, mark: dto.mark }
   }
 

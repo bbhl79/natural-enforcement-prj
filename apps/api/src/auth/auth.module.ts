@@ -1,4 +1,4 @@
-import { Module, RequestMethod, type DynamicModule, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
+import { Global, Module, RequestMethod, type DynamicModule, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
 import { AUDIT_FAILURE, NoAuditFailure, type AuditFailure } from './audit-failure.js'
 import { AuthController } from './auth.controller.js'
 import { CLOCK, SystemClock, type Clock } from './clock.js'
@@ -31,6 +31,7 @@ class OriginCheckModule implements NestModule {
   }
 }
 
+@Global()
 @Module({
   controllers: [AuthController],
   providers: [

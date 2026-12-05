@@ -11,12 +11,12 @@ import {
   ORIGINAL_NAME_HEADER,
   type SecurityMark,
 } from '@ne/contracts'
+import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { createApp } from '../src/bootstrap.js'
-import { EnforcementPointService } from '../src/enforcement-point/enforcement-point.service.js'
-import { EvidenceService } from '../src/evidence/evidence.service.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
+const audit = new CountingAuditFailure(0)
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 const runId = randomUUID().slice(0, 8)
 const PREFIX = `p177-${runId}-`
@@ -36,7 +36,7 @@ type CallerSpec = {
 type Caller = { id: string; loginName: string; scopeId: string; orgId: string; token: string }
 
 beforeAll(async () => {
-  ctx.app = await createApp({ logger: false })
+  ctx.app = await createApp({ logger: false, auditFailure: audit })
   await ctx.app.listen(0)
   ctx.baseUrl = await ctx.app.getUrl()
 })
@@ -309,7 +309,7 @@ describe('改点位标记', () => {
     const created = await createPoint(holder, `${PREFIX}audit`)
     const id = created.id!
     const started = new Date()
-    ctx.app!.get(EnforcementPointService).failNextMarkAudit()
+    audit.arm(1)
     const failed = await assignPoint(holder, id, RESTRICTED)
     expect(failed.status).toBeGreaterThanOrEqual(500)
     expect(await pointMark(id)).toEqual(ROUTINE)
@@ -441,7 +441,7 @@ describe('改证据标记', () => {
 
     await db.organization.update({ where: { id: paused.id }, data: { enabled: true } })
     const started = new Date()
-    ctx.app!.get(EvidenceService).failNextMarkAudit()
+    audit.arm(1)
     const failed = await assignEvidence(holder, id, RESTRICTED)
     expect(failed.status).toBeGreaterThanOrEqual(500)
     expect(await evidenceMark(id)).toEqual(CONTROLLED)
