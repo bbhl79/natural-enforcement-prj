@@ -24,6 +24,8 @@ export type PointAffiliationRow = {
   organizationId: string
   organizationEnabled: boolean
   dataScope: string
+  /** 专班触达名单上被点名的组织，含后来停用的。缺省时按组织归属的数据范围。 */
+  reachOrganizationIds?: readonly string[]
   roles: {
     id: string
     enabled: boolean
@@ -66,21 +68,23 @@ export class EnforcementPointRepo {
   async create(
     name: string,
     at: LatLng,
-    owner: { organizationId: string; createdById: string | null },
+    owner: { organizationId: string; createdById: string | null; taskforceMembershipId?: string | null },
     mark: SecurityMark = { clearance: 'routine', categories: [] },
   ): Promise<CreateEnforcementPointResult> {
+    const taskforceMembershipId = owner.taskforceMembershipId ?? null
     let rows: { id: number }[]
     try {
       rows = await this.db.$queryRaw<{ id: number }[]>`
         INSERT INTO "EnforcementPoint"
-          ("name", "location", "organizationId", "createdById", "clearance", "categories")
+          ("name", "location", "organizationId", "createdById", "clearance", "categories", "taskforceMembershipId")
         VALUES (
           ${name},
           ST_SetSRID(ST_Point(${at.lng}, ${at.lat}), 4326)::geography,
           ${owner.organizationId},
           ${owner.createdById},
           ${mark.clearance},
-          ${[...mark.categories]}::TEXT[]
+          ${[...mark.categories]}::TEXT[],
+          ${taskforceMembershipId}
         )
         RETURNING id`
     } catch (err) {
@@ -204,7 +208,7 @@ export class EnforcementPointRepo {
         },
       },
     })
-    return rows.map((row) => ({
+    const affiliations: PointAffiliationRow[] = rows.map((row) => ({
       id: row.id,
       organizationId: row.organizationId,
       organizationEnabled: row.organization.enabled,
@@ -217,6 +221,52 @@ export class EnforcementPointRepo {
         permissions: grant.role.permissions.map((item) => item.permissionId),
       })),
     }))
+    const memberships = await this.db.taskforceMembership.findMany({
+      where: { userId, taskforce: { status: 'active' } },
+      select: {
+        id: true,
+        taskforce: {
+          select: {
+            organizations: {
+              select: { organizationId: true },
+            },
+          },
+        },
+        grants: {
+          select: {
+            role: {
+              select: {
+                id: true,
+                enabled: true,
+                clearance: true,
+                categories: true,
+                permissions: { select: { permissionId: true } },
+              },
+            },
+          },
+        },
+      },
+    })
+    for (const membership of memberships) {
+      const reach = membership.taskforce.organizations
+      const anchor = reach[0]
+      if (!anchor) continue
+      affiliations.push({
+        id: membership.id,
+        organizationId: anchor.organizationId,
+        organizationEnabled: true,
+        dataScope: 'org',
+        reachOrganizationIds: reach.map((org) => org.organizationId),
+        roles: membership.grants.map((grant) => ({
+          id: grant.role.id,
+          enabled: grant.role.enabled,
+          clearance: grant.role.clearance,
+          categories: grant.role.categories,
+          permissions: grant.role.permissions.map((item) => item.permissionId),
+        })),
+      })
+    }
+    return affiliations
   }
 
   async organizationOf(id: string): Promise<{ id: string; enabled: boolean } | null> {
@@ -302,7 +352,7 @@ export class EnforcementPointRepo {
     occurredAt: Date
     actorLogin: string
     actorDisplay: string
-    evidenceId: string
+    evidenceId: string | null
     reason: string
   }): Promise<void> {
     await this.db.auditRecord.create({
@@ -312,7 +362,10 @@ export class EnforcementPointRepo {
         success: false,
         actorLogin: input.actorLogin,
         actorDisplay: input.actorDisplay,
-        afterSnapshot: { reason: input.reason, evidenceId: input.evidenceId },
+        afterSnapshot:
+          input.evidenceId === null
+            ? { reason: input.reason }
+            : { reason: input.reason, evidenceId: input.evidenceId },
       },
     })
   }

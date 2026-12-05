@@ -13,6 +13,8 @@
     "test": "vitest run",
     "test:unit": "vitest run src",
     "seed": "node dist/scripts/seed.js",
+    "bootstrap": "node dist/scripts/bootstrap.js",
+    "host-unbind": "node dist/scripts/host-unbind.js",
     "openapi": "node dist/scripts/emit-openapi.js"
   },
   "dependencies": {

@@ -17,6 +17,12 @@ export interface AllowanceAffiliation {
   dataScope: DataScope
   userId: string
   roles: readonly AllowanceRole[]
+  /**
+   * 专班作用域。触达只认这份被点名的组织，不走数据范围，也不按创建人收窄。
+   * 停用的组织仍在名单上，所以已有记录可以读；写由停用判定挡住。
+   * 缺省时仍是组织归属。
+   */
+  reachOrganizationIds?: readonly string[]
 }
 
 export interface AllowanceTarget {
@@ -131,7 +137,11 @@ function coversScope(
   target: AllowanceTarget,
   userId: string,
   parents: ReadonlyMap<string, string | null> | undefined,
-): boolean {
+):
+  boolean {
+  if (affiliation.reachOrganizationIds) {
+    return affiliation.reachOrganizationIds.includes(target.orgId)
+  }
   if (!coversOrganization(affiliation.dataScope, affiliation.organizationId, target.orgId, parents)) return false
   if (affiliation.dataScope === 'self') return target.createdBy === userId
   return true

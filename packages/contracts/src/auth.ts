@@ -173,7 +173,8 @@ export const CallerScopeSchema = z
   .object({
     scopeKind: PointScopeKindSchema,
     scopeId: z.string().min(1),
-    dataScope: z.enum(DATA_SCOPES),
+    /** 专班不套用四档数据范围，这里为 null。组织归属仍是四档之一。 */
+    dataScope: z.enum(DATA_SCOPES).nullable(),
     roles: z.array(ScopeRoleSchema),
     orgs: z.array(ScopeOrgSchema),
   })

@@ -11,6 +11,7 @@ import { EvidenceModule } from './evidence/evidence.module.js'
 import { OrganizationModule } from './organization/organization.module.js'
 import { RoleModule } from './role/role.module.js'
 import { AffiliationModule } from './affiliation/affiliation.module.js'
+import { TaskforceModule } from './taskforce/taskforce.module.js'
 // @gen:module-import
 
 @Module({
@@ -23,6 +24,7 @@ import { AffiliationModule } from './affiliation/affiliation.module.js'
     AdminUserModule,
     RoleModule,
     AffiliationModule,
+    TaskforceModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],

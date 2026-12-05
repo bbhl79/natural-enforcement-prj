@@ -96,17 +96,20 @@ describe('CreateEnforcementPointSchema', () => {
     expect(legalPoint('点位🚩').success).toBe(true)
   })
 
-  it('创建点位必须带 orgAffiliation、scopeId 和 orgId，taskforce 在这一阶段被拒绝', () => {
+  it('创建点位必须带 scopeKind、scopeId 和 orgId，组织归属和专班都接受', () => {
     const point = {
       name: '珠江新城执法点',
       lat: 23.1197,
       lng: 113.321,
-      scopeKind: 'orgAffiliation',
+      scopeKind: 'orgAffiliation' as const,
       scopeId: 'aff-1',
       orgId: 'org-root',
     }
     expect(CreateEnforcementPointSchema.parse(point)).toEqual(point)
-    expect(CreateEnforcementPointSchema.safeParse({ ...point, scopeKind: 'taskforce' }).success).toBe(false)
+    expect(CreateEnforcementPointSchema.parse({ ...point, scopeKind: 'taskforce' })).toEqual({
+      ...point,
+      scopeKind: 'taskforce',
+    })
     expect(CreateEnforcementPointSchema.safeParse({ name: point.name, lat: point.lat, lng: point.lng }).success).toBe(
       false,
     )
@@ -235,7 +238,7 @@ describe('改标记契约', () => {
     })
   })
 
-  it('点位改标记是单独的 POST，正文带作用域和目标标记，taskforce 被拒绝', () => {
+  it('点位改标记是单独的 POST，正文带作用域和目标标记，专班和作用域归属都接受', () => {
     const endpoint = ENFORCEMENT_POINT_ENDPOINTS.find(
       (item) => item.method === 'post' && item.path === ENFORCEMENT_POINT_ROUTES.mark,
     )
@@ -258,7 +261,7 @@ describe('改标记契约', () => {
         scopeId: 'aff-1',
         mark: { clearance: 'routine', categories: [] },
       }).success,
-    ).toBe(false)
+    ).toBe(true)
     expect(
       body.safeParse({
         scopeKind: 'orgAffiliation',

@@ -4,10 +4,12 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import {
   ADMIN_AFFILIATION_ROUTES,
+  ADMIN_TASKFORCE_ROUTES,
   ADMIN_USER_ROUTES,
   AdminUserListSchema,
   AffiliationListSchema,
   DATA_SCOPES,
+  TaskforceListSchema,
   type AdminUserList,
   type AffiliationList,
   type DataScope,
@@ -192,7 +194,22 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
           {blockers.map((blocker) => (
             <div key={`${blocker.kind}-${blocker.loginName}-${blocker.organizationName ?? ''}`}>
               <span>{blocker.organizationName ?? blocker.loginName}</span>
-              <Button data-testid="grant-blocker-remove" htmlType="button" autoInsertSpace={false}>
+              <Button
+                data-testid="grant-blocker-remove"
+                htmlType="button"
+                autoInsertSpace={false}
+                onClick={() => {
+                  if (blocker.kind !== 'taskforce') return
+                  void removeTaskforceBlocker(fetchImpl, blocker.loginName).then((removed) => {
+                    if (!removed) return
+                    setBlockers((current) =>
+                      current.filter(
+                        (item) => !(item.kind === blocker.kind && item.loginName === blocker.loginName),
+                      ),
+                    )
+                  })
+                }}
+              >
                 解除
               </Button>
             </div>
@@ -201,6 +218,32 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
       ) : null}
     </div>
   )
+}
+
+/** 专班挡路关系经专班接口解除。点下去才删，拒绝授予时不自己删。 */
+async function removeTaskforceBlocker(fetchImpl: typeof fetch, loginName: string): Promise<boolean> {
+  const token = accessToken()
+  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
+  const listed = await fetchImpl(new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl()), { headers })
+  if (!listed.ok) return false
+  const parsed = TaskforceListSchema.safeParse(await listed.json())
+  if (!parsed.success) return false
+  const hit = parsed.data.taskforces
+    .filter((taskforce) => taskforce.status === 'active')
+    .flatMap((taskforce) =>
+      taskforce.members
+        .filter((member) => member.loginName === loginName)
+        .map((member) => ({ taskforceId: taskforce.id, membershipId: member.id })),
+    )[0]
+  if (!hit) return false
+  const removed = await fetchImpl(
+    new URL(
+      ADMIN_TASKFORCE_ROUTES.member.replace(':id', hit.taskforceId).replace(':membershipId', hit.membershipId),
+      resolveApiBaseUrl(),
+    ),
+    { method: 'DELETE', headers },
+  )
+  return removed.ok
 }
 
 function narrower(scope: DataScope): DataScope {

@@ -9,6 +9,7 @@ import { GrantBoard } from './GrantBoard.js'
 import { OrgTree } from './OrgTree.js'
 import { RoleListScreen } from './RoleListScreen.js'
 import { SessionBoard } from './SessionBoard.js'
+import { TaskforceScreen } from './TaskforceScreen.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
 import { accessToken, forgetAccessToken } from './memory.js'
@@ -57,6 +58,7 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
     menu.screenTestId !== 'user-list' &&
     menu.screenTestId !== 'role-list' &&
     menu.screenTestId !== 'grant-board' &&
+    menu.screenTestId !== 'taskforce-list' &&
     menu.screenTestId !== 'audit-board' &&
     menu.screenTestId !== 'session-board'
   return (
@@ -79,6 +81,7 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       ) : null}
       {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
       {menu && allowed && menu.screenTestId === 'grant-board' ? <GrantBoard fetchImpl={fetchImpl} /> : null}
+      {menu && allowed && menu.screenTestId === 'taskforce-list' ? <TaskforceScreen fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'audit-board' ? <AuditScreen fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'session-board' ? <SessionBoard fetchImpl={fetchImpl} /> : null}
       {placeholder ? <div data-testid={menu.screenTestId} /> : null}

@@ -8,6 +8,7 @@ export interface CreateEvidenceRecordInput {
   readonly pointId: number | null
   readonly organizationId: string
   readonly createdById: string
+  readonly taskforceMembershipId?: string | null
   readonly bucket: string
   readonly objectKey: string
   readonly originalName: string
@@ -64,6 +65,7 @@ export class EvidenceRepo {
           pointId: input.pointId,
           organizationId: input.organizationId,
           createdById: input.createdById,
+          taskforceMembershipId: input.taskforceMembershipId ?? null,
           clearance: input.mark?.clearance ?? 'routine',
           categories: [...(input.mark?.categories ?? [])],
           bucket: input.bucket,

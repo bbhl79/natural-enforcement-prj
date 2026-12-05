@@ -452,19 +452,6 @@ describe('创建证据写明作用域', () => {
       categories: [],
     })
 
-    const rejected = await jfetch(EVIDENCE_ROUTES.base, {
-      method: 'POST',
-      headers: {
-        'content-type': EVIDENCE_CONTENT_TYPE,
-        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`taskforce-${runId}.bin`),
-        'x-scope-kind': 'taskforce',
-        'x-scope-id': scope.scopeId,
-        'x-org-id': scope.orgId,
-        authorization: `Bearer ${scope.token}`,
-      },
-      body: payload,
-    })
-    expect(rejected.status).toBe(400)
   })
 })
 

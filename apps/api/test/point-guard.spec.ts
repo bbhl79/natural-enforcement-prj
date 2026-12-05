@@ -142,13 +142,6 @@ describe('创建点位记下当前用户', () => {
     expect(anonymous.status).toBe(401)
 
     const user = await caller()
-    const rejected = await fetch(`${ctx.baseUrl}/enforcement-points`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${user.token}` },
-      body: JSON.stringify({ ...body, scopeKind: 'taskforce', scopeId: user.scopeId, orgId: user.orgId }),
-    })
-    expect(rejected.status).toBe(400)
-
     const created = await fetch(`${ctx.baseUrl}/enforcement-points`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${user.token}` },

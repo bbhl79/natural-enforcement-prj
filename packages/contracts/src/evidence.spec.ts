@@ -218,9 +218,14 @@ describe('HTTP 契约 schema', () => {
     expect(parseMarkHeader(JSON.stringify({ clearance: 'routine', categories: ['clue'] }))).toBeUndefined()
     expect(parseMarkHeader('{')).toBeUndefined()
     expect(upload.bearer).toBe(true)
-    expect(upload.headers?.safeParse({ 'x-scope-kind': 'taskforce', 'x-scope-id': 'a', 'x-org-id': 'b' }).success).toBe(
-      false,
-    )
+    expect(
+      upload.headers?.safeParse({
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName('名单内.bin'),
+        'x-scope-kind': 'taskforce',
+        'x-scope-id': 'a',
+        'x-org-id': 'b',
+      }).success,
+    ).toBe(true)
 
     const download = EVIDENCE_ENDPOINTS[2]!
     const response = download.responses[200]

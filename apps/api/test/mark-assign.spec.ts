@@ -256,18 +256,6 @@ describe('改点位标记', () => {
     expect(await pointMark(id)).toEqual(ROUTINE)
   })
 
-  it('taskforce 被契约拒绝，不改标记', async () => {
-    const holder = await caller()
-    const created = await createPoint(holder, `${PREFIX}taskforce`)
-    const response = await fetch(`${ctx.baseUrl}/enforcement-points/${created.id}/mark`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${holder.token}` },
-      body: JSON.stringify({ scopeKind: 'taskforce', scopeId: holder.scopeId, mark: RESTRICTED }),
-    })
-    expect(response.status).toBe(400)
-    expect(await pointMark(created.id!)).toEqual(ROUTINE)
-  })
-
   it('被停用组织上的点位不能改标记，重新启用后可以，记录仍可读', async () => {
     const holder = await caller()
     const db = ctx.app!.get(PrismaService)

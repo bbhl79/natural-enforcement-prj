@@ -36,8 +36,8 @@ const nameSchema = z
     message: '名称不能包含控制字符或双向控制符，且首尾不得为空白字符',
   })
 
-// 阶段 2 只有组织归属。专班要到阶段 3 才进入契约，这里写 taskforce 直接被拒绝。
-export const PointScopeKindSchema = z.enum(['orgAffiliation'])
+// 阶段 3 起，作用域可以是组织归属，也可以是进行中专班的成员关系。
+export const PointScopeKindSchema = z.enum(['orgAffiliation', 'taskforce'])
 export type PointScopeKind = z.infer<typeof PointScopeKindSchema>
 
 // 常规标记的范畴必须为空。受限和受控可以没有范畴，也可以有多个。

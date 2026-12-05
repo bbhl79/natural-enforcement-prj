@@ -304,46 +304,76 @@ type EnterPermission = keyof typeof ENTER_PORTAL
 interface EnterTx {
   roleGrant: PrismaService['roleGrant']
   organizationAffiliation: PrismaService['organizationAffiliation']
+  taskforceMembership: PrismaService['taskforceMembership']
+  taskforceGrant: PrismaService['taskforceGrant']
   session: PrismaService['session']
 }
 
 async function enterByHolder(tx: EnterTx, roleId: string): Promise<Map<string, Set<EnterPermission>>> {
-  const grants = await tx.roleGrant.findMany({
-    where: { roleId },
-    select: { affiliation: { select: { userId: true } } },
-  })
+  const [grants, taskforceGrants] = await Promise.all([
+    tx.roleGrant.findMany({
+      where: { roleId },
+      select: { affiliation: { select: { userId: true } } },
+    }),
+    tx.taskforceGrant.findMany({
+      where: { roleId, membership: { taskforce: { status: 'active' } } },
+      select: { membership: { select: { userId: true } } },
+    }),
+  ])
   const held = new Map<string, Set<EnterPermission>>()
-  for (const grant of grants) {
-    const userId = grant.affiliation.userId
+  const userIds = [
+    ...grants.map((grant) => grant.affiliation.userId),
+    ...taskforceGrants.map((grant) => grant.membership.userId),
+  ]
+  for (const userId of userIds) {
     if (!held.has(userId)) held.set(userId, await effectiveEnter(tx, userId))
   }
   return held
 }
 
 async function effectiveEnter(tx: EnterTx, userId: string): Promise<Set<EnterPermission>> {
-  const affiliations = await tx.organizationAffiliation.findMany({
-    where: { userId, organization: { enabled: true } },
-    select: {
-      grants: {
-        select: {
-          role: {
-            select: {
-              enabled: true,
-              permissions: { select: { permissionId: true } },
+  const [affiliations, memberships] = await Promise.all([
+    tx.organizationAffiliation.findMany({
+      where: { userId, organization: { enabled: true } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
             },
           },
         },
       },
-    },
-  })
+    }),
+    tx.taskforceMembership.findMany({
+      where: { userId, taskforce: { status: 'active' } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
+            },
+          },
+        },
+      },
+    }),
+  ])
   const held = new Set<EnterPermission>()
-  for (const affiliation of affiliations) {
-    for (const grant of affiliation.grants) {
-      if (!grant.role.enabled) continue
-      for (const item of grant.role.permissions) {
-        if (item.permissionId === 'business:enter' || item.permissionId === 'admin:enter') {
-          held.add(item.permissionId)
-        }
+  const grants = [
+    ...affiliations.flatMap((affiliation) => affiliation.grants),
+    ...memberships.flatMap((membership) => membership.grants),
+  ]
+  for (const grant of grants) {
+    if (!grant.role.enabled) continue
+    for (const item of grant.role.permissions) {
+      if (item.permissionId === 'business:enter' || item.permissionId === 'admin:enter') {
+        held.add(item.permissionId)
       }
     }
   }
@@ -389,11 +419,17 @@ async function blockingGrants(db: PrismaService, roleId: string): Promise<RoleGr
   return blockers
 }
 
-// 进行中专班的授予也挡住停用。专班表还不存在，这里不发明那张表。
+// 进行中专班上的授予挡住停用。已归档的专班不挡。这里不删除授予。
 async function blockingTaskforceGrants(db: PrismaService, roleId: string): Promise<RoleGrantBlocker[]> {
-  void db
-  void roleId
-  return []
+  const grants = await db.taskforceGrant.findMany({
+    where: { roleId, membership: { taskforce: { status: 'active' } } },
+    select: { membership: { select: { user: { select: { loginName: true } } } } },
+    orderBy: { id: 'asc' },
+  })
+  return grants.map((grant) => ({
+    kind: 'taskforce' as const,
+    loginName: grant.membership.user.loginName,
+  }))
 }
 
 function roleSnapshot(role: RoleDefinition) {
