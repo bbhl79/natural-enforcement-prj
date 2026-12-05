@@ -9,6 +9,7 @@
 import type { ApiContractEndpoint } from './api-contract.js'
 import { ADMIN_ROLE_ENDPOINTS } from './admin-roles.js'
 import { ADMIN_STEP_UP_ENDPOINTS } from './admin-step-up.js'
+import { ADMIN_USER_ENDPOINTS } from './admin-users.js'
 import { AUTH_ENDPOINTS } from './auth.js'
 import { ENFORCEMENT_POINT_ENDPOINTS } from './enforcement-point.js'
 import { EVIDENCE_ENDPOINTS } from './evidence.js'
@@ -18,6 +19,7 @@ export const API_CONTRACT_ENDPOINTS: readonly ApiContractEndpoint[] = [
   ...AUTH_ENDPOINTS,
   ...ADMIN_ROLE_ENDPOINTS,
   ...ADMIN_STEP_UP_ENDPOINTS,
+  ...ADMIN_USER_ENDPOINTS,
   ...ENFORCEMENT_POINT_ENDPOINTS,
   ...EVIDENCE_ENDPOINTS,
   // @gen:endpoint-spread

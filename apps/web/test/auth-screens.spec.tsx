@@ -330,7 +330,7 @@ describe('强制改密屏', () => {
     expect(screen.queryByTestId('admin-session-bar')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('业务端 secondFactor 直接进入 /login/mfa，只提交动态口令', async () => {
+  it('业务端 secondFactor 直接进入 /login/mfa，一次只提交动态口令或一枚恢复码', async () => {
     const seen: unknown[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
@@ -350,14 +350,14 @@ describe('强制改密屏', () => {
     expect(await screen.findByTestId('login-mfa-form')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/login/mfa')
     fireEvent.change(screen.getByTestId('login-recovery-code'), { target: { value: 'recovery-one' } })
+    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '123456' } })
     fireEvent.click(screen.getByTestId('login-mfa-submit'))
     expect(screen.getByTestId('login-mfa-form')).toBeInTheDocument()
     expect(seen).toEqual([])
-    fireEvent.change(screen.getByTestId('login-recovery-code'), { target: { value: '' } })
-    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '123456' } })
+    fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('login-mfa-submit'))
     await waitFor(() => expect(window.location.pathname).toBe('/'))
-    expect(seen).toEqual([{ stepToken: 'step-only-factor', totp: '123456' }])
+    expect(seen).toEqual([{ stepToken: 'step-only-factor', recoveryCode: 'recovery-one' }])
   }, SLOW_QEMU_TIMEOUT_MS)
 
 })
@@ -523,19 +523,182 @@ describe('自愿改密', () => {
 
 })
 
-describe('尚未实现的步骤与已有会话', () => {
-  it('bindSecondFactor 留在业务登录屏，不建立会话', async () => {
-    const fetchImpl: typeof fetch = async () =>
-      json({ stepToken: 'step-bind', step: 'bindSecondFactor' })
-    renderAt('/login', fetchImpl)
+describe('绑定与一次性恢复码', () => {
+  const CODES = ['code-01', 'code-02', 'code-03', 'code-04', 'code-05', 'code-06', 'code-07', 'code-08', 'code-09', 'code-10']
+
+  function bindFetch(portal: 'business' | 'admin'): typeof fetch {
+    return async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        return json({
+          stepToken: 'step-bind',
+          step: 'bindSecondFactor',
+          otpauthUri: 'otpauth://totp/shown',
+          secret: 'MANUALSECRET',
+        })
+      }
+      if (path === '/auth/login/second-factor') {
+        return json({ accessToken: 'access-after-bind', recoveryCodes: CODES })
+      }
+      if (path === '/auth/me') {
+        return json({
+          loginName: 'from-session',
+          displayName: portal === 'admin' ? '系统管理员' : '一线',
+          portal,
+          mfaBound: true,
+          stepUpExpiresAt: null,
+          permissions: portal === 'admin' ? ['admin:enter', 'org:manage', 'user:manage'] : ['business:enter'],
+        })
+      }
+      if (path === '/auth/scopes') {
+        if (portal === 'business') return json({ scopes: [] })
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-admin',
+              dataScope: 'all',
+              roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+  }
+
+  async function finishBind(start: string): Promise<void> {
+    renderAt(start, bindFetch(start.startsWith('/admin') ? 'admin' : 'business'))
     typeLogin()
-    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
-    expect(window.location.pathname).toBe('/login')
-    expect(accessToken()).toBeNull()
-    expect(screen.queryByTestId('login-password-form')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('login-mfa-form')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('login-bind-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('login-otpauth-uri').textContent).toBe('otpauth://totp/shown')
+    expect(screen.getByTestId('login-totp-secret').textContent).toBe('MANUALSECRET')
+    expect(screen.queryByTestId('login-step-token')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('login-bind-totp'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByTestId('login-bind-submit'))
+    expect(await screen.findByTestId('login-recovery-codes')).toBeInTheDocument()
+    expect(screen.getAllByTestId('recovery-code-value')).toHaveLength(10)
+    expect(accessToken()).toBe('access-after-bind')
+  }
+
+  it('业务端 bindSecondFactor 进入绑定屏，完成后只展示一次恢复码', async () => {
+    await finishBind('/login')
+    expect(window.location.pathname).toBe('/login/recovery-codes')
+    expect(window.location.href).not.toContain('code-01')
+    expect(window.location.href).not.toContain('MANUALSECRET')
+    fireEvent.click(screen.getByTestId('recovery-codes-continue'))
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
+    window.history.pushState(null, '', '/login/recovery-codes')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
+  it('管理端绑定走同样的屏，离开后去该角色的首个菜单', async () => {
+    await finishBind('/admin/login')
+    expect(window.location.pathname).toBe('/admin/login/recovery-codes')
+    fireEvent.click(screen.getByTestId('recovery-codes-continue'))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/orgs'))
+    expect(screen.getByTestId('org-tree')).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
+    window.history.pushState(null, '', '/admin/login/recovery-codes')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/orgs'))
+    expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('没有绑定步骤时打开绑定路径，回到该端登录屏', async () => {
+    renderAt('/login/bind', fetch)
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    window.history.pushState(null, '', '/admin/login/bind')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(await screen.findByTestId('login-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/login')
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('重新生成恢复码', () => {
+  const NEXT = ['next-01', 'next-02', 'next-03', 'next-04', 'next-05', 'next-06', 'next-07', 'next-08', 'next-09', 'next-10']
+
+  function sessionFetch(portal: 'business' | 'admin', seen: unknown[]): typeof fetch {
+    return async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/recovery-codes/regenerate') {
+        seen.push({
+          body: JSON.parse(await request.clone().text()) as unknown,
+          authorization: request.headers.get('authorization'),
+        })
+        return json({ recoveryCodes: NEXT })
+      }
+      if (path === '/auth/me') {
+        return json({
+          loginName: 'from-session',
+          displayName: portal === 'admin' ? '系统管理员' : '一线',
+          portal,
+          mfaBound: true,
+          stepUpExpiresAt: null,
+          permissions: portal === 'admin' ? ['admin:enter', 'org:manage', 'user:manage'] : ['business:enter'],
+        })
+      }
+      if (path === '/auth/scopes') {
+        if (portal === 'business') return json({ scopes: [] })
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-admin',
+              dataScope: 'all',
+              roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            },
+          ],
+        })
+      }
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] })
+    }
+  }
+
+  it('已绑定的业务壳进入重新生成，新的十枚只展示这一次', async () => {
+    rememberAccessToken('access-bound')
+    const seen: unknown[] = []
+    renderAt('/', sessionFetch('business', seen))
+    fireEvent.click(await screen.findByTestId('recovery-codes'))
+    expect(await screen.findByTestId('account-recovery-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/account/recovery-codes')
+    fireEvent.change(screen.getByTestId('account-totp'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByTestId('account-recovery-submit'))
+    expect(await screen.findAllByTestId('recovery-code-value')).toHaveLength(10)
+    expect(seen).toEqual([{ body: { totp: '123456' }, authorization: 'Bearer access-bound' }])
+    window.history.pushState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('recovery-codes'))
+    expect(await screen.findByTestId('account-recovery-form')).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('管理会话条进入同一张重新生成表单', async () => {
+    rememberAccessToken('access-bound-admin')
+    const seen: unknown[] = []
+    renderAt('/admin/orgs', sessionFetch('admin', seen))
+    fireEvent.click(await screen.findByTestId('recovery-codes'))
+    expect(await screen.findByTestId('account-recovery-form')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/account/recovery-codes')
+    fireEvent.change(screen.getByTestId('account-totp'), { target: { value: '654321' } })
+    fireEvent.click(screen.getByTestId('account-recovery-submit'))
+    expect(await screen.findAllByTestId('recovery-code-value')).toHaveLength(10)
+    expect(seen).toEqual([{ body: { totp: '654321' }, authorization: 'Bearer access-bound-admin' }])
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('尚未实现的步骤与已有会话', () => {
   it('已持有管理会话时再打开 /admin/login，安全管理员去 /admin/users', async () => {
     rememberAccessToken('access-sec-existing')
     const fetchImpl: typeof fetch = async (input, init) => {

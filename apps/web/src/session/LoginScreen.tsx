@@ -3,7 +3,7 @@ import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { rememberAccessToken } from './memory.js'
-import { forcedPasswordPath, loginPath, secondFactorPath } from './paths.js'
+import { bindPath, forcedPasswordPath, loginPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
 
 export interface LoginScreenProps {
@@ -44,6 +44,17 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
       if (result.step === 'secondFactor') {
         onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
         go(secondFactorPath(portal))
+        return
+      }
+      if (result.step === 'bindSecondFactor') {
+        onStep({
+          portal,
+          step: 'bindSecondFactor',
+          stepToken: result.stepToken,
+          otpauthUri: result.otpauthUri,
+          secret: result.secret,
+        })
+        go(bindPath(portal))
         return
       }
       go(loginPath(portal))

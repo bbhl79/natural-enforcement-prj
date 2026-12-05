@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
+import { AdminUserScreen } from './AdminUserScreen.js'
 import { RoleListScreen } from './RoleListScreen.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
@@ -18,9 +19,17 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
   const current = useCurrentUserQuery()
   const landing = scopes.data ? adminLanding(scopes.data.scopes) : undefined
   const menus = visibleAdminMenus(current.data?.permissions ?? [])
+  const [path, setPath] = useState(() => window.location.pathname)
+
+  useEffect(() => {
+    const sync = (): void => setPath(window.location.pathname)
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
 
   useEffect(() => {
     if (landing === undefined) return
+    const here = window.location.pathname
     if (landing === null) {
       forgetAccessToken()
       onSignedOut?.()
@@ -28,15 +37,13 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       window.dispatchEvent(new PopStateEvent('popstate'))
       return
     }
-    const path = window.location.pathname
-    if (path === '/admin' || path === loginPath('admin')) {
+    if (here === '/admin' || here === loginPath('admin')) {
       window.history.replaceState(null, '', landing)
       window.dispatchEvent(new PopStateEvent('popstate'))
     }
-  }, [landing])
+  }, [landing, path])
 
-  if (!scopes.data || accessToken() === null) return null
-  const path = window.location.pathname
+  if (!scopes.data || accessToken() === null) return <span hidden data-testid="admin-home-pending" />
   const menu = current.data ? adminMenuAt(path) : undefined
   const allowed = menu !== undefined && menus.some((item) => item.path === menu.path)
   return (
@@ -50,12 +57,15 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       </nav>
       <AdminSessionBar fetchImpl={fetchImpl} />
       {menu && !allowed ? <div data-testid="admin-menu-unavailable" /> : null}
-      {menu && allowed ? (
-        menu.screenTestId === 'role-list' ? (
-          <RoleListScreen />
-        ) : (
-          <div data-testid={menu.screenTestId} />
-        )
+      {menu && allowed && menu.screenTestId === 'user-list' ? (
+        <AdminUserScreen
+          canManage={(current.data?.permissions ?? []).includes('user:manage')}
+          fetchImpl={fetchImpl}
+        />
+      ) : null}
+      {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
+      {menu && allowed && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' ? (
+        <div data-testid={menu.screenTestId} />
       ) : null}
     </>
   )

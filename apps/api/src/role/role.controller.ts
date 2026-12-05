@@ -10,7 +10,6 @@ import {
   Patch,
   Post,
   Req,
-  SetMetadata,
   UseGuards,
 } from '@nestjs/common'
 import {
@@ -36,7 +35,8 @@ import {
   type RoleList,
   type UpdateRoleRequest,
 } from '@ne/contracts'
-import { STEP_UP_OPERATION, StepUpGuard } from '../auth/step-up.guard.js'
+import { StepUpOperation } from '../auth/step-up-operation.js'
+import { StepUpGuard } from '../auth/step-up.guard.js'
 import { ApiContractResponse } from '../common/api-contract.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
 import { PresetRoleGuard } from './preset-role.guard.js'
@@ -114,7 +114,7 @@ export class RoleController {
 
   @Post(':code/disable')
   @HttpCode(200)
-  @SetMetadata(STEP_UP_OPERATION, 'custom-role.disable')
+  @StepUpOperation('custom-role.disable')
   @UseGuards(PresetRoleGuard, StepUpGuard)
   @ApiContractResponse({
     status: 200,
