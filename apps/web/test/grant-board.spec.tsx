@@ -1,7 +1,7 @@
 // 授权屏幕（#174，规格 §22）。只替换 grant-board。
 // 挡路关系列出来，界面不自己删。窗口未开时停在 /admin/grants。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -132,6 +132,70 @@ describe('授权屏幕', () => {
     fireEvent.click(screen.getByTestId('role-grant'))
     expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
     expect(screen.getByTestId('grant-blocker-remove')).toBeInTheDocument()
+    expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('专班挡路关系要点解除才走专班接口，拒绝授予时不自己删', async () => {
+    const calls: string[] = []
+    const membershipId = '55555555-5555-4555-8555-555555555555'
+    const taskforceId = '66666666-6666-4666-8666-666666666666'
+    const base = boardFetch({
+      onWrite: (path, method) => {
+        calls.push(`${method} ${path}`)
+        if (path.endsWith('/grants')) {
+          return json(
+            {
+              message: '还有挡路关系',
+              statusCode: 409,
+              code: 'ADMIN_ROLE_GRANT_BLOCKED',
+              grants: [{ kind: 'taskforce', loginName: USER.loginName }],
+            },
+            409,
+          )
+        }
+        return json({})
+      },
+    })
+    const listed = {
+      taskforces: [
+        {
+          id: taskforceId,
+          displayName: '专项',
+          status: 'active',
+          organizations: [],
+          members: [
+            {
+              id: membershipId,
+              userId: USER.id,
+              loginName: USER.loginName,
+              displayName: USER.displayName,
+              roles: [],
+            },
+          ],
+        },
+      ],
+    }
+    renderAt(async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/admin/taskforces' && request.method === 'GET') return json(listed)
+      if (path.startsWith('/api/admin/taskforces/')) {
+        calls.push(`${request.method} ${path}`)
+        return json({ id: membershipId, removed: true })
+      }
+      return base(input, init)
+    })
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    expect(await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('role-grant'))
+    expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
+    expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false)
+    expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('grant-blocker-remove'))
+    await waitFor(() => {
+      expect(calls).toContain(`DELETE /api/admin/taskforces/${taskforceId}/members/${membershipId}`)
+    })
     expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 

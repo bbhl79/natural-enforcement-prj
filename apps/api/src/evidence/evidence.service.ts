@@ -124,7 +124,13 @@ export class EvidenceService {
         { path: MARK_HEADER, code: 'invalid_mark', message: '安全标记不合契约' },
       ])
     }
-    const placement = await this.place(userId, scope.data[SCOPE_ID_HEADER], scope.data[ORG_ID_HEADER], mark)
+    const placement = await this.place(
+      userId,
+      scope.data[SCOPE_KIND_HEADER],
+      scope.data[SCOPE_ID_HEADER],
+      scope.data[ORG_ID_HEADER],
+      mark,
+    )
 
     let pointId: number | null = null
     if (input.pointId !== undefined) {
@@ -172,6 +178,7 @@ export class EvidenceService {
         pointId,
         organizationId: placement.organizationId,
         createdById: userId,
+        taskforceMembershipId: placement.taskforceMembershipId,
         mark,
         bucket: this.storage.bucket,
         objectKey,
@@ -244,9 +251,13 @@ export class EvidenceService {
     return row
   }
 
-  /** 所属组织必须是这条归属碰得到的启用常设组织。非常规标记还要同一角色持有 mark:assign。 */
+  /**
+   * 所属组织必须是这条作用域碰得到的启用组织。非常规标记还要同一角色持有 mark:assign。
+   * 专班名单外与范围不符相同：对外像记录不存在，审计记下真实原因。没有建立权限仍是 403。
+   */
   private async place(
     userId: string,
+    scopeKind: string,
     scopeId: string,
     orgId: string,
     mark: SecurityMark,
@@ -254,9 +265,10 @@ export class EvidenceService {
     organizationId: string
     affiliation: AllowanceAffiliation
     parents: Map<string, string | null>
+    taskforceMembershipId: string | null
   }> {
     const { affiliations, parents } = await this.access(userId)
-    const named = affiliations.find((item) => item.id === scopeId)
+    const named = namedScope(affiliations, scopeKind, scopeId)
     const org = named ? await this.points.organizationOf(orgId) : null
     if (!named || !org) throw new ForbiddenException('不能建立证据')
     const target = {
@@ -266,18 +278,29 @@ export class EvidenceService {
       orgEnabled: org.enabled,
     }
     const decision = decidePointAllowance([named], target, 'evidence:create', userId, parents)
-    if (!decision.allowed) throw new ForbiddenException('不能建立证据')
+    if (!decision.allowed) {
+      if (named.reachOrganizationIds && decision.reason === 'scope') {
+        await this.recordHiddenEvidence(userId, null, 'scope')
+        throw new NotFoundException('证据记录不存在')
+      }
+      throw new ForbiddenException('不能建立证据')
+    }
     if (!isRoutine(mark)) {
       const assigned = decidePointAllowance([named], target, 'mark:assign', userId, parents)
       if (!assigned.allowed) throw new ForbiddenException('不能建立证据')
     }
-    return { organizationId: org.id, affiliation: named, parents }
+    return {
+      organizationId: org.id,
+      affiliation: named,
+      parents,
+      taskforceMembershipId: named.reachOrganizationIds ? named.id : null,
+    }
   }
 
   /** 只改这一条证据的标记。范围或标记不通过时对外与记录不存在相同。 */
   async assignMark(userId: string, id: string, dto: AssignMarkDto): Promise<AssignMarkResult> {
     const { affiliations, parents } = await this.access(userId)
-    const named = affiliations.find((item) => item.id === dto.scopeId)
+    const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
     if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('证据记录不存在')
@@ -339,7 +362,11 @@ export class EvidenceService {
     throw new NotFoundException('执法点位不存在')
   }
 
-  private async recordHiddenEvidence(userId: string, evidenceId: string, reason: AllowanceReason): Promise<void> {
+  private async recordHiddenEvidence(
+    userId: string,
+    evidenceId: string | null,
+    reason: AllowanceReason,
+  ): Promise<void> {
     try {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
       const actor = await this.points.actorOf(userId)
@@ -424,7 +451,22 @@ function toAffiliation(row: PointAffiliationRow, userId: string): AllowanceAffil
     dataScope: row.dataScope,
     userId,
     roles,
+    ...(row.reachOrganizationIds ? { reachOrganizationIds: row.reachOrganizationIds } : {}),
   }
+}
+
+/** 点名的作用域必须种类相符。用组织归属的标识去套专班，或反过来，都当没点到。 */
+function namedScope(
+  affiliations: readonly AllowanceAffiliation[],
+  scopeKind: string,
+  scopeId: string,
+): AllowanceAffiliation | undefined {
+  const named = affiliations.find((item) => item.id === scopeId)
+  if (!named) return undefined
+  const taskforce = named.reachOrganizationIds !== undefined
+  if (scopeKind === 'taskforce') return taskforce ? named : undefined
+  if (scopeKind === 'orgAffiliation') return taskforce ? undefined : named
+  return undefined
 }
 
 function hasPermission(affiliations: readonly AllowanceAffiliation[], permission: PermissionId): boolean {

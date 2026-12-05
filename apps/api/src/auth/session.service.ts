@@ -95,15 +95,32 @@ export class SessionService implements OnModuleDestroy {
         },
       },
     })
+    const memberships = await this.db.taskforceMembership.findMany({
+      where: { userId, taskforce: { status: 'active' } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
+            },
+          },
+        },
+      },
+    })
     const held = new Set<PermissionId>()
-    for (const affiliation of affiliations) {
-      for (const grant of affiliation.grants) {
-        if (!grant.role.enabled) continue
-        for (const item of grant.role.permissions) {
-          if (!isPermission(item.permissionId)) continue
-          const catalog = PERMISSIONS.find((entry) => entry.id === item.permissionId)
-          if (catalog?.portal === portal) held.add(item.permissionId)
-        }
+    const grants = [
+      ...affiliations.flatMap((affiliation) => affiliation.grants),
+      ...memberships.flatMap((membership) => membership.grants),
+    ]
+    for (const grant of grants) {
+      if (!grant.role.enabled) continue
+      for (const item of grant.role.permissions) {
+        if (!isPermission(item.permissionId)) continue
+        const catalog = PERMISSIONS.find((entry) => entry.id === item.permissionId)
+        if (catalog?.portal === portal) held.add(item.permissionId)
       }
     }
     return PERMISSIONS.map((entry) => entry.id).filter((id) => held.has(id))
@@ -112,7 +129,7 @@ export class SessionService implements OnModuleDestroy {
   /** 两端已建立的会话都能看自己的作用域。不查权限点，也不拨空闲。 */
   async scopes(authorization: string | undefined): Promise<CallerScopes> {
     const session = await this.openSession(authorization)
-    const [affiliations, organizations] = await Promise.all([
+    const [affiliations, organizations, memberships] = await Promise.all([
       this.db.organizationAffiliation.findMany({
         where: { userId: session.userId },
         select: {
@@ -139,36 +156,58 @@ export class SessionService implements OnModuleDestroy {
       this.db.organization.findMany({
         select: { id: true, displayName: true, parentId: true, enabled: true },
       }),
+      this.db.taskforceMembership.findMany({
+        where: { userId: session.userId, taskforce: { status: 'active' } },
+        select: {
+          id: true,
+          taskforce: {
+            select: {
+              organizations: {
+                select: {
+                  organizationId: true,
+                  organization: { select: { displayName: true, enabled: true } },
+                },
+                orderBy: [{ lead: 'desc' }, { organizationId: 'asc' }],
+              },
+            },
+          },
+          grants: {
+            select: {
+              role: {
+                select: {
+                  id: true,
+                  code: true,
+                  enabled: true,
+                  clearance: true,
+                  categories: true,
+                  permissions: { select: { permissionId: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
     ])
     const scopes = []
     for (const affiliation of affiliations) {
       if (!affiliation.organization.enabled || !isDataScope(affiliation.dataScope)) continue
-      const roles = []
-      for (const grant of affiliation.grants) {
-        const role = grant.role
-        if (!role.enabled || !isClearance(role.clearance)) continue
-        const categories: Category[] = []
-        let categoriesOk = true
-        for (const category of role.categories) {
-          if (!isCategory(category)) {
-            categoriesOk = false
-            break
-          }
-          categories.push(category)
-        }
-        if (!categoriesOk) continue
-        const permissions: PermissionId[] = []
-        for (const item of role.permissions) {
-          if (isPermission(item.permissionId)) permissions.push(item.permissionId)
-        }
-        roles.push({ id: role.id, code: role.code, permissions, clearance: role.clearance, categories })
-      }
       scopes.push({
         scopeKind: 'orgAffiliation' as const,
         scopeId: affiliation.id,
         dataScope: affiliation.dataScope,
-        roles,
+        roles: scopeRoles(affiliation.grants),
         orgs: organizationsInScope(affiliation.dataScope, affiliation.organizationId, organizations),
+      })
+    }
+    for (const membership of memberships) {
+      scopes.push({
+        scopeKind: 'taskforce' as const,
+        scopeId: membership.id,
+        dataScope: null,
+        roles: scopeRoles(membership.grants),
+        orgs: membership.taskforce.organizations
+          .filter((org) => org.organization.enabled)
+          .map((org) => ({ orgId: org.organizationId, displayName: org.organization.displayName })),
       })
     }
     return { scopes }
@@ -549,6 +588,41 @@ async function writeAudit(
       afterSnapshot: { portal: session.portal, sessionId: session.id },
     },
   })
+}
+
+type ScopeGrant = {
+  role: {
+    id: string
+    code: string
+    enabled: boolean
+    clearance: string
+    categories: string[]
+    permissions: { permissionId: string }[]
+  }
+}
+
+function scopeRoles(grants: readonly ScopeGrant[]) {
+  const roles = []
+  for (const grant of grants) {
+    const role = grant.role
+    if (!role.enabled || !isClearance(role.clearance)) continue
+    const categories: Category[] = []
+    let categoriesOk = true
+    for (const category of role.categories) {
+      if (!isCategory(category)) {
+        categoriesOk = false
+        break
+      }
+      categories.push(category)
+    }
+    if (!categoriesOk) continue
+    const permissions: PermissionId[] = []
+    for (const item of role.permissions) {
+      if (isPermission(item.permissionId)) permissions.push(item.permissionId)
+    }
+    roles.push({ id: role.id, code: role.code, permissions, clearance: role.clearance, categories })
+  }
+  return roles
 }
 
 function isDataScope(value: string): value is DataScope {

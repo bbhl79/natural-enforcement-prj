@@ -31,6 +31,9 @@ model EnforcementPoint {
   // 安全标记：一个等级加一组范畴。常规标记的范畴为空。
   clearance      String
   categories     String[]     @default([])
+  // 作用域是进行中专班时写下的成员关系。组织归属写下的记录保持为空，之后也不补。
+  taskforceMembershipId String?
+  taskforceMembership   TaskforceMembership? @relation(fields: [taskforceMembershipId], references: [id], onDelete: Restrict)
   evidenceRecords EvidenceRecord[]
 }
 
@@ -46,6 +49,8 @@ model EvidenceRecord {
   createdBy      User?        @relation("EvidenceCreator", fields: [createdById], references: [id], onDelete: Restrict)
   clearance      String
   categories     String[]     @default([])
+  taskforceMembershipId String?
+  taskforceMembership   TaskforceMembership? @relation(fields: [taskforceMembershipId], references: [id], onDelete: Restrict)
   bucket       String
   objectKey    String
   originalName String
@@ -77,6 +82,7 @@ model Organization {
   affiliations OrganizationAffiliation[]
   points       EnforcementPoint[]
   evidence     EvidenceRecord[]
+  taskforceOrganizations TaskforceOrganization[]
 }
 
 model User {
@@ -103,6 +109,7 @@ model User {
   recoveryCodes      RecoveryCode[]
   createdPoints      EnforcementPoint[] @relation("PointCreator")
   createdEvidence    EvidenceRecord[]   @relation("EvidenceCreator")
+  taskforceMemberships TaskforceMembership[]
 }
 
 // 近 5 次口令哈希。只存哈希，按更换时刻从新到旧取。
@@ -190,6 +197,7 @@ model Role {
   enabled     Boolean          @default(true)
   permissions RolePermission[]
   grants      RoleGrant[]
+  taskforceGrants TaskforceGrant[]
 }
 
 model RolePermission {
@@ -208,6 +216,52 @@ model RoleGrant {
   role          Role                    @relation(fields: [roleId], references: [id], onDelete: Restrict)
 
   @@unique([affiliationId, roleId])
+}
+
+// 专班不在组织树上。状态只有进行中和已归档，归档后不能再打开。
+model Taskforce {
+  id           String   @id @default(uuid())
+  displayName  String
+  status       String   @default("active")
+  createdAt    DateTime @default(now())
+  organizations TaskforceOrganization[]
+  memberships  TaskforceMembership[]
+}
+
+// 触达名单只覆盖被点名的组织本身。lead 为真的恰好一条，是牵头组织。
+model TaskforceOrganization {
+  id             String       @id @default(uuid())
+  taskforceId    String
+  taskforce      Taskforce    @relation(fields: [taskforceId], references: [id], onDelete: Restrict)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Boolean      @default(false)
+
+  @@unique([taskforceId, organizationId])
+}
+
+// 一个用户在一个专班上最多一条成员关系。授予挂在这条关系上，不挂在组织归属上。
+model TaskforceMembership {
+  id          String       @id @default(uuid())
+  taskforceId String
+  taskforce   Taskforce    @relation(fields: [taskforceId], references: [id], onDelete: Restrict)
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  grants      TaskforceGrant[]
+  points      EnforcementPoint[]
+  evidence    EvidenceRecord[]
+
+  @@unique([taskforceId, userId])
+}
+
+model TaskforceGrant {
+  id           String              @id @default(uuid())
+  membershipId String
+  membership   TaskforceMembership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  roleId       String
+  role         Role                @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([membershipId, roleId])
 }
 
 model AuditRecord {

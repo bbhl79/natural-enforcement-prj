@@ -67,7 +67,7 @@ export default function CreatePointForm({
             name: v.name,
             lat: v.lat,
             lng: v.lng,
-            scopeKind: 'orgAffiliation',
+            scopeKind: selected?.scopeKind ?? 'orgAffiliation',
             scopeId: v.scopeId,
             orgId: v.orgId,
             ...(mark ? { mark } : {}),

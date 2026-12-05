@@ -12,6 +12,7 @@ import { ADMIN_AUDIT_ENDPOINTS } from './admin-audit.js'
 import { ADMIN_ROLE_ENDPOINTS } from './admin-roles.js'
 import { ADMIN_SESSION_ENDPOINTS } from './admin-sessions.js'
 import { ADMIN_STEP_UP_ENDPOINTS } from './admin-step-up.js'
+import { ADMIN_TASKFORCE_ENDPOINTS } from './admin-taskforces.js'
 import { ADMIN_USER_ENDPOINTS } from './admin-users.js'
 import { AUTH_ENDPOINTS } from './auth.js'
 import { ENFORCEMENT_POINT_ENDPOINTS } from './enforcement-point.js'
@@ -26,6 +27,7 @@ export const API_CONTRACT_ENDPOINTS: readonly ApiContractEndpoint[] = [
   ...ADMIN_ROLE_ENDPOINTS,
   ...ADMIN_STEP_UP_ENDPOINTS,
   ...ADMIN_SESSION_ENDPOINTS,
+  ...ADMIN_TASKFORCE_ENDPOINTS,
   ...ORGANIZATION_ENDPOINTS,
   ...ADMIN_USER_ENDPOINTS,
   ...ENFORCEMENT_POINT_ENDPOINTS,

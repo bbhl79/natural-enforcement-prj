@@ -59,6 +59,7 @@ interface AffiliationTx {
   user: PrismaService['user']
   session: PrismaService['session']
   auditRecord: PrismaService['auditRecord']
+  taskforceMembership: PrismaService['taskforceMembership']
 }
 
 @Injectable()
@@ -455,12 +456,21 @@ async function presetBlockers(
       })
     }
   }
-  blockers.push(...(await blockingTaskforceGrants()))
+  blockers.push(...(await blockingTaskforceGrants(tx, userId)))
   return blockers
 }
 
-async function blockingTaskforceGrants(): Promise<RoleGrantBlocker[]> {
-  return []
+// 进行中的专班成员挡住授三员。已归档的不挡。这里不删除成员关系。
+async function blockingTaskforceGrants(tx: AffiliationTx, userId: string): Promise<RoleGrantBlocker[]> {
+  const memberships = await tx.taskforceMembership.findMany({
+    where: { userId, taskforce: { status: 'active' } },
+    select: { user: { select: { loginName: true } } },
+    orderBy: { id: 'asc' },
+  })
+  return memberships.map((membership) => ({
+    kind: 'taskforce' as const,
+    loginName: membership.user.loginName,
+  }))
 }
 
 function toAffiliation(row: StoredAffiliation): Affiliation {
@@ -503,29 +513,48 @@ const ENTER_PORTAL = {
 type EnterPermission = keyof typeof ENTER_PORTAL
 
 async function effectiveEnter(tx: AffiliationTx, userId: string): Promise<Set<EnterPermission>> {
-  const affiliations = await tx.organizationAffiliation.findMany({
-    where: { userId, organization: { enabled: true } },
-    select: {
-      grants: {
-        select: {
-          role: {
-            select: {
-              enabled: true,
-              permissions: { select: { permissionId: true } },
+  const [affiliations, memberships] = await Promise.all([
+    tx.organizationAffiliation.findMany({
+      where: { userId, organization: { enabled: true } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
             },
           },
         },
       },
-    },
-  })
+    }),
+    tx.taskforceMembership.findMany({
+      where: { userId, taskforce: { status: 'active' } },
+      select: {
+        grants: {
+          select: {
+            role: {
+              select: {
+                enabled: true,
+                permissions: { select: { permissionId: true } },
+              },
+            },
+          },
+        },
+      },
+    }),
+  ])
   const held = new Set<EnterPermission>()
-  for (const affiliation of affiliations) {
-    for (const grant of affiliation.grants) {
-      if (!grant.role.enabled) continue
-      for (const item of grant.role.permissions) {
-        if (item.permissionId === 'business:enter' || item.permissionId === 'admin:enter') {
-          held.add(item.permissionId)
-        }
+  const grants = [
+    ...affiliations.flatMap((affiliation) => affiliation.grants),
+    ...memberships.flatMap((membership) => membership.grants),
+  ]
+  for (const grant of grants) {
+    if (!grant.role.enabled) continue
+    for (const item of grant.role.permissions) {
+      if (item.permissionId === 'business:enter' || item.permissionId === 'admin:enter') {
+        held.add(item.permissionId)
       }
     }
   }

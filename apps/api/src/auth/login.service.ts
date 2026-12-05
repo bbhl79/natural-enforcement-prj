@@ -643,14 +643,26 @@ export class LoginService {
             },
           },
         },
+        taskforceMemberships: {
+          where: { taskforce: { status: 'active' } },
+          select: {
+            grants: {
+              where: { role: { enabled: true } },
+              select: { role: { select: { permissions: { select: { permissionId: true } } } } },
+            },
+          },
+        },
       },
     })
     if (!row) return null
-    const permissions = new Set(
-      row.affiliations.flatMap((affiliation) =>
+    const permissions = new Set([
+      ...row.affiliations.flatMap((affiliation) =>
         affiliation.grants.flatMap((grant) => grant.role.permissions.map((item) => item.permissionId)),
       ),
-    )
+      ...row.taskforceMemberships.flatMap((membership) =>
+        membership.grants.flatMap((grant) => grant.role.permissions.map((item) => item.permissionId)),
+      ),
+    ])
     return {
       id: row.id,
       loginName: row.loginName,

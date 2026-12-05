@@ -44,12 +44,13 @@ export class EnforcementPointService {
     @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
   ) {}
 
-  // 创建人只取当前会话。作用域只用请求里点名的那一条归属。
+  // 创建人只取当前会话。作用域只用请求里点名的那一条。
+  // 组织归属不写专班关联。专班作用域把成员关系写上，所属组织必须在仍启用的触达名单上。
   // 不写标记或写常规标记只要求 point:create。非常规标记还要同一角色持有 mark:assign。
   async create(userId: string, dto: CreateEnforcementPointDto): Promise<CreateEnforcementPointResult> {
     const mark = dto.mark ?? { clearance: 'routine', categories: [] }
     const { affiliations, parents } = await this.access(userId)
-    const named = affiliations.find((item) => item.id === dto.scopeId)
+    const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
     const org = named ? await this.repo.organizationOf(dto.orgId) : null
     if (!named || !org) throw new ForbiddenException('不能建立点位')
     const target = {
@@ -68,7 +69,11 @@ export class EnforcementPointService {
       return await this.repo.create(
         dto.name,
         { lat: dto.lat, lng: dto.lng },
-        { organizationId: org.id, createdById: userId },
+        {
+          organizationId: org.id,
+          createdById: userId,
+          taskforceMembershipId: named.reachOrganizationIds ? named.id : null,
+        },
         mark,
       )
     } catch (err) {
@@ -82,7 +87,7 @@ export class EnforcementPointService {
   /** 只改这一条点位的标记。范围或标记不通过时对外与记录不存在相同。 */
   async assignMark(userId: string, id: number, dto: AssignMarkDto): Promise<AssignMarkResult> {
     const { affiliations, parents } = await this.access(userId)
-    const named = affiliations.find((item) => item.id === dto.scopeId)
+    const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
     if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('执法点位不存在')
@@ -245,7 +250,22 @@ function toAffiliation(row: PointAffiliationRow, userId: string): AllowanceAffil
     dataScope: row.dataScope,
     userId,
     roles,
+    ...(row.reachOrganizationIds ? { reachOrganizationIds: row.reachOrganizationIds } : {}),
   }
+}
+
+/** 点名的作用域必须种类相符。用组织归属的标识去套专班，或反过来，都当没点到。 */
+function namedScope(
+  affiliations: readonly AllowanceAffiliation[],
+  scopeKind: string,
+  scopeId: string,
+): AllowanceAffiliation | undefined {
+  const named = affiliations.find((item) => item.id === scopeId)
+  if (!named) return undefined
+  const taskforce = named.reachOrganizationIds !== undefined
+  if (scopeKind === 'taskforce') return taskforce ? named : undefined
+  if (scopeKind === 'orgAffiliation') return taskforce ? undefined : named
+  return undefined
 }
 
 function hasPermission(affiliations: readonly AllowanceAffiliation[], permission: PermissionId): boolean {
