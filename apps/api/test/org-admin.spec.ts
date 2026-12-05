@@ -99,6 +99,45 @@ describe('组织列表要管理会话', () => {
   })
 })
 
+describe('改显示名', () => {
+  it('只改显示名；撞上已停用的兄弟时拒绝，原显示名保持不变', async () => {
+    const issuedAt = 1_700_300_400_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const kept = `t171-kept-${user.loginName}`
+      const taken = `t171-sibling-${user.loginName}`
+      const created = await createOrg(baseUrl, session.accessToken, root.id, kept)
+      expect(created.status).toBe(201)
+      const node = (await created.json()) as OrgNode
+      const sibling = await createOrg(baseUrl, session.accessToken, root.id, taken)
+      expect(sibling.status).toBe(201)
+      const paused = (await sibling.json()) as OrgNode
+      await app.get(PrismaService).organization.update({ where: { id: paused.id }, data: { enabled: false } })
+
+      const renamed = await renameOrg(baseUrl, session.accessToken, node.id, `t171-renamed-${user.loginName}`)
+      expect(renamed.status).toBe(200)
+      const after = (await renamed.json()) as OrgNode
+      expect(after).toEqual({ ...node, displayName: `t171-renamed-${user.loginName}` })
+
+      const collision = await renameOrg(baseUrl, session.accessToken, node.id, taken)
+      expect(collision.status).toBe(409)
+      const still = (await listedOrgs(baseUrl, session.accessToken)).find((org) => org.id === node.id)
+      expect(still?.displayName).toBe(`t171-renamed-${user.loginName}`)
+      expect(still?.parentId).toBe(root.id)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
 describe('建立组织', () => {
   it('在启用的根下建立下级，列表里出现这个节点', async () => {
     const issuedAt = 1_700_300_200_000
@@ -159,19 +198,29 @@ describe('建立组织', () => {
       })
       const collision = await createOrg(baseUrl, session.accessToken, root.id, displayName)
       expect(collision.status).toBe(409)
-      const again = await rootOf(baseUrl, session.accessToken)
-      const siblings = (await listedOrgs(baseUrl, session.accessToken)).filter((org) => org.parentId === again.id)
+      const siblings = (await listedOrgs(baseUrl, session.accessToken)).filter((org) => org.parentId === root.id)
       expect(siblings.filter((org) => org.displayName === displayName)).toHaveLength(1)
 
       const underPaused = await createOrg(baseUrl, session.accessToken, paused.id, `t171-under-${user.loginName}`)
       expect(underPaused.status).toBe(409)
       expect((await listedOrgs(baseUrl, session.accessToken)).some((org) => org.parentId === paused.id)).toBe(false)
+
+      const dirty = await createOrg(baseUrl, session.accessToken, root.id, ` ${displayName}`)
+      expect(dirty.status).toBe(400)
     } finally {
       clock.set({ epochMs: null })
       await app.close()
     }
   })
 })
+
+function renameOrg(baseUrl: string, accessToken: string, id: string, displayName: string): Promise<Response> {
+  return fetch(`${baseUrl}/api/admin/orgs/${id}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ displayName }),
+  })
+}
 
 function createOrg(
   baseUrl: string,
