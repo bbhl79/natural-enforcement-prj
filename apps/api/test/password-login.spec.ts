@@ -143,7 +143,7 @@ describe('POST /auth/login 内网口令直接建会话', () => {
       expect(body.accessToken).toBeUndefined()
       expect(typeof body.stepToken).toBe('string')
       expect(body.stepToken?.length).toBeGreaterThan(0)
-      expect(body.step).toBe('secondFactor')
+      expect(body.step).toBe('bindSecondFactor')
       expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
     } finally {
       await app.close()
@@ -160,7 +160,7 @@ describe('POST /auth/login 内网口令直接建会话', () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as { accessToken?: string; stepToken?: string; step?: string }
     expect(body.accessToken).toBeUndefined()
-    expect(body.step).toBe('secondFactor')
+    expect(body.step).toBe('bindSecondFactor')
     expect(body.stepToken?.length).toBeGreaterThan(0)
     expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
   })
