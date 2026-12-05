@@ -5,6 +5,7 @@ import { EnforcementPointModule } from './enforcement-point/enforcement-point.mo
 import { AuthModule } from './auth/auth.module.js'
 import type { AuditFailure } from './auth/audit-failure.js'
 import type { Clock } from './auth/clock.js'
+import { AdminUserModule } from './admin-user/admin-user.module.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
 // @gen:module-import
 
@@ -13,6 +14,7 @@ import { EvidenceModule } from './evidence/evidence.module.js'
     PrismaModule,
     EnforcementPointModule,
     EvidenceModule,
+    AdminUserModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],
