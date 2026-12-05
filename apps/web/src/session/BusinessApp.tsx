@@ -5,6 +5,7 @@ import { resolveApiBaseUrl, setApiFetch, useCallerScopesQuery, useCurrentUserQue
 import App from '../App.js'
 import { AdminHome } from './AdminHome.js'
 import { accessToken, forgetAccessToken } from './memory.js'
+import { accountRecoveryPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
 
 export interface BusinessAppProps {
@@ -60,6 +61,18 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     <div data-testid="business-shell">
       <span data-testid="current-user">{current.data?.loginName}</span>
       <App scopes={scopes.data?.scopes ?? []} />
+      {current.data?.mfaBound ? (
+        <Button
+          data-testid="recovery-codes"
+          htmlType="button"
+          onClick={() => {
+            window.history.pushState(null, '', accountRecoveryPath('business'))
+            window.dispatchEvent(new PopStateEvent('popstate'))
+          }}
+        >
+          恢复码
+        </Button>
+      ) : null}
       <Button
         data-testid="change-password"
         htmlType="button"

@@ -2,17 +2,23 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Portal } from '@ne/contracts'
 import { setApiFetch } from '../api.js'
 import { AccountPasswordScreen } from './AccountPasswordScreen.js'
+import { AccountRecoveryScreen } from './AccountRecoveryScreen.js'
+import { BindScreen } from './BindScreen.js'
 import { ForcedPasswordScreen } from './ForcedPasswordScreen.js'
 import { LoginScreen } from './LoginScreen.js'
+import { RecoveryCodesScreen } from './RecoveryCodesScreen.js'
 import { SecondFactorScreen } from './SecondFactorScreen.js'
 import { accessToken } from './memory.js'
 import {
   accountPasswordPath,
+  accountRecoveryPath,
+  bindPath,
   forcedPasswordPath,
   loginPath,
+  recoveryCodesPath,
   secondFactorPath,
 } from './paths.js'
-import type { StepCredential } from './step.js'
+import type { ShownRecoveryCodes, StepCredential } from './step.js'
 
 export interface PortalAppProps {
   portal: Portal
@@ -27,15 +33,23 @@ function currentPath(): string {
 
 export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAppProps) {
   if (fetchImpl) setApiFetch(fetchImpl)
-  const [path, setPath] = useState(currentPath)
   const [signedIn, setSignedIn] = useState(accessToken() !== null)
   const [step, setStep] = useState<StepCredential | null>(null)
   const stepRef = useRef<StepCredential | null>(null)
+  const [codes, setCodes] = useState<ShownRecoveryCodes | null>(null)
+  const codesRef = useRef<ShownRecoveryCodes | null>(null)
+  const [accountCodes, setAccountCodes] = useState<readonly string[] | null>(null)
+  const [at, setAt] = useState(currentPath)
   const hold = (next: StepCredential | null): void => {
     stepRef.current = next
     setStep(next)
   }
+  const showCodes = (next: ShownRecoveryCodes | null): void => {
+    codesRef.current = next
+    setCodes(next)
+  }
   void step
+  void codes
 
   useEffect(() => {
     const sync = (): void => {
@@ -43,28 +57,60 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
       const hasSession = accessToken() !== null
       const passwordStep = next === forcedPasswordPath(portal)
       const factorStep = next === secondFactorPath(portal)
+      const bindingStep = next === bindPath(portal)
+      const showingCodes = next === recoveryCodesPath(portal)
       const held = stepRef.current
+      const shown = codesRef.current
       const heldPassword = held?.portal === portal && held.step === 'changePassword'
       const heldFactor = held?.portal === portal && held.step === 'secondFactor'
-      if (
-        !hasSession &&
-        ((passwordStep && !heldPassword) ||
-          (factorStep && !heldFactor) ||
-          (next !== loginPath(portal) && !passwordStep && !factorStep))
-      ) {
+      const heldBind = held?.portal === portal && held.step === 'bindSecondFactor'
+      const heldCodes = shown?.portal === portal
+      const accountPath = next === accountPasswordPath(portal) || next === accountRecoveryPath(portal)
+      const unfinished =
+        (passwordStep && !heldPassword) ||
+        (factorStep && !heldFactor) ||
+        (bindingStep && !heldBind) ||
+        (showingCodes && !heldCodes) ||
+        (next !== loginPath(portal) &&
+          !passwordStep &&
+          !factorStep &&
+          !bindingStep &&
+          !showingCodes &&
+          !accountPath)
+      if (!hasSession && unfinished) {
         window.history.replaceState(null, '', loginPath(portal))
-      } else if (hasSession && (next === loginPath(portal) || passwordStep || factorStep)) {
+      } else if (hasSession && showingCodes && heldCodes) {
         hold(null)
+      } else if (
+        hasSession &&
+        (next === loginPath(portal) || passwordStep || factorStep || bindingStep || (showingCodes && !heldCodes))
+      ) {
+        hold(null)
+        showCodes(null)
         window.history.replaceState(null, '', signedInLanding)
       }
-      setPath(currentPath())
+      if (next !== accountRecoveryPath(portal)) setAccountCodes(null)
+      setAt(currentPath())
       setSignedIn(accessToken() !== null)
     }
     if (accessToken() === null && signedIn) setSignedIn(false)
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [path, portal, signedIn, signedInLanding])
+  }, [at, portal, signedIn, signedInLanding])
+
+  const path = at
+
+  if (signedIn && path === accountRecoveryPath(portal)) {
+    return (
+      <AccountRecoveryScreen
+        portal={portal}
+        fetchImpl={fetchImpl}
+        codes={accountCodes}
+        onCodes={setAccountCodes}
+      />
+    )
+  }
 
   if (signedIn && path === accountPasswordPath(portal)) {
     return (
@@ -100,6 +146,18 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
           fetchImpl={fetchImpl}
           onStep={hold}
           onSession={() => hold(null)}
+          onCodes={showCodes}
+        />
+      )
+    }
+    if (path === bindPath(portal) && held?.portal === portal && held.step === 'bindSecondFactor') {
+      return (
+        <BindScreen
+          portal={portal}
+          step={held}
+          fetchImpl={fetchImpl}
+          onCodes={showCodes}
+          onSession={() => hold(null)}
         />
       )
     }
@@ -109,6 +167,17 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
         fetchImpl={fetchImpl}
         onStep={hold}
         onSession={() => hold(null)}
+      />
+    )
+  }
+  const shown = codesRef.current
+  if (path === recoveryCodesPath(portal) && shown?.portal === portal) {
+    return (
+      <RecoveryCodesScreen
+        portal={portal}
+        codes={shown.codes}
+        landing={signedInLanding}
+        onContinue={() => showCodes(null)}
       />
     )
   }

@@ -16,6 +16,8 @@ import type {
   LoginResult,
   PasswordChanged,
   Portal,
+  RecoveryCodesIssued,
+  RegenerateRecoveryCodesRequest,
   SecondFactorRequest,
   StepUpOpened,
   StepUpRequest,
@@ -48,7 +50,7 @@ import { ENTRY_MODE, classifyZone } from './entry-mode.js'
 import { FailureCounter } from './failure-counter.js'
 import { SessionService } from './session.service.js'
 import { TotpReplay } from './totp-replay.js'
-import { verifyTotp } from './totp.js'
+import { freshTotpSecret, otpauthUri, verifyTotp } from './totp.js'
 
 const BUSINESS_ENTER = 'business:enter'
 const ADMIN_ENTER = 'admin:enter'
@@ -61,6 +63,13 @@ const ADMIN_ABSOLUTE_MS = 12 * 60 * 60 * 1000
 const LOGIN_FAILED = '登录失败'
 const LOCK_AFTER = 5
 const LOCK_MS = 15 * 60 * 1000
+
+class RecoveryCodeLost extends Error {
+  constructor() {
+    super('恢复码已被使用')
+    this.name = 'RecoveryCodeLost'
+  }
+}
 
 export class PasswordRejected extends Error {
   constructor() {
@@ -148,12 +157,17 @@ export class LoginService {
     await this.rejectBackoff(zone)
     const now = this.clock.now()
     const credential = await this.db.stepCredential.findFirst({
-      where: { tokenHash: sha256(input.stepToken), step: 'secondFactor' },
+      where: {
+        tokenHash: sha256(input.stepToken),
+        step: { in: ['secondFactor', 'bindSecondFactor'] },
+      },
       select: {
         id: true,
+        step: true,
         portal: true,
         expiresAt: true,
         generation: true,
+        pendingTotpSecret: true,
         user: {
           select: {
             id: true,
@@ -180,15 +194,23 @@ export class LoginService {
       !qualified.enabled ||
       qualified.generation !== credential.generation ||
       locked ||
-      !qualified.totpSecret ||
+      (credential.step === 'bindSecondFactor' ? !credential.pendingTotpSecret : !qualified.totpSecret) ||
       (portal === 'admin' ? !qualified.admin : !qualified.business)
     ) {
       await this.invalidateStep(credential.id)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
+    if ('recoveryCode' in input) {
+      if (credential.step !== 'secondFactor') {
+        await this.failAuthentication(qualified, qualified.loginName, zone)
+        throw new UnauthorizedException(LOGIN_FAILED)
+      }
+      return this.acceptRecoveryCode(qualified, credential.id, portal, input.recoveryCode, zone)
+    }
+    const storedSecret = credential.step === 'bindSecondFactor' ? credential.pendingTotpSecret : qualified.totpSecret
     let secret: Buffer
     try {
-      secret = this.totpCipher.decrypt(qualified.totpSecret, qualified.id)
+      secret = this.totpCipher.decrypt(storedSecret!, qualified.id)
     } catch {
       throw new UnauthorizedException(LOGIN_FAILED)
     }
@@ -202,11 +224,82 @@ export class LoginService {
       await this.failAuthentication(qualified, qualified.loginName, zone)
       throw new UnauthorizedException(LOGIN_FAILED)
     }
-    await this.db.stepCredential.delete({ where: { id: credential.id } })
     const aged = await this.applyPasswordAge(qualified)
-    if (aged.mustChangePassword) return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
+    if (aged.mustChangePassword) {
+      await this.db.stepCredential.delete({ where: { id: credential.id } })
+      return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
+    }
     await this.failures.clear(qualified.loginName)
+    if (credential.step === 'bindSecondFactor') {
+      return this.establish(aged, portal, {
+        pendingTotpSecret: credential.pendingTotpSecret!,
+        stepCredentialId: credential.id,
+      })
+    }
+    await this.db.stepCredential.delete({ where: { id: credential.id } })
     return this.establish(aged, portal)
+  }
+
+  /** 这一次鉴别接受了这枚码，才把它和这张步骤凭证一起作废。没对上则什么都不改。 */
+  private async consumeRecoveryCode(
+    recoveryCodeId: string,
+    userId: string,
+    stepCredentialId: string,
+  ): Promise<boolean> {
+    const now = this.clock.now()
+    try {
+      await this.db.$transaction(async (tx) => {
+        const consumed = await tx.recoveryCode.updateMany({
+          where: { id: recoveryCodeId, userId, consumedAt: null },
+          data: { consumedAt: new Date(now) },
+        })
+        if (consumed.count !== 1) throw new RecoveryCodeLost()
+        await tx.stepCredential.delete({ where: { id: stepCredentialId } })
+      })
+      return true
+    } catch (error) {
+      if (error instanceof RecoveryCodeLost) return false
+      throw error
+    }
+  }
+
+  /** 步骤凭证已经决定这是在校验已绑定的因素。作废与建会话同一事务；对不上则一枚都不作废。 */
+  private async acceptRecoveryCode(
+    user: QualifiedUser,
+    stepCredentialId: string,
+    portal: Portal,
+    recoveryCode: string,
+    zone: { peer?: string; forwardedFor?: string } | undefined,
+  ): Promise<{ body: LoginResult; refresh: string | null }> {
+    const row = await this.db.recoveryCode.findFirst({
+      where: { userId: user.id, codeHash: sha256(recoveryCode), consumedAt: null },
+      select: { id: true },
+    })
+    if (!row) {
+      await this.failAuthentication(user, user.loginName, zone)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const aged = await this.applyPasswordAge(user)
+    if (aged.mustChangePassword) {
+      const accepted = await this.consumeRecoveryCode(row.id, user.id, stepCredentialId)
+      if (!accepted) {
+        await this.failAuthentication(user, user.loginName, zone)
+        throw new UnauthorizedException(LOGIN_FAILED)
+      }
+      return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
+    }
+    try {
+      const established = await this.establish(aged, portal, undefined, {
+        recoveryCodeId: row.id,
+        stepCredentialId,
+      })
+      await this.failures.clear(user.loginName)
+      return established
+    } catch (error) {
+      if (!(error instanceof RecoveryCodeLost)) throw error
+      await this.failAuthentication(user, user.loginName, zone)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
   }
 
   /**
@@ -250,6 +343,69 @@ export class LoginService {
     }
     await this.failures.clear(user.loginName)
     return this.sessions.openStepUp(authorization)
+  }
+
+  /**
+   * 重新生成这一名用户自己的恢复码。只认当前动态口令，不打开免问窗口。
+   * 整组作废和新的一组、审计同一事务。成功不清零失败计数。
+   */
+  async regenerateRecoveryCodes(
+    authorization: string | undefined,
+    input: RegenerateRecoveryCodesRequest,
+    zone?: { peer?: string; forwardedFor?: string },
+  ): Promise<RecoveryCodesIssued> {
+    await this.rejectBackoff(zone)
+    const session = await this.sessions.openForPassword(authorization)
+    const user = await this.findQualified(session.loginName)
+    if (!user || user.id !== session.userId) throw new UnauthorizedException(LOGIN_FAILED)
+    if (await this.observeUnlock(user)) user.lockedUntil = null
+    if (user.lockedUntil && user.lockedUntil.getTime() > this.clock.now()) {
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    let secret: Buffer | null = null
+    if (user.totpSecret) {
+      try {
+        secret = this.totpCipher.decrypt(user.totpSecret, user.id)
+      } catch {
+        secret = null
+      }
+    }
+    const match = secret ? verifyTotp(secret, input.totp, this.clock.now()) : { ok: false as const }
+    if (!match.ok) {
+      await this.failAuthentication(user, user.loginName, zone, session.id)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const fresh = await this.totpReplay.claim(user.id, match.step)
+    if (!fresh) {
+      await this.failAuthentication(user, user.loginName, zone, session.id)
+      throw new UnauthorizedException(LOGIN_FAILED)
+    }
+    const now = this.clock.now()
+    const recoveryCodes = freshRecoveryCodes()
+    await this.db.$transaction(async (tx) => {
+      if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      await tx.recoveryCode.deleteMany({ where: { userId: user.id } })
+      await tx.recoveryCode.createMany({
+        data: recoveryCodes.map((code) => ({
+          userId: user.id,
+          codeHash: sha256(code),
+          createdAt: new Date(now),
+        })),
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: new Date(now),
+          eventType: 'recovery-codes.regenerated',
+          success: true,
+          actorLogin: user.loginName,
+          actorDisplay: user.displayName,
+          targetLogin: user.loginName,
+          targetDisplay: user.displayName,
+          afterSnapshot: { count: recoveryCodes.length },
+        },
+      })
+    })
+    return { recoveryCodes }
   }
 
   async changePassword(
@@ -302,7 +458,7 @@ export class LoginService {
     return {}
   }
 
-  async submitPassword(input: ChangePasswordRequest): Promise<{ body: LoginResult; refresh: string }> {
+  async submitPassword(input: ChangePasswordRequest): Promise<{ body: LoginResult; refresh: string | null }> {
     const now = this.clock.now()
     const credential = await this.db.stepCredential.findFirst({
       where: { tokenHash: sha256(input.stepToken), step: 'changePassword' },
@@ -373,8 +529,18 @@ export class LoginService {
       })
       await tx.stepCredential.delete({ where: { id: credential.id } })
     })
+    const changed: QualifiedUser = {
+      ...user,
+      passwordHash,
+      mustChangePassword: false,
+      passwordChangedAt: new Date(now),
+      passwordMeetsAdminTier: evaluation.meetsAdminTier,
+    }
+    if (!changed.totpSecret && this.factorRequired(changed)) {
+      return { body: await this.issueStep(changed, portal, 'bindSecondFactor'), refresh: null }
+    }
     await this.failures.clear(user.loginName)
-    return this.establish(user, portal)
+    return this.establish(changed, portal)
   }
 
   /** 初始口令或到期口令先结束全部会话。到期拿记下的更换时刻加档位周期，和注入时钟比。 */
@@ -422,11 +588,22 @@ export class LoginService {
     })
   }
 
+  /** 管理资格每次都要双因素。一线只在入口不是内网时要。改密步骤没有当次请求的网络标记，按部署入口重判。 */
+  private factorRequired(user: QualifiedUser): boolean {
+    const network = classifyZone({
+      mode: this.entryMode,
+      trustedProxies: process.env.TRUSTED_PROXIES,
+      peer: undefined,
+      header: undefined,
+    })
+    return user.admin || network !== 'intranet'
+  }
+
   private nextStep(
     user: QualifiedUser,
     portal: Portal,
     zone: { peer?: string; header?: string } | undefined,
-  ): 'changePassword' | 'secondFactor' | null {
+  ): 'changePassword' | 'secondFactor' | 'bindSecondFactor' | null {
     const network = classifyZone({
       mode: this.entryMode,
       trustedProxies: process.env.TRUSTED_PROXIES,
@@ -436,6 +613,7 @@ export class LoginService {
     const secondFactor = user.admin || network !== 'intranet'
     if (secondFactor && user.mustChangePassword) return user.totpSecret ? 'secondFactor' : 'changePassword'
     if (user.mustChangePassword) return 'changePassword'
+    if (secondFactor && !user.totpSecret) return 'bindSecondFactor'
     if (secondFactor) return 'secondFactor'
     if (portal === 'admin') return 'secondFactor'
     return null
@@ -493,10 +671,13 @@ export class LoginService {
   private async establish(
     user: QualifiedUser,
     portal: Portal,
+    bind?: { pendingTotpSecret: string; stepCredentialId: string },
+    consume?: { recoveryCodeId: string; stepCredentialId: string },
   ): Promise<{ body: LoginResult; refresh: string }> {
     const now = this.clock.now()
     const sessionId = randomUUID()
     const refresh = randomBytes(32).toString('base64url')
+    const recoveryCodes = bind ? freshRecoveryCodes() : null
     const idle = portal === 'admin' ? ADMIN_IDLE_MS : BUSINESS_IDLE_MS
     const absolute = portal === 'admin' ? ADMIN_ABSOLUTE_MS : BUSINESS_ABSOLUTE_MS
     const generation = await this.db.$transaction(async (tx) => {
@@ -522,6 +703,29 @@ export class LoginService {
         where: { id: user.id },
         select: { generation: true },
       })
+      if (bind && recoveryCodes) {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { totpSecret: bind.pendingTotpSecret },
+        })
+        await tx.recoveryCode.deleteMany({ where: { userId: user.id } })
+        await tx.recoveryCode.createMany({
+          data: recoveryCodes.map((code) => ({
+            userId: user.id,
+            codeHash: sha256(code),
+            createdAt: new Date(now),
+          })),
+        })
+        await tx.stepCredential.delete({ where: { id: bind.stepCredentialId } })
+      }
+      if (consume) {
+        const consumed = await tx.recoveryCode.updateMany({
+          where: { id: consume.recoveryCodeId, userId: user.id, consumedAt: null },
+          data: { consumedAt: new Date(now) },
+        })
+        if (consumed.count !== 1) throw new RecoveryCodeLost()
+        await tx.stepCredential.delete({ where: { id: consume.stepCredentialId } })
+      }
       await tx.session.create({
         data: {
           id: sessionId,
@@ -561,16 +765,20 @@ export class LoginService {
       },
       now,
     )
-    return { body: { accessToken }, refresh }
+    return {
+      body: recoveryCodes ? { accessToken, recoveryCodes } : { accessToken },
+      refresh,
+    }
   }
 
   private async issueStep(
     user: QualifiedUser,
     portal: Portal,
-    step: 'changePassword' | 'secondFactor',
+    step: 'changePassword' | 'secondFactor' | 'bindSecondFactor',
   ): Promise<LoginResult> {
     const now = this.clock.now()
     const token = randomBytes(32).toString('base64url')
+    const pending = step === 'bindSecondFactor' ? freshTotpSecret() : null
     await this.db.stepCredential.upsert({
       where: { userId_portal: { userId: user.id, portal } },
       create: {
@@ -581,6 +789,7 @@ export class LoginService {
         expiresAt: new Date(now + STEP_TTL_MS),
         createdAt: new Date(now),
         generation: user.generation,
+        pendingTotpSecret: pending ? this.totpCipher.encrypt(pending.raw, user.id) : null,
       },
       update: {
         step,
@@ -588,9 +797,17 @@ export class LoginService {
         expiresAt: new Date(now + STEP_TTL_MS),
         createdAt: new Date(now),
         generation: user.generation,
+        failures: 0,
+        pendingTotpSecret: pending ? this.totpCipher.encrypt(pending.raw, user.id) : null,
       },
     })
-    return { stepToken: token, step }
+    if (step !== 'bindSecondFactor' || !pending) return { stepToken: token, step: step === 'changePassword' ? 'changePassword' : 'secondFactor' }
+    return {
+      stepToken: token,
+      step: 'bindSecondFactor',
+      otpauthUri: otpauthUri(pending.base32, user.loginName),
+      secret: pending.base32,
+    }
   }
 
   private async rememberHash(
@@ -717,6 +934,14 @@ export class LoginService {
     }
     return true
   }
+}
+
+const RECOVERY_CODE_COUNT = 10
+
+function freshRecoveryCodes(): string[] {
+  const codes = new Set<string>()
+  while (codes.size < RECOVERY_CODE_COUNT) codes.add(randomBytes(16).toString('base64url'))
+  return [...codes]
 }
 
 function sha256(value: string): string {
