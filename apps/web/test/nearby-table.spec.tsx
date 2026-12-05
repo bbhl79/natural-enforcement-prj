@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import type { CallerScope, EnforcementPointDto } from '@ne/contracts'
 import NearbyTable from '../src/components/NearbyTable.js'
-import type { EnforcementPointDto } from '@ne/contracts'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(cleanup)
@@ -26,5 +26,31 @@ describe('NearbyTable（纯展示组件）', () => {
   it('无距离数据（异常态）渲染占位符', () => {
     render(<NearbyTable points={POINTS} loading={false} />)
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('所选作用域的同一角色持有 mark:assign 且许可盖住当前标记时才出现 point-mark', () => {
+    const scope = (permissions: CallerScope['roles'][number]['permissions'], clearance: CallerScope['roles'][number]['clearance']): CallerScope => ({
+      scopeKind: 'orgAffiliation',
+      scopeId: 'scope-1',
+      dataScope: 'all',
+      roles: [{ id: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
+      orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+    })
+    const { rerender } = render(
+      <NearbyTable points={POINTS} loading={false} scope={scope(['point:read', 'mark:assign'], 'routine')} />,
+    )
+    expect(screen.getAllByTestId('point-mark')).toHaveLength(POINTS.length)
+
+    rerender(<NearbyTable points={POINTS} loading={false} scope={scope(['point:read'], 'controlled')} />)
+    expect(screen.queryByTestId('point-mark')).not.toBeInTheDocument()
+
+    rerender(
+      <NearbyTable
+        points={[{ ...POINTS[0]!, mark: { clearance: 'restricted', categories: ['clue'] } }]}
+        loading={false}
+        scope={scope(['mark:assign'], 'routine')}
+      />,
+    )
+    expect(screen.queryByTestId('point-mark')).not.toBeInTheDocument()
   })
 })

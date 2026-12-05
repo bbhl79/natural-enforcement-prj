@@ -46,6 +46,57 @@ export function decidePointAllowance(
   userId: string,
   parents?: ReadonlyMap<string, string | null>,
 ): AllowanceDecision {
+  return decideAllowance(affiliations, point, permission, userId, parents)
+}
+
+/**
+ * 改标记的一次允许。同一个角色持有 mark:assign，许可同时盖住原标记和新标记，
+ * 作用域的数据范围盖住目标。停用组织上不能改。
+ */
+export function decideMarkAssignment(
+  affiliations: readonly AllowanceAffiliation[],
+  point: Omit<AllowanceTarget, 'writable' | 'mark'>,
+  current: AllowanceTarget['mark'],
+  next: AllowanceTarget['mark'],
+  userId: string,
+  parents?: ReadonlyMap<string, string | null>,
+): AllowanceDecision {
+  const target: AllowanceTarget = { ...point, mark: current, writable: true }
+  const active = affiliations.filter((affiliation) => affiliation.enabled)
+  const holders = active.flatMap((affiliation) =>
+    affiliation.roles
+      .filter((role) => role.enabled && role.permissions.includes('mark:assign'))
+      .map((role) => ({ affiliation, role })),
+  )
+  if (holders.length === 0) return { allowed: false, reason: 'permission' }
+
+  let sawScope = false
+  let sawDisabledOrg = false
+  let sawCurrent = false
+  for (const { affiliation, role } of holders) {
+    if (!coversScope(affiliation, target, userId, parents)) continue
+    sawScope = true
+    if (!target.orgEnabled) {
+      sawDisabledOrg = true
+      continue
+    }
+    if (!coversMark(role, current)) continue
+    sawCurrent = true
+    if (coversMark(role, next)) return { allowed: true }
+  }
+  if (!sawScope) return { allowed: false, reason: 'scope' }
+  if (sawDisabledOrg) return { allowed: false, reason: 'disabled-org' }
+  if (!sawCurrent) return { allowed: false, reason: 'mark' }
+  return { allowed: false, reason: 'mark' }
+}
+
+function decideAllowance(
+  affiliations: readonly AllowanceAffiliation[],
+  point: Omit<AllowanceTarget, 'writable'>,
+  permission: PermissionId,
+  userId: string,
+  parents?: ReadonlyMap<string, string | null>,
+): AllowanceDecision {
   const target: AllowanceTarget = {
     ...point,
     writable: permission !== 'point:read' && permission !== 'evidence:read',

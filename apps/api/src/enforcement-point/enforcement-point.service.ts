@@ -6,6 +6,8 @@ import {
   PERMISSIONS,
   type Category,
   type Clearance,
+  type AssignMarkDto,
+  type AssignMarkResult,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
   type DataScope,
@@ -18,6 +20,7 @@ import {
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import {
+  decideMarkAssignment,
   decidePointAllowance,
   type AllowanceAffiliation,
   type AllowanceReason,
@@ -42,29 +45,31 @@ export class EnforcementPointService {
   ) {}
 
   // 创建人只取当前会话。作用域只用请求里点名的那一条归属。
+  // 不写标记或写常规标记只要求 point:create。非常规标记还要同一角色持有 mark:assign。
   async create(userId: string, dto: CreateEnforcementPointDto): Promise<CreateEnforcementPointResult> {
+    const mark = dto.mark ?? { clearance: 'routine', categories: [] }
     const { affiliations, parents } = await this.access(userId)
     const named = affiliations.find((item) => item.id === dto.scopeId)
     const org = named ? await this.repo.organizationOf(dto.orgId) : null
     if (!named || !org) throw new ForbiddenException('不能建立点位')
-    const decision = decidePointAllowance(
-      [named],
-      {
-        orgId: org.id,
-        createdBy: userId,
-        mark: { clearance: 'routine', categories: [] },
-        orgEnabled: org.enabled,
-      },
-      'point:create',
-      userId,
-      parents,
-    )
+    const target = {
+      orgId: org.id,
+      createdBy: userId,
+      mark,
+      orgEnabled: org.enabled,
+    }
+    const decision = decidePointAllowance([named], target, 'point:create', userId, parents)
     if (!decision.allowed) throw new ForbiddenException('不能建立点位')
+    if (!isRoutine(mark)) {
+      const assigned = decidePointAllowance([named], target, 'mark:assign', userId, parents)
+      if (!assigned.allowed) throw new ForbiddenException('不能建立点位')
+    }
     try {
       return await this.repo.create(
         dto.name,
         { lat: dto.lat, lng: dto.lng },
         { organizationId: org.id, createdById: userId },
+        mark,
       )
     } catch (err) {
       if (err instanceof DuplicateEnforcementPointNameError) {
@@ -72,6 +77,46 @@ export class EnforcementPointService {
       }
       throw err
     }
+  }
+
+  /** 下一次标记变更的审计写入失败。用尽后恢复。 */
+  failNextMarkAudit(): void {
+    this.repo.failNextMarkAudit()
+  }
+
+  /** 只改这一条点位的标记。范围或标记不通过时对外与记录不存在相同。 */
+  async assignMark(userId: string, id: number, dto: AssignMarkDto): Promise<AssignMarkResult> {
+    const { affiliations, parents } = await this.access(userId)
+    const named = affiliations.find((item) => item.id === dto.scopeId)
+    if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
+    const row = await this.repo.findById(id)
+    if (!row) throw new NotFoundException('执法点位不存在')
+    const current = toMark(row.clearance, row.categories)
+    const decision = decideMarkAssignment(
+      [named],
+      { orgId: row.organizationId, createdBy: row.createdById, orgEnabled: row.organizationEnabled },
+      current,
+      dto.mark,
+      userId,
+      parents,
+    )
+    if (!decision.allowed) {
+      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      await this.recordHidden(userId, id, decision.reason)
+      throw new NotFoundException('执法点位不存在')
+    }
+    const actor = await this.repo.actorOf(userId)
+    if (!actor) throw new NotFoundException('执法点位不存在')
+    this.repo.failNextMarkAuditIf(this.auditFailure.failNext())
+    await this.repo.assignMark({
+      pointId: id,
+      before: current,
+      after: dto.mark,
+      occurredAt: new Date(this.clock.now()),
+      actorLogin: actor.loginName,
+      actorDisplay: actor.displayName,
+    })
+    return { id, mark: dto.mark }
   }
 
   async nearby(userId: string, q: NearbyQueryDto): Promise<NearbyResult> {
@@ -219,6 +264,10 @@ function toMark(clearance: string, categories: readonly string[]): SecurityMark 
     throw new Error('点位安全标记无法识别')
   }
   return { clearance, categories: [...categories] }
+}
+
+function isRoutine(mark: SecurityMark): boolean {
+  return mark.clearance === 'routine' && mark.categories.length === 0
 }
 
 function isDataScope(value: string): value is DataScope {

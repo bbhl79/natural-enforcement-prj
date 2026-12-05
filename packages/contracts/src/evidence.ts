@@ -8,13 +8,16 @@
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
 import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
-import { PointScopeKindSchema } from './enforcement-point.js'
+import { AssignMarkResultSchema, AssignMarkSchema, PointScopeKindSchema, SecurityMarkSchema } from './enforcement-point.js'
 
 export const EVIDENCE_ROUTES = {
   base: '/evidence',
   detail: '/evidence/:id',
   content: '/evidence/:id/content',
+  mark: '/evidence/:id/mark',
 } as const
+
+export const MARK_HEADER = 'x-mark'
 
 export const ORIGINAL_NAME_HEADER = 'x-original-name'
 export const POINT_ID_HEADER = 'x-point-id'
@@ -162,7 +165,7 @@ export const OriginalNameHeaderSchema = z
 /** 关联点位 id：header 一律以字符串到达；运行时再解析为 int 并校验存在性 */
 export const PointIdHeaderSchema = z.string().regex(/^[1-9][0-9]{0,9}$/, '点位 id 必须是正整数')
 
-/** 创建证据的作用域与所属组织。取值与点位 JSON 相同，阶段 2 只有组织归属。 */
+/** 创建证据的作用域与所属组织。取值与点位 JSON 相同。省略标记即常规。 */
 export const EvidenceUploadHeadersSchema = z
   .object({
     [ORIGINAL_NAME_HEADER]: OriginalNameHeaderSchema,
@@ -170,8 +173,22 @@ export const EvidenceUploadHeadersSchema = z
     [SCOPE_KIND_HEADER]: PointScopeKindSchema,
     [SCOPE_ID_HEADER]: z.string().min(1),
     [ORG_ID_HEADER]: z.string().min(1),
+    [MARK_HEADER]: z.string().min(1).optional(),
   })
   .strict()
+
+/** 请求头里的标记是 JSON 文本。缺省或无法解析都不是一份合法标记。 */
+export function parseMarkHeader(raw: string | undefined): z.infer<typeof SecurityMarkSchema> | undefined {
+  if (raw === undefined || raw.length === 0) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  const mark = SecurityMarkSchema.safeParse(parsed)
+  return mark.success ? mark.data : undefined
+}
 
 export const EvidenceIdParamsSchema = z.object({ id: z.string() }).strict()
 
@@ -202,6 +219,7 @@ export const EvidenceRecordDtoSchema = z
     status: EvidenceStatusSchema,
     error: z.string().nullable(),
     createdAt: z.string(),
+    mark: SecurityMarkSchema,
     // 同源下载路径（契约内即相对路径；浏览器拿不到内部存储地址）
     contentPath: z.string().regex(/^\/evidence\/[^/]+\/content$/),
   })
@@ -249,6 +267,20 @@ export const EVIDENCE_ENDPOINTS: readonly ApiContractEndpoint[] = [
       403: HttpErrorSchema,
       404: HttpErrorSchema,
       503: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: EVIDENCE_ROUTES.mark,
+    bearer: true,
+    pathParams: EvidenceIdParamsSchema,
+    requestBody: AssignMarkSchema,
+    responses: {
+      200: AssignMarkResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+      404: HttpErrorSchema,
     },
   },
 ] as const

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   Post,
@@ -20,6 +21,8 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 import {
+  AssignMarkResultSchema,
+  AssignMarkSchema,
   ConflictErrorSchema,
   CreateEnforcementPointResultSchema,
   CreateEnforcementPointSchema,
@@ -31,6 +34,8 @@ import {
   ValidationErrorSchema,
 } from '@ne/contracts'
 import type {
+  AssignMarkDto,
+  AssignMarkResult,
   CreateEnforcementPointDto,
   CreateEnforcementPointResult,
   EnforcementPointDto,
@@ -96,6 +101,30 @@ export class EnforcementPointController {
     @Query({ schema: NearbyQuerySchema, pipes: [zodPipe] }) q: NearbyQueryDto,
   ): Promise<NearbyResult> {
     return this.svc.nearby(userId(req), q)
+  }
+
+  @Post(':id/mark')
+  @HttpCode(200)
+  @ApiContractResponse({
+    status: 200,
+    description: '点位标记已更换',
+    schema: AssignMarkResultSchema,
+  })
+  @ApiBadRequestResponse({
+    description: '改标记正文不合契约',
+    standardSchema: ValidationErrorSchema,
+  })
+  @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
+  @ApiForbiddenResponse({ description: '没有这个权限', standardSchema: HttpErrorSchema })
+  @ApiNotFoundResponse({ description: '执法点位不存在', standardSchema: HttpErrorSchema })
+  async assignMark(
+    @Req() req: PointRequest,
+    @Param('id') raw: string,
+    @Body({ schema: AssignMarkSchema, pipes: [zodPipe] }) dto: AssignMarkDto,
+  ): Promise<AssignMarkResult> {
+    const id = pointId(raw)
+    if (id === null) throw new NotFoundException('执法点位不存在')
+    return this.svc.assignMark(userId(req), id, dto)
   }
 
   @Get(':id')

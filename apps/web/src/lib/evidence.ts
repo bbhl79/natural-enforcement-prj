@@ -8,8 +8,10 @@ import {
   ORG_ID_HEADER,
   ORIGINAL_NAME_HEADER,
   POINT_ID_HEADER,
+  MARK_HEADER,
   SCOPE_ID_HEADER,
   SCOPE_KIND_HEADER,
+  type SecurityMark,
 } from '@ne/contracts'
 
 export interface EvidenceUploadInput {
@@ -19,6 +21,7 @@ export interface EvidenceUploadInput {
   readonly scopeKind?: string
   readonly scopeId?: string
   readonly orgId?: string
+  readonly mark?: SecurityMark
 }
 
 export interface EvidenceUploadRequest {
@@ -37,6 +40,7 @@ export function buildEvidenceUploadRequest(input: EvidenceUploadInput): Evidence
   if (input.scopeKind) headers[SCOPE_KIND_HEADER] = input.scopeKind
   if (input.scopeId) headers[SCOPE_ID_HEADER] = input.scopeId
   if (input.orgId) headers[ORG_ID_HEADER] = input.orgId
+  if (input.mark) headers[MARK_HEADER] = JSON.stringify(input.mark)
   return {
     url: EVIDENCE_ROUTES.base,
     method: 'POST',

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import type { EvidenceStatus } from '@ne/contracts'
+import type { EvidenceStatus, SecurityMark } from '@ne/contracts'
 import { PrismaService } from '../prisma/prisma.service.js'
 
 export interface CreateEvidenceRecordInput {
@@ -11,6 +11,7 @@ export interface CreateEvidenceRecordInput {
   readonly objectKey: string
   readonly originalName: string
   readonly contentType: string
+  readonly mark?: SecurityMark
 }
 
 export type EvidenceRecordRow = {
@@ -44,7 +45,19 @@ function toRow(row: RawEvidenceRecord): EvidenceRecordRow {
 
 @Injectable()
 export class EvidenceRepo {
+  private markAuditShouldFail = false
+
   constructor(private readonly db: PrismaService) {}
+
+  /** 下一次标记变更的审计写入失败。用尽后恢复。测试经本仓库调用，不挂 HTTP。 */
+  failNextMarkAudit(): void {
+    this.markAuditShouldFail = true
+  }
+
+  /** 注入的审计桩已经决定这次要失败时才记下。没失败不清除测试已经记下的那一次。 */
+  failNextMarkAuditIf(shouldFail: boolean): void {
+    if (shouldFail) this.markAuditShouldFail = true
+  }
 
   async pointExists(id: number): Promise<boolean> {
     const point = await this.db.enforcementPoint.findUnique({
@@ -62,8 +75,8 @@ export class EvidenceRepo {
           pointId: input.pointId,
           organizationId: input.organizationId,
           createdById: input.createdById,
-          clearance: 'routine',
-          categories: [],
+          clearance: input.mark?.clearance ?? 'routine',
+          categories: [...(input.mark?.categories ?? [])],
           bucket: input.bucket,
           objectKey: input.objectKey,
           originalName: input.originalName,
@@ -83,6 +96,52 @@ export class EvidenceRepo {
     await this.db.evidenceRecord.update({
       where: { id },
       data: { status: 'ready', bytes, sha256, error: null },
+    })
+  }
+
+  /** 标记与审计同一事务。审计写不进去时这一笔回滚，标记保持原样。 */
+  async assignMark(input: {
+    evidenceId: string
+    before: SecurityMark
+    after: SecurityMark
+    occurredAt: Date
+    actorLogin: string
+    actorDisplay: string
+  }): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      if (this.markAuditShouldFail) {
+        this.markAuditShouldFail = false
+        throw new Error('审计写入失败')
+      }
+      const current = await tx.evidenceRecord.findUnique({
+        where: { id: input.evidenceId },
+        select: { clearance: true, categories: true },
+      })
+      const unchanged =
+        current?.clearance === input.before.clearance &&
+        current.categories.length === input.before.categories.length &&
+        current.categories.every((category, index) => category === input.before.categories[index])
+      if (!unchanged) throw new Error('证据标记已变化')
+      await tx.evidenceRecord.update({
+        where: { id: input.evidenceId },
+        data: { clearance: input.after.clearance, categories: [...input.after.categories] },
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: input.occurredAt,
+          eventType: 'evidence.mark-assigned',
+          success: true,
+          actorLogin: input.actorLogin,
+          actorDisplay: input.actorDisplay,
+          beforeSnapshot: {
+            mark: { clearance: input.before.clearance, categories: [...input.before.categories] },
+          },
+          afterSnapshot: {
+            mark: { clearance: input.after.clearance, categories: [...input.after.categories] },
+            evidenceId: input.evidenceId,
+          },
+        },
+      })
     })
   }
 

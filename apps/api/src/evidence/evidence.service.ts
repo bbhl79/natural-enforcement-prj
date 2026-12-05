@@ -17,15 +17,19 @@ import {
   decodeOriginalName,
   EVIDENCE_CONTENT_TYPE,
   EvidenceUploadHeadersSchema,
+  MARK_HEADER,
   evidenceContentPath,
   MAX_EVIDENCE_BYTES,
   ORG_ID_HEADER,
   ORIGINAL_NAME_HEADER,
+  parseMarkHeader,
   PERMISSIONS,
   POINT_ID_HEADER,
   PointIdHeaderSchema,
   SCOPE_ID_HEADER,
   SCOPE_KIND_HEADER,
+  type AssignMarkDto,
+  type AssignMarkResult,
   type Category,
   type Clearance,
   type DataScope,
@@ -36,6 +40,7 @@ import {
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import {
+  decideMarkAssignment,
   decidePointAllowance,
   type AllowanceAffiliation,
   type AllowanceReason,
@@ -57,6 +62,7 @@ interface UploadInput {
   readonly scopeKind: string | undefined
   readonly scopeId: string | undefined
   readonly orgId: string | undefined
+  readonly mark: string | undefined
   readonly contentType: string | undefined
   readonly body: unknown
 }
@@ -97,14 +103,13 @@ export class EvidenceService {
       ])
     }
 
-    const scope = EvidenceUploadHeadersSchema.pick({
-      [SCOPE_KIND_HEADER]: true,
-      [SCOPE_ID_HEADER]: true,
-      [ORG_ID_HEADER]: true,
-    }).safeParse({
+    const scope = EvidenceUploadHeadersSchema.safeParse({
+      [ORIGINAL_NAME_HEADER]: encodeURIComponent(name.name),
+      ...(input.pointId === undefined ? {} : { [POINT_ID_HEADER]: input.pointId }),
       [SCOPE_KIND_HEADER]: input.scopeKind,
       [SCOPE_ID_HEADER]: input.scopeId,
       [ORG_ID_HEADER]: input.orgId,
+      ...(input.mark === undefined ? {} : { [MARK_HEADER]: input.mark }),
     })
     if (!scope.success) {
       throw validationError('作用域或所属组织不合契约', scope.error.issues.map((issue) => ({
@@ -113,7 +118,13 @@ export class EvidenceService {
         message: issue.message,
       })))
     }
-    const placement = await this.place(userId, scope.data[SCOPE_ID_HEADER], scope.data[ORG_ID_HEADER])
+    const mark = input.mark === undefined ? routineMark() : parseMarkHeader(input.mark)
+    if (!mark) {
+      throw validationError('安全标记不合契约', [
+        { path: MARK_HEADER, code: 'invalid_mark', message: '安全标记不合契约' },
+      ])
+    }
+    const placement = await this.place(userId, scope.data[SCOPE_ID_HEADER], scope.data[ORG_ID_HEADER], mark)
 
     let pointId: number | null = null
     if (input.pointId !== undefined) {
@@ -161,6 +172,7 @@ export class EvidenceService {
         pointId,
         organizationId: placement.organizationId,
         createdById: userId,
+        mark,
         bucket: this.storage.bucket,
         objectKey,
         originalName: name.name,
@@ -232,11 +244,12 @@ export class EvidenceService {
     return row
   }
 
-  /** 所属组织必须是这条归属碰得到的启用常设组织。标记保持常规。 */
+  /** 所属组织必须是这条归属碰得到的启用常设组织。非常规标记还要同一角色持有 mark:assign。 */
   private async place(
     userId: string,
     scopeId: string,
     orgId: string,
+    mark: SecurityMark,
   ): Promise<{
     organizationId: string
     affiliation: AllowanceAffiliation
@@ -246,20 +259,60 @@ export class EvidenceService {
     const named = affiliations.find((item) => item.id === scopeId)
     const org = named ? await this.points.organizationOf(orgId) : null
     if (!named || !org) throw new ForbiddenException('不能建立证据')
-    const decision = decidePointAllowance(
+    const target = {
+      orgId: org.id,
+      createdBy: userId,
+      mark,
+      orgEnabled: org.enabled,
+    }
+    const decision = decidePointAllowance([named], target, 'evidence:create', userId, parents)
+    if (!decision.allowed) throw new ForbiddenException('不能建立证据')
+    if (!isRoutine(mark)) {
+      const assigned = decidePointAllowance([named], target, 'mark:assign', userId, parents)
+      if (!assigned.allowed) throw new ForbiddenException('不能建立证据')
+    }
+    return { organizationId: org.id, affiliation: named, parents }
+  }
+
+  /** 下一次标记变更的审计写入失败。用尽后恢复。 */
+  failNextMarkAudit(): void {
+    this.repo.failNextMarkAudit()
+  }
+
+  /** 只改这一条证据的标记。范围或标记不通过时对外与记录不存在相同。 */
+  async assignMark(userId: string, id: string, dto: AssignMarkDto): Promise<AssignMarkResult> {
+    const { affiliations, parents } = await this.access(userId)
+    const named = affiliations.find((item) => item.id === dto.scopeId)
+    if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
+    const row = await this.repo.findById(id)
+    if (!row) throw new NotFoundException('证据记录不存在')
+    const org = await this.points.organizationOf(row.organizationId)
+    const current = toMark(row.clearance, row.categories)
+    const decision = decideMarkAssignment(
       [named],
-      {
-        orgId: org.id,
-        createdBy: userId,
-        mark: { clearance: 'routine', categories: [] },
-        orgEnabled: org.enabled,
-      },
-      'evidence:create',
+      { orgId: row.organizationId, createdBy: row.createdById, orgEnabled: org?.enabled ?? false },
+      current,
+      dto.mark,
       userId,
       parents,
     )
-    if (!decision.allowed) throw new ForbiddenException('不能建立证据')
-    return { organizationId: org.id, affiliation: named, parents }
+    if (!decision.allowed) {
+      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      await this.recordHiddenEvidence(userId, id, decision.reason)
+      throw new NotFoundException('证据记录不存在')
+    }
+    const actor = await this.points.actorOf(userId)
+    if (!actor) throw new NotFoundException('证据记录不存在')
+    this.repo.failNextMarkAuditIf(this.auditFailure.failNext())
+    await this.repo.assignMark({
+      evidenceId: id,
+      before: current,
+      after: dto.mark,
+      occurredAt: new Date(this.clock.now()),
+      actorLogin: actor.loginName,
+      actorDisplay: actor.displayName,
+    })
+    return { id, mark: dto.mark }
   }
 
   /** 挂接不另设权限点：同一条归属还要按 point:read 碰得到目标点位。 */
@@ -401,6 +454,14 @@ function isCategory(value: string): value is Category {
   return (CATEGORIES as readonly string[]).includes(value)
 }
 
+function routineMark(): SecurityMark {
+  return { clearance: 'routine', categories: [] }
+}
+
+function isRoutine(mark: SecurityMark): boolean {
+  return mark.clearance === 'routine' && mark.categories.length === 0
+}
+
 function toMark(clearance: string, categories: readonly string[]): SecurityMark {
   if (!isClearance(clearance) || !categories.every(isCategory)) {
     throw new Error('点位安全标记无法识别')
@@ -434,6 +495,7 @@ function toDto(row: EvidenceRecordRow): EvidenceRecordDto {
     status: row.status,
     error: row.error,
     createdAt: row.createdAt.toISOString(),
+    mark: toMark(row.clearance, row.categories),
     contentPath: evidenceContentPath(row.id),
   }
 }

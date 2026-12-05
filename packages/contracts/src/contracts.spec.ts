@@ -12,6 +12,8 @@ import {
 } from './enforcement-point.js'
 import { ValidationErrorSchema } from './http-errors.js'
 import { API_CONTRACT_ENDPOINTS } from './api-registry.js'
+import { PERMISSIONS } from './permissions.js'
+import { SecurityMarkSchema } from './enforcement-point.js'
 
 function legalPoint(name: string) {
   return CreateEnforcementPointSchema.safeParse({
@@ -193,6 +195,7 @@ describe('ValidationErrorSchema 与手写端点清单', () => {
       `POST ${ENFORCEMENT_POINT_ROUTES.base}`,
       `GET ${ENFORCEMENT_POINT_ROUTES.nearby}`,
       `GET ${ENFORCEMENT_POINT_ROUTES.byId}`,
+      `POST ${ENFORCEMENT_POINT_ROUTES.mark}`,
       `GET ${HEALTH_ROUTES.base}`,
     ])
     const createEp = ENFORCEMENT_POINT_ENDPOINTS.find(
@@ -212,5 +215,59 @@ describe('ValidationErrorSchema 与手写端点清单', () => {
         `GET ${HEALTH_ROUTES.base}`,
       ]),
     )
+  })
+})
+
+describe('改标记契约', () => {
+  it('mark:assign 在业务端，自定义角色可选用', () => {
+    expect(PERMISSIONS.find((item) => item.id === 'mark:assign')).toEqual({
+      id: 'mark:assign',
+      displayName: '改标记',
+      portal: 'business',
+      customRoleAllowed: true,
+    })
+  })
+
+  it('点位改标记是单独的 POST，正文带作用域和目标标记，taskforce 被拒绝', () => {
+    const endpoint = ENFORCEMENT_POINT_ENDPOINTS.find(
+      (item) => item.method === 'post' && item.path === ENFORCEMENT_POINT_ROUTES.mark,
+    )
+    expect(endpoint?.bearer).toBe(true)
+    expect(endpoint?.responses[200]).toBeDefined()
+    expect(endpoint?.responses[403]).toBeDefined()
+    expect(endpoint?.responses[404]).toBeDefined()
+    const body = endpoint?.requestBody
+    if (!body || !('safeParse' in body)) throw new Error('改标记正文不是 JSON schema')
+    expect(
+      body.safeParse({
+        scopeKind: 'orgAffiliation',
+        scopeId: 'aff-1',
+        mark: { clearance: 'restricted', categories: ['clue'] },
+      }).success,
+    ).toBe(true)
+    expect(
+      body.safeParse({
+        scopeKind: 'taskforce',
+        scopeId: 'aff-1',
+        mark: { clearance: 'routine', categories: [] },
+      }).success,
+    ).toBe(false)
+    expect(
+      body.safeParse({
+        scopeKind: 'orgAffiliation',
+        scopeId: 'aff-1',
+        mark: { clearance: 'routine', categories: ['clue'] },
+        name: 'not-an-update',
+      }).success,
+    ).toBe(false)
+  })
+
+  it('常规标记的范畴必须为空，受限和受控可以没有范畴', () => {
+    expect(SecurityMarkSchema.safeParse({ clearance: 'routine', categories: [] }).success).toBe(true)
+    expect(SecurityMarkSchema.safeParse({ clearance: 'routine', categories: ['informant'] }).success).toBe(false)
+    expect(SecurityMarkSchema.safeParse({ clearance: 'controlled', categories: [] }).success).toBe(true)
+    expect(
+      SecurityMarkSchema.safeParse({ clearance: 'restricted', categories: ['clue', 'parcel'] }).success,
+    ).toBe(true)
   })
 })

@@ -19,6 +19,7 @@ import type { CallerScope, EvidenceRecordDto } from '@ne/contracts'
 import { neApi, resolveApiBaseUrl, useUploadEvidenceMutation } from '../api.js'
 import { useAppDispatch } from '../store.js'
 import { formatBytes, shortSha } from '../lib/format.js'
+import { canAssignMark } from '../lib/mark-visibility.js'
 import { accessToken } from '../session/memory.js'
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
@@ -42,7 +43,13 @@ async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<void> {
   URL.revokeObjectURL(href)
 }
 
-export function EvidenceDetails({ record }: { record: EvidenceRecordDto }) {
+export function EvidenceDetails({
+  record,
+  scope,
+}: {
+  record: EvidenceRecordDto
+  scope?: CallerScope
+}) {
   const tag = STATUS_TAG[record.status] ?? { color: 'default', label: record.status }
   return (
     <Descriptions className="mt-4" size="small" bordered column={1}>
@@ -61,6 +68,11 @@ export function EvidenceDetails({ record }: { record: EvidenceRecordDto }) {
       <Descriptions.Item label="sha256（worker 回写）">
         <Typography.Text code>{shortSha(record.sha256)}</Typography.Text>
       </Descriptions.Item>
+      {canAssignMark(scope, record.mark) && (
+        <Descriptions.Item label="标记">
+          <span data-testid="evidence-mark" />
+        </Descriptions.Item>
+      )}
       <Descriptions.Item label="同源下载">
         <Button
           data-testid="evidence-download"
@@ -107,10 +119,13 @@ export default function EvidencePanel({
   useEffect(() => {
     if (!chosen && soleScope) setScopeId(soleScope)
   }, [chosen, soleScope])
+  const markScope = scopes.find((scope) => scope.scopeId === scopeId)
   const selectedScope = evidenceScopes.find((scope) => scope.scopeId === scopeId)
   const orgs = selectedScope?.orgs ?? []
   const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
   const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
+  const canMark = selectedScope?.roles.some((role) => role.permissions.includes('mark:assign')) ?? false
+  const [markClearance, setMarkClearance] = useState<'' | 'routine' | 'restricted' | 'controlled'>('')
   const { message } = AntApp.useApp()
   const dispatch = useAppDispatch()
   const [fileList, setFileList] = useState<UploadFile[]>([])
@@ -166,6 +181,9 @@ export default function EvidencePanel({
         scopeKind: selectedScope?.scopeKind,
         scopeId: scopeId || undefined,
         orgId: orgId || undefined,
+        ...(markClearance !== '' && markClearance !== 'routine'
+          ? { mark: { clearance: markClearance, categories: [] } }
+          : {}),
       }).unwrap()
       setPolling(true)
       setRecordId(started.id)
@@ -208,6 +226,20 @@ export default function EvidencePanel({
               </option>
             ))}
           </select>
+          {canMark && (
+            <select
+              data-testid="evidence-create-mark"
+              value={markClearance}
+              onChange={(event) =>
+                setMarkClearance(event.target.value as '' | 'routine' | 'restricted' | 'controlled')
+              }
+            >
+              <option value="" />
+              <option value="routine">routine</option>
+              <option value="restricted">restricted</option>
+              <option value="controlled">controlled</option>
+            </select>
+          )}
         </form>
       )}
       <Upload.Dragger
@@ -248,7 +280,7 @@ export default function EvidencePanel({
         />
       )}
 
-      {record && <EvidenceDetails record={record} />}
+      {record && <EvidenceDetails record={record} scope={markScope} />}
     </Card>
   )
 }

@@ -20,6 +20,8 @@ export default function NearbyPanel({
   const formId = useId()
   const [form] = Form.useForm<FormValues>()
   const [draft, setDraft] = useState<FormValues>(query)
+  const [scopeId, setScopeId] = useState('')
+  const selected = scopes.find((scope) => scope.scopeId === scopeId)
   const { data, isFetching, error } = useNearbyQuery(query)
 
   return (
@@ -57,11 +59,11 @@ export default function NearbyPanel({
           {isFetching && !data ? <Spin /> : <NearbyMap result={data} />}
         </Card>
         <Card size="small" title={`命中 ${data?.points.length ?? 0} 个点位`} className="w-full lg:w-96">
-          <NearbyTable points={data?.points ?? []} loading={isFetching} />
+          <NearbyTable points={data?.points ?? []} loading={isFetching} scope={selected} />
         </Card>
       </Flex>
 
-      <CreatePointForm scopes={scopes} />
+      <CreatePointForm scopes={scopes} onScopeChange={setScopeId} />
     </Flex>
   )
 }

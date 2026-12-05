@@ -2,7 +2,7 @@
 // 下载成功路径不是指向内容地址的 href。刷新 Cookie 仍只走 Path=/auth，证据地址上不放令牌。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { EvidenceRecordDto } from '@ne/contracts'
+import type { CallerScope, EvidenceRecordDto } from '@ne/contracts'
 import EvidencePanel, { EvidenceDetails } from '../src/components/EvidencePanel.js'
 import { setApiFetch } from '../src/api.js'
 import { WebProviders } from '../src/lib/root.js'
@@ -32,10 +32,42 @@ function record(overrides: Partial<EvidenceRecordDto> = {}): EvidenceRecordDto {
     status: 'ready',
     error: null,
     createdAt: '2026-11-28T00:00:00.000Z',
+    mark: { clearance: 'routine', categories: [] },
     contentPath: `/evidence/${RECORD_ID}/content`,
     ...overrides,
   }
 }
+
+describe('证据标记', () => {
+  const scope = (
+    permissions: CallerScope['roles'][number]['permissions'],
+    clearance: CallerScope['roles'][number]['clearance'],
+  ): CallerScope => ({
+    scopeKind: 'orgAffiliation',
+    scopeId: 'scope-1',
+    dataScope: 'all',
+    roles: [{ id: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
+    orgs: [],
+  })
+
+  it('所选作用域的同一角色持有 mark:assign 且许可盖住当前标记时才出现 evidence-mark', () => {
+    const { rerender } = render(
+      <EvidenceDetails record={record()} scope={scope(['evidence:read', 'mark:assign'], 'routine')} />,
+    )
+    expect(screen.getByTestId('evidence-mark')).toBeInTheDocument()
+
+    rerender(<EvidenceDetails record={record()} scope={scope(['evidence:read'], 'controlled')} />)
+    expect(screen.queryByTestId('evidence-mark')).not.toBeInTheDocument()
+
+    rerender(
+      <EvidenceDetails
+        record={record({ mark: { clearance: 'restricted', categories: ['parcel'] } })}
+        scope={scope(['mark:assign'], 'restricted')}
+      />,
+    )
+    expect(screen.queryByTestId('evidence-mark')).not.toBeInTheDocument()
+  })
+})
 
 describe('EvidenceDetails（同源文件证据展示）', () => {
   it('unicode 文件名原样展示；点击下载带访问令牌取内容字节并由页面保存', async () => {

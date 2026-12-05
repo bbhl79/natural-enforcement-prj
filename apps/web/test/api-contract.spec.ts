@@ -70,6 +70,7 @@ describe('契约 schema 在 web 侧解析', () => {
       status: 'ready',
       error: null,
       createdAt: '2026-11-28T00:00:00.000Z',
+      mark: { clearance: 'routine', categories: [] },
       contentPath: `/evidence/${id}/content`,
     }
     expect(EvidenceRecordDtoSchema.parse(dto)).toEqual(dto)

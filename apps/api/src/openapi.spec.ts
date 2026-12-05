@@ -55,6 +55,18 @@ describe('OpenAPI 契约派生（zod 唯一事实源）', () => {
         scopeKind: { type: 'string', enum: ['orgAffiliation'] },
         scopeId: { type: 'string', minLength: 1 },
         orgId: { type: 'string', minLength: 1 },
+        mark: {
+          type: 'object',
+          properties: {
+            clearance: { type: 'string', enum: ['routine', 'restricted', 'controlled'] },
+            categories: {
+              type: 'array',
+              items: { type: 'string', enum: ['informant', 'clue', 'parcel'] },
+            },
+          },
+          required: ['clearance', 'categories'],
+          additionalProperties: false,
+        },
       },
       required: ['name', 'lat', 'lng', 'scopeKind', 'scopeId', 'orgId'],
       additionalProperties: false,

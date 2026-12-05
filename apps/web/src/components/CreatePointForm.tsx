@@ -3,13 +3,26 @@ import { Button, Card, Form, Input, InputNumber, App as AntApp } from 'antd'
 import type { CallerScope } from '@ne/contracts'
 import { useCreatePointMutation } from '../api.js'
 
-type FormValues = { name: string; lat: number; lng: number; scopeId: string; orgId: string }
+type FormValues = {
+  name: string
+  lat: number
+  lng: number
+  scopeId: string
+  orgId: string
+  markClearance?: '' | 'routine' | 'restricted' | 'controlled'
+}
 
 function only(values: readonly string[]): string {
   return values.length === 1 ? values[0]! : ''
 }
 
-export default function CreatePointForm({ scopes = [] }: { scopes?: readonly CallerScope[] }) {
+export default function CreatePointForm({
+  scopes = [],
+  onScopeChange,
+}: {
+  scopes?: readonly CallerScope[]
+  onScopeChange?: (scopeId: string) => void
+}) {
   const pointScopes = scopes.filter((scope) =>
     scope.roles.some((role) => role.permissions.includes('point:create')),
   )
@@ -25,11 +38,16 @@ export default function CreatePointForm({ scopes = [] }: { scopes?: readonly Cal
   const [chosen, setChosen] = useState(false)
   const soleScope = only(choices.map((scope) => scope.scopeId))
   useEffect(() => {
-    if (!chosen && soleScope) setScopeId(soleScope)
-  }, [chosen, soleScope])
+    if (!chosen && soleScope) {
+      setScopeId(soleScope)
+      onScopeChange?.(soleScope)
+    }
+  }, [chosen, onScopeChange, soleScope])
   const selected = choices.find((scope) => scope.scopeId === scopeId)
+  const canMark = selected?.roles.some((role) => role.permissions.includes('mark:assign')) ?? false
   const orgs = selected?.orgs ?? []
   const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
+  const [markClearance, setMarkClearance] = useState<'' | 'routine' | 'restricted' | 'controlled'>('')
   const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
   if (scopes.length > 0 && pointScopes.length === 0) return null
 
@@ -41,7 +59,19 @@ export default function CreatePointForm({ scopes = [] }: { scopes?: readonly Cal
         layout="inline"
         data-testid="point-create-form"
         onFinish={async (v) => {
-          const r = await createPoint({ ...v, scopeKind: 'orgAffiliation' }).unwrap()
+          const mark =
+            markClearance !== '' && markClearance !== 'routine'
+              ? { clearance: markClearance, categories: [] }
+              : undefined
+          const r = await createPoint({
+            name: v.name,
+            lat: v.lat,
+            lng: v.lng,
+            scopeKind: 'orgAffiliation',
+            scopeId: v.scopeId,
+            orgId: v.orgId,
+            ...(mark ? { mark } : {}),
+          }).unwrap()
           message.success(`已创建点位 #${r.id}（nearby 已自动失效重查）`)
           form.resetFields()
         }}
@@ -65,6 +95,7 @@ export default function CreatePointForm({ scopes = [] }: { scopes?: readonly Cal
                   const next = event.target.value
                   setChosen(true)
                   setScopeId(next)
+                  onScopeChange?.(next)
                   form.setFieldValue('scopeId', next)
                   const nextOrgs = choices.find((scope) => scope.scopeId === next)?.orgs ?? []
                   const nextOrg = orgByScope[next] ?? only(nextOrgs.map((org) => org.orgId))
@@ -97,6 +128,22 @@ export default function CreatePointForm({ scopes = [] }: { scopes?: readonly Cal
                 ))}
               </select>
             </Form.Item>
+            {canMark && (
+              <Form.Item>
+                <select
+                  data-testid="point-create-mark"
+                  value={markClearance}
+                  onChange={(event) =>
+                    setMarkClearance(event.target.value as '' | 'routine' | 'restricted' | 'controlled')
+                  }
+                >
+                  <option value="" />
+                  <option value="routine">routine</option>
+                  <option value="restricted">restricted</option>
+                  <option value="controlled">controlled</option>
+                </select>
+              </Form.Item>
+            )}
           </>
         )}
         <Form.Item name="scopeId" hidden initialValue={scopeId}>
