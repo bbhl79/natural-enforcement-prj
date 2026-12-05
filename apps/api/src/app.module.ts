@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module.js'
 import type { AuditFailure } from './auth/audit-failure.js'
 import type { Clock } from './auth/clock.js'
 import { EvidenceModule } from './evidence/evidence.module.js'
+import { OrganizationModule } from './organization/organization.module.js'
 // @gen:module-import
 
 @Module({
@@ -13,6 +14,7 @@ import { EvidenceModule } from './evidence/evidence.module.js'
     PrismaModule,
     EnforcementPointModule,
     EvidenceModule,
+    OrganizationModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],
