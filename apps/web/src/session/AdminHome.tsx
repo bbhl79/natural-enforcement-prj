@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
+import { AuditScreen } from './AuditScreen.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
 import { AdminUserScreen } from './AdminUserScreen.js'
@@ -66,7 +67,8 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
         />
       ) : null}
       {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
-      {menu && allowed && menu.screenTestId !== 'org-tree' && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' ? (
+      {menu && allowed && menu.screenTestId === 'audit-board' ? <AuditScreen fetchImpl={fetchImpl} /> : null}
+      {menu && allowed && menu.screenTestId !== 'org-tree' && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' && menu.screenTestId !== 'audit-board' ? (
         <div data-testid={menu.screenTestId} />
       ) : null}
     </>

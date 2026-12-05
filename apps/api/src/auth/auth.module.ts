@@ -1,5 +1,6 @@
 import { Global, Module, RequestMethod, type DynamicModule, type MiddlewareConsumer, type NestModule } from '@nestjs/common'
 import { AUDIT_FAILURE, NoAuditFailure, type AuditFailure } from './audit-failure.js'
+import { AuditModule } from './audit.controller.js'
 import { AuthController } from './auth.controller.js'
 import { CLOCK, SystemClock, type Clock } from './clock.js'
 import { ENTRY_MODE } from './entry-mode.js'
@@ -34,6 +35,7 @@ class OriginCheckModule implements NestModule {
 @Global()
 @Module({
   controllers: [AuthController],
+  imports: [AuditModule],
   providers: [
     LoginService,
     SessionService,
@@ -64,7 +66,7 @@ export class AuthModule {
   ): DynamicModule {
     return {
       module: AuthModule,
-      imports: [OriginCheckModule.forRoot(options.allowedOrigins)],
+      imports: [OriginCheckModule.forRoot(options.allowedOrigins), AuditModule],
       providers: [
         {
           provide: ENTRY_MODE,
