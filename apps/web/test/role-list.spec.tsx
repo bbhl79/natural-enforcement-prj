@@ -1,0 +1,119 @@
+// 角色屏幕（#173，规格 §22）。只替换 role-list。预置角色没有动作。
+// 收到 STEP_UP_REQUIRED 时停在本屏。
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { WebProviders } from '../src/lib/root.js'
+import { createAppStore } from '../src/store.js'
+import { BusinessApp } from '../src/session/BusinessApp.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  window.history.replaceState(null, '', '/')
+})
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+const ROLES = {
+  roles: [
+    {
+      code: 'secadmin',
+      displayName: '安全管理员',
+      enabled: true,
+      permissions: ['role:manage'],
+      clearance: 'routine',
+      categories: [],
+      preset: true,
+    },
+    {
+      code: 'field-view',
+      displayName: '一线查看',
+      enabled: true,
+      permissions: ['business:enter', 'point:read'],
+      clearance: 'restricted',
+      categories: ['clue'],
+      preset: false,
+    },
+  ],
+}
+
+function roleFetch(): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (path === '/auth/me') {
+      return json({
+        loginName: 'from-session',
+        displayName: '安全管理员',
+        portal: 'admin',
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        permissions: ['admin:enter', 'role:manage'],
+      })
+    }
+    if (path === '/auth/scopes') {
+      return json({
+        scopes: [
+          {
+            scopeKind: 'orgAffiliation',
+            scopeId: 'aff-sec',
+            dataScope: 'all',
+            roles: [
+              {
+                id: 'role-sec',
+                code: 'secadmin',
+                permissions: ['admin:enter', 'role:manage'],
+                clearance: 'routine',
+                categories: [],
+              },
+            ],
+            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+          },
+        ],
+      })
+    }
+    if (path === '/api/admin/roles' && request.method === 'GET') return json(ROLES)
+    if (path === '/api/admin/roles/field-view/disable') {
+      return json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403)
+    }
+    if (path === '/health') return json({ status: 'ok', uptime: 1 })
+    return json({})
+  }
+}
+
+describe('角色屏幕', () => {
+  it('列出标识、中文名、启用、权限点和主体许可；预置行没有动作；窗口未开时停在本屏', async () => {
+    rememberAccessToken('access-sec')
+    window.history.replaceState(null, '', '/admin/roles')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp fetchImpl={roleFetch()} />
+      </WebProviders>,
+    )
+    expect(await screen.findByTestId('role-list')).toBeInTheDocument()
+    expect(screen.getByTestId('role-create')).toHaveAccessibleName('建立')
+    expect(screen.getByTestId('role-code-field-view')).toHaveTextContent('field-view')
+    expect(screen.getByTestId('role-name-field-view')).toHaveTextContent('一线查看')
+    expect(screen.getByTestId('role-enabled-field-view')).toHaveTextContent('启用')
+    expect(screen.getByTestId('role-permissions-field-view')).toHaveTextContent('business:enter point:read')
+    expect(screen.getByTestId('role-clearance-field-view')).toHaveTextContent('restricted clue')
+    const preset = within(screen.getByTestId('role-row-secadmin'))
+    expect(preset.queryByTestId('role-edit')).not.toBeInTheDocument()
+    expect(preset.queryByTestId('role-disable')).not.toBeInTheDocument()
+    expect(preset.queryByTestId('role-enable')).not.toBeInTheDocument()
+    const custom = within(screen.getByTestId('role-row-field-view'))
+    expect(custom.getByTestId('role-edit')).toHaveAccessibleName('修改')
+    expect(custom.getByTestId('role-disable')).toHaveAccessibleName('停用')
+    fireEvent.click(custom.getByTestId('role-disable'))
+    expect(await screen.findByTestId('role-step-up-required')).toBeInTheDocument()
+    expect(screen.getByTestId('role-list')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/roles')
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
