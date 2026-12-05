@@ -349,6 +349,7 @@ export class AdminUserService {
 
   private async requireRead(authorization: string | undefined): Promise<void> {
     const session = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     const allowed = session.permissions.includes('user:manage') || session.permissions.includes('user:read')
     if (!allowed) throw new ForbiddenException('没有这个权限')
   }
@@ -357,6 +358,7 @@ export class AdminUserService {
     authorization: string | undefined,
   ): Promise<{ id: string; loginName: string; displayName: string }> {
     const session = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     if (!session.permissions.includes('user:manage')) throw new ForbiddenException('没有这个权限')
     const actor = await this.db.user.findUniqueOrThrow({
       where: { id: session.userId },

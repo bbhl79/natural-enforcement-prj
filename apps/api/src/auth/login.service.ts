@@ -36,7 +36,6 @@ import { createTotpSecretCipher, type TotpSecretCipher } from '../identity/totp-
 import { PrismaService } from '../prisma/prisma.service.js'
 import {
   ACCESS_TTL_MS,
-  ADMIN_ACCESS_TTL_MS,
   accessIssuer,
   authRunId,
   jwtIssuerName,
@@ -226,7 +225,7 @@ export class LoginService {
     }
     const aged = await this.applyPasswordAge(qualified)
     if (aged.mustChangePassword) {
-      await this.db.stepCredential.delete({ where: { id: credential.id } })
+      await this.invalidateStep(credential.id)
       return { body: await this.issueStep(aged, portal, 'changePassword'), refresh: null }
     }
     await this.failures.clear(qualified.loginName)
@@ -439,22 +438,46 @@ export class LoginService {
     if (!evaluation.ok) throw new PasswordRejected()
     const now = this.clock.now()
     const passwordHash = await this.hasher.hash(input.password)
-    await this.db.$transaction(async (tx) => {
-      await tx.user.update({
+    const generation = await this.db.$transaction(async (tx) => {
+      if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      const changed = await tx.user.update({
         where: { id: user.id },
         data: {
           passwordHash,
           mustChangePassword: false,
           passwordChangedAt: new Date(now),
           passwordMeetsAdminTier: evaluation.meetsAdminTier,
+          generation: { increment: 1 },
         },
+        select: { generation: true, loginName: true, displayName: true },
       })
       await this.rememberHash(tx, user.id, user.passwordHash, new Date(now - 1))
       await tx.passwordHistory.create({
         data: { userId: user.id, passwordHash, createdAt: new Date(now) },
       })
+      await tx.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date(now), generation: changed.generation },
+      })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: new Date(now),
+          eventType: 'password.changed',
+          success: true,
+          actorLogin: changed.loginName,
+          actorDisplay: changed.displayName,
+          targetLogin: changed.loginName,
+          targetDisplay: changed.displayName,
+          afterSnapshot: {
+            passwordChanged: true,
+            sessionsEnded: true,
+            generation: changed.generation,
+          },
+        },
+      })
+      return changed.generation
     })
-    await endSessionsForPasswordReset(this.db, user.id, now, { mustChangePassword: false })
+    await this.sessions.publishGeneration(user.id, generation)
     return {}
   }
 
@@ -773,7 +796,7 @@ export class LoginService {
         ver: generation,
         run,
         portal,
-        expMs: Math.min(now + (portal === 'admin' ? ADMIN_ACCESS_TTL_MS : ACCESS_TTL_MS), now + idle, now + absolute),
+        expMs: Math.min(now + ACCESS_TTL_MS, now + idle, now + absolute),
       },
       now,
     )

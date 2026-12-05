@@ -15,6 +15,7 @@ export class TaskforceGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<TaskforceRequest>()
     const session = await this.sessions.openAdmin(request.headers.authorization)
+    await this.sessions.touchActivity(request.headers.authorization)
     if (!session.permissions.includes('taskforce:manage')) {
       throw new ForbiddenException('没有这个权限')
     }

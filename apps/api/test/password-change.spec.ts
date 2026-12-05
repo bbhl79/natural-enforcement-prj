@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { Redis } from 'ioredis'
 import { createApp } from '../src/bootstrap.js'
+import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { MutableClock } from '../src/auth/clock.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
@@ -281,6 +282,97 @@ describe('POST /auth/password 自愿改密', () => {
 
     const next = await businessSession({ loginName: user.loginName, password: NEXT_PASSWORD })
     expect(next.accessToken.length).toBeGreaterThan(0)
+  })
+
+  it('审计写不进去时新口令不生效，会话仍然有效', async () => {
+    const started = new Date()
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser({ mustChangePassword: false }, app)
+      const login = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+      })
+      expect(login.status).toBe(200)
+      audit.arm(1)
+      const accessToken = ((await login.json()) as { accessToken?: string }).accessToken
+      expect(typeof accessToken).toBe('string')
+      const before = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { passwordHash: true, generation: true },
+      })
+
+      const changed = await fetch(`${baseUrl}/auth/password`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ currentPassword: user.password, password: NEXT_PASSWORD }),
+      })
+      expect(changed.status).not.toBe(200)
+
+      const stored = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { passwordHash: true, generation: true, mustChangePassword: true },
+      })
+      expect(stored.passwordHash).toBe(before.passwordHash)
+      expect(stored.generation).toBe(before.generation)
+      expect(stored.mustChangePassword).toBe(false)
+      const session = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: user.id },
+        select: { revokedAt: true },
+      })
+      expect(session.revokedAt).toBeNull()
+      const me = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${accessToken}` },
+      })
+      expect(me.status).toBe(200)
+      const again = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: user.loginName, password: NEXT_PASSWORD, portal: 'business' }),
+      })
+      expect(again.status).toBe(401)
+      const audits = await app.get(PrismaService).auditRecord.findMany({
+        where: { actorLogin: user.loginName, occurredAt: { gte: started } },
+        orderBy: { occurredAt: 'asc' },
+      })
+      expect(audits.map((row) => row.eventType)).toEqual(['login.succeeded', 'login.failed'])
+      expect(audits.some((row) => row.eventType === 'password.changed')).toBe(false)
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('改密成功时只写下一条审计，记下口令已换且会话已结束，快照不含口令', async () => {
+    const started = new Date()
+    const user = await temporaryUser({ mustChangePassword: false })
+    const session = await businessSession(user)
+    const changed = await fetch(`${ctx.baseUrl}/auth/password`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${session.accessToken}`,
+      },
+      body: JSON.stringify({ currentPassword: user.password, password: NEXT_PASSWORD }),
+    })
+    expect(changed.status).toBe(200)
+
+    const audits = await ctx.app!.get(PrismaService).auditRecord.findMany({
+      where: { actorLogin: user.loginName, occurredAt: { gte: started }, eventType: { not: 'login.succeeded' } },
+    })
+    expect(audits).toHaveLength(1)
+    const snapshot = JSON.stringify(audits[0])
+    expect(snapshot).toContain('passwordChanged')
+    expect(snapshot).toContain('sessionsEnded')
+    expect(snapshot).not.toContain(NEXT_PASSWORD)
+    expect(snapshot).not.toContain(user.password)
+    expect(snapshot).not.toContain('passwordHash')
   })
 })
 

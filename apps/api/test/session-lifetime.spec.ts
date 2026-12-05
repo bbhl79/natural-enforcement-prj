@@ -204,6 +204,58 @@ describe('POST /auth/refresh 只认刷新 Cookie', () => {
       await app.close()
     }
   })
+
+  it('管理会话签发的访问令牌也是 5 分钟，空闲封顶早于五分钟时 exp 取空闲', async () => {
+    const issuedAt = 1_700_000_450_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const admin = await temporaryAdmin(app)
+      const login = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: admin.loginName, password: admin.password, portal: 'admin' }),
+      })
+      expect(login.status).toBe(200)
+      const step = (await login.json()) as { stepToken?: string }
+      const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, totp: totpCode(admin.secret, totpStep(issuedAt)) }),
+      })
+      expect(submitted.status).toBe(200)
+      const body = (await submitted.json()) as { accessToken: string }
+      const adminRefresh = refreshValue(submitted)
+      expect(decodeJwt(body.accessToken).exp).toBe(Math.floor((issuedAt + ACCESS_TTL_MS) / 1000))
+
+      const idleLeftMs = 2 * 60 * 1000
+      const row = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: admin.id, portal: 'admin' },
+        select: { id: true },
+      })
+      await app.get(PrismaService).session.update({
+        where: { id: row.id },
+        data: { idleExpiresAt: new Date(issuedAt + idleLeftMs) },
+      })
+      const refreshed = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `ne_refresh=${adminRefresh}`,
+        },
+        body: JSON.stringify({ portal: 'admin' }),
+      })
+      expect(refreshed.status).toBe(200)
+      const cappedToken = ((await refreshed.json()) as { accessToken: string }).accessToken
+      expect(decodeJwt(cappedToken).exp).toBe(Math.floor((issuedAt + idleLeftMs) / 1000))
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
 
 describe('POST /auth/logout-all', () => {
@@ -266,7 +318,7 @@ describe('POST /auth/logout-all', () => {
     }
   })
 
-  it('退出全部的事务提交失败时，世代号和会话都保持原样', async () => {
+  it('退出全部的审计写失败时会话仍然结束，世代号在提交之后写入 Redis', async () => {
     const app = await createApp({ logger: false })
     const failing = await createApp({ logger: false, auditFailure: { times: 1 } })
     const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
@@ -297,22 +349,73 @@ describe('POST /auth/logout-all', () => {
         method: 'POST',
         headers: { authorization: `Bearer ${session.accessToken}` },
       })
-      expect(failed.status).not.toBe(200)
+      expect(failed.status).toBe(200)
       const after = await app.get(PrismaService).user.findUniqueOrThrow({
         where: { id: user.id },
         select: { generation: true },
       })
-      expect(after.generation).toBe(before.generation)
+      expect(after.generation).toBe(before.generation + 1)
       const row = await app.get(PrismaService).session.findFirstOrThrow({
         where: { userId: user.id },
         select: { revokedAt: true },
       })
-      expect(row.revokedAt).toBeNull()
-      expect(await redis.get(key)).toBe(String(before.generation))
+      expect(row.revokedAt).not.toBeNull()
+      expect(await redis.get(key)).toBe(String(after.generation))
       const me = await fetch(`${baseUrl}/auth/me`, {
         headers: { authorization: `Bearer ${session.accessToken}` },
       })
-      expect(me.status).toBe(200)
+      expect(me.status).toBe(401)
+    } finally {
+      await redis.quit()
+      await failing.close()
+      await app.close()
+    }
+  })
+
+  it('退出全部的审计写失败时会话仍然结束，世代号加一并写入 Redis', async () => {
+    const app = await createApp({ logger: false })
+    const failing = await createApp({ logger: false, auditFailure: { times: 1 } })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      await failing.listen(0)
+      const baseUrl = await app.getUrl()
+      const failingUrl = await failing.getUrl()
+      const user = await temporaryUser(app)
+      const session = await loginAt(baseUrl, user)
+      const before = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { generation: true },
+      })
+      const prefix = process.env.AUTH_REDIS_PREFIX
+      if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+      const key = `${prefix}:auth:generation:${user.id}`
+      await redis.del(key)
+
+      const all = await fetch(`${failingUrl}/auth/logout-all`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      expect(all.status).toBe(200)
+      const after = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { generation: true },
+      })
+      expect(after.generation).toBe(before.generation + 1)
+      const row = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: user.id },
+        select: { revokedAt: true },
+      })
+      expect(row.revokedAt).not.toBeNull()
+      expect(await redis.get(key)).toBe(String(after.generation))
+      const me = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      expect(me.status).toBe(401)
+      const audits = await app.get(PrismaService).auditRecord.findMany({
+        where: { actorLogin: user.loginName, eventType: 'session.ended-all' },
+      })
+      expect(audits).toHaveLength(0)
     } finally {
       await redis.quit()
       await failing.close()

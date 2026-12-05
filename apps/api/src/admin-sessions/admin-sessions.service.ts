@@ -1,5 +1,5 @@
 // 谁在线、谁被锁。只列登录名、显示名、锁定到期和仍有效的会话。不含口令、令牌、种子和恢复码。
-import { ForbiddenException, Inject, Injectable } from '@nestjs/common'
+import { ForbiddenException, Inject, Injectable, Logger } from '@nestjs/common'
 import { AdminSessionListSchema, type AdminSessionChanged, type AdminSessionList, type PermissionId } from '@ne/contracts'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
@@ -11,6 +11,8 @@ const LIST_ANY_OF = ['session:revoke', 'lock:clear', 'mfa:unbind'] as const sati
 
 @Injectable()
 export class AdminSessionsService {
+  private readonly logger = new Logger(AdminSessionsService.name)
+
   constructor(
     private readonly db: PrismaService,
     private readonly sessions: SessionService,
@@ -21,6 +23,7 @@ export class AdminSessionsService {
 
   async list(authorization: string | undefined): Promise<AdminSessionList> {
     const actor = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     if (!LIST_ANY_OF.some((permission) => actor.permissions.includes(permission))) {
       throw new ForbiddenException('没有这个权限')
     }
@@ -78,6 +81,7 @@ export class AdminSessionsService {
 
   async unlock(authorization: string | undefined, userId: string): Promise<AdminSessionChanged> {
     const actor = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     const now = new Date(this.clock.now())
     const target = await this.findPerson(userId)
     if (!target || actor.userId === target.id) throw new ForbiddenException('不能给自己提前解锁')
@@ -110,6 +114,7 @@ export class AdminSessionsService {
 
   async revoke(authorization: string | undefined, userId: string): Promise<AdminSessionChanged> {
     const actor = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     const now = new Date(this.clock.now())
     const target = await this.findPerson(userId)
     if (!target || actor.userId === target.id) throw new ForbiddenException('不能结束自己的会话')
@@ -126,8 +131,7 @@ export class AdminSessionsService {
       where: { id: actor.userId },
       select: { loginName: true, displayName: true },
     })
-    const generation = await this.db.$transaction(async (tx) => {
-      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+    const ended = await this.db.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id: target.id },
         data: { generation: { increment: 1 } },
@@ -142,26 +146,32 @@ export class AdminSessionsService {
         },
         data: { revokedAt: now, generation: user.generation },
       })
-      await tx.auditRecord.create({
+      return user
+    })
+    await this.sessions.publishGeneration(target.id, ended.generation)
+    try {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await this.db.auditRecord.create({
         data: {
           occurredAt: now,
           eventType: 'session.revoked',
           success: true,
           actorLogin: actorRow.loginName,
           actorDisplay: actorRow.displayName,
-          targetLogin: user.loginName,
-          targetDisplay: user.displayName,
-          afterSnapshot: { generation: user.generation },
+          targetLogin: ended.loginName,
+          targetDisplay: ended.displayName,
+          afterSnapshot: { generation: ended.generation },
         },
       })
-      return user.generation
-    })
-    await this.sessions.publishGeneration(target.id, generation)
+    } catch (error) {
+      this.logger.error(`session.revoked 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
     return {}
   }
 
   async unbind(authorization: string | undefined, userId: string): Promise<AdminSessionChanged> {
     const actor = await this.sessions.openAdmin(authorization)
+    await this.sessions.touchActivity(authorization)
     const now = new Date(this.clock.now())
     const target = await this.findPerson(userId)
     if (!target || actor.userId === target.id) throw new ForbiddenException('不能解除自己的绑定')

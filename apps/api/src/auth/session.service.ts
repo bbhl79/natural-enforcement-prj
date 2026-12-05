@@ -22,7 +22,6 @@ import { PrismaService } from '../prisma/prisma.service.js'
 import { AUDIT_FAILURE, type AuditFailure } from './audit-failure.js'
 import {
   ACCESS_TTL_MS,
-  ADMIN_ACCESS_TTL_MS,
   accessIssuer,
   authRunId,
   jwtIssuerName,
@@ -365,7 +364,7 @@ export class SessionService implements OnModuleDestroy {
         run,
         portal,
         expMs: Math.min(
-          now + (portal === 'admin' ? ADMIN_ACCESS_TTL_MS : ACCESS_TTL_MS),
+          now + ACCESS_TTL_MS,
           session.idleExpiresAt.getTime(),
           session.absoluteExpiresAt.getTime(),
         ),
@@ -404,12 +403,11 @@ export class SessionService implements OnModuleDestroy {
     })
   }
 
-  /** 两端已建立的会话都能调用。结束该用户的全部会话，不查权限点。 */
+  /** 两端已建立的会话都能调用。结束该用户的全部会话，不查权限点。审计写不进去会话照样结束。 */
   async logoutAll(authorization: string | undefined): Promise<void> {
     const session = await this.openSession(authorization)
     const now = new Date(this.clock.now())
-    const generation = await this.db.$transaction(async (tx) => {
-      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+    const ended = await this.db.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id: session.userId },
         data: { generation: { increment: 1 } },
@@ -419,21 +417,26 @@ export class SessionService implements OnModuleDestroy {
         where: { userId: session.userId, revokedAt: null },
         data: { revokedAt: now, generation: user.generation },
       })
-      await tx.auditRecord.create({
+      return user
+    })
+    await this.writeGeneration(session.userId, ended.generation)
+    try {
+      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await this.db.auditRecord.create({
         data: {
           occurredAt: now,
           eventType: 'session.ended-all',
           success: true,
-          actorLogin: user.loginName,
-          actorDisplay: user.displayName,
-          targetLogin: user.loginName,
-          targetDisplay: user.displayName,
-          afterSnapshot: { generation: user.generation },
+          actorLogin: ended.loginName,
+          actorDisplay: ended.displayName,
+          targetLogin: ended.loginName,
+          targetDisplay: ended.displayName,
+          afterSnapshot: { generation: ended.generation },
         },
       })
-      return user.generation
-    })
-    await this.writeGeneration(session.userId, generation)
+    } catch (error) {
+      this.logger.error(`session.ended-all 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */

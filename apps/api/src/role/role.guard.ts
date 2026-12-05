@@ -19,6 +19,7 @@ export class RoleGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<RoleRequest>()
     const session = await this.sessions.openAdmin(request.headers.authorization)
+    await this.sessions.touchActivity(request.headers.authorization)
     if (!session.permissions.includes('role:manage')) {
       throw new ForbiddenException('没有这个权限')
     }

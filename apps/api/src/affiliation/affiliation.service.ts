@@ -80,6 +80,7 @@ export class AffiliationService {
   }
 
   async create(actor: AffiliationActor, body: CreateAffiliationRequest): Promise<Affiliation> {
+    if (body.roleCodes.length > 0 && !actor.stepUpOpen) throw stepUpClosed()
     const now = new Date(this.clock.now())
     const created = await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
@@ -133,11 +134,23 @@ export class AffiliationService {
         where: { id },
         include: {
           ...grantInclude,
-          user: { select: { loginName: true, displayName: true } },
+          user: { select: { loginName: true, displayName: true, enabled: true } },
           organization: { select: { displayName: true, isRoot: true, enabled: true } },
         },
       })
       if (!affiliation) throw new NotFoundException('归属不存在')
+      if (affiliation.user.enabled) {
+        for (const grant of affiliation.grants) {
+          if (!grant.role.preset) continue
+          const holders = await tx.user.count({
+            where: {
+              enabled: true,
+              affiliations: { some: { grants: { some: { role: { code: grant.role.code, preset: true } } } } },
+            },
+          })
+          if (holders <= 1) throw new ConflictException('至少留一名启用中的用户')
+        }
+      }
       const held = await effectiveEnter(tx, affiliation.userId)
       await tx.roleGrant.deleteMany({ where: { affiliationId: affiliation.id } })
       await tx.organizationAffiliation.delete({ where: { id: affiliation.id } })

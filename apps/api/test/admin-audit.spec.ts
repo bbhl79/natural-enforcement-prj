@@ -188,6 +188,55 @@ describe('审计管理员查询审计记录', () => {
     }
   })
 
+  it('查询审计把最后活动时间往后拨，打开免问窗口不拨', async () => {
+    const issuedAt = 1_700_300_350_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const later = issuedAt + 60_000
+      clock.set({ epochMs: later })
+
+      const queried = await getAudit(baseUrl, session.accessToken, {
+        from: new Date(issuedAt - 120_000).toISOString(),
+        to: new Date(later).toISOString(),
+      })
+      expect(queried.status).toBe(200)
+      const touched = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: user.id, revokedAt: null },
+        select: { lastActivityAt: true },
+      })
+      expect(touched.lastActivityAt.getTime()).toBe(later)
+
+      const openedAt = later + 4 * 60 * 1000
+      clock.set({ epochMs: openedAt })
+      const refreshed = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `ne_refresh=${session.refreshToken}`,
+        },
+        body: JSON.stringify({ portal: 'admin' }),
+      })
+      expect(refreshed.status).toBe(200)
+      const freshToken = ((await refreshed.json()) as { accessToken?: string }).accessToken ?? ''
+      const opened = await postStepUp(baseUrl, freshToken, totpCode(user.secret, totpStep(openedAt)))
+      expect(opened.status).toBe(200)
+      const still = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: user.id, revokedAt: null },
+        select: { lastActivityAt: true },
+      })
+      expect(still.lastActivityAt.getTime()).toBe(later)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
   it('一页最多一百条，快照里没有口令、令牌、动态口令种子和恢复码', async () => {
     const issuedAt = 1_700_300_400_000
     const clock = new MutableClock()
@@ -422,7 +471,17 @@ describe('导出审计记录要过免问窗口', () => {
       await redis.set(`${redisPrefix}:auth:step-up:${row.id}`, 'still-here')
 
       clock.set({ epochMs: Date.parse(body.stepUpExpiresAt) })
-      const second = await postExport(baseUrl, session.accessToken, {
+      const refreshed = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `ne_refresh=${session.refreshToken}`,
+        },
+        body: JSON.stringify({ portal: 'admin' }),
+      })
+      expect(refreshed.status).toBe(200)
+      const freshToken = ((await refreshed.json()) as { accessToken?: string }).accessToken ?? ''
+      const second = await postExport(baseUrl, freshToken, {
         from: new Date(issuedAt - 120_000).toISOString(),
         to: new Date(issuedAt).toISOString(),
         eventType: `${prefix}.export-expired`,
@@ -598,7 +657,7 @@ async function adminLogin(
   baseUrl: string,
   user: { id: string; loginName: string; password: string; secret: Uint8Array },
   nowMs: number,
-): Promise<{ accessToken: string }> {
+): Promise<{ accessToken: string; refreshToken: string }> {
   const login = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -613,7 +672,13 @@ async function adminLogin(
   })
   expect(submitted.status).toBe(200)
   const body = (await submitted.json()) as { accessToken?: string }
-  return { accessToken: body.accessToken ?? '' }
+  return { accessToken: body.accessToken ?? '', refreshToken: refreshValue(submitted) }
+}
+
+function refreshValue(res: Response): string {
+  const line = res.headers.getSetCookie().find((item) => item.startsWith('ne_refresh='))
+  if (!line) throw new Error('响应没有刷新 Cookie')
+  return line.slice('ne_refresh='.length).split(';')[0] ?? ''
 }
 
 async function temporaryAdmin(

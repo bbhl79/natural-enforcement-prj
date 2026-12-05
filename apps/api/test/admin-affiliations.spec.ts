@@ -39,6 +39,7 @@ describe('同一用户同一组织只有一条归属', () => {
     const actor = await temporaryAdmin(app, nowMs, 'secadmin')
     const session = await adminLogin(app, baseUrl, actor, nowMs)
     expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, nowMs)
     const target = await temporaryPlain(app)
     const org = await childOrg(app, `归属${target.loginName.slice(-6)}`)
     const role = await customRole(app, `t174-${target.loginName.slice(-6)}`, ['business:enter'])
@@ -106,6 +107,7 @@ describe('停用组织上的归属', () => {
     const actor = await temporaryAdmin(app, nowMs, 'secadmin')
     const session = await adminLogin(app, baseUrl, actor, nowMs)
     expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, nowMs)
     const kept = await temporaryPlain(app, FIELD_PASSWORD)
     const removedUser = await temporaryPlain(app, FIELD_PASSWORD)
     const org = await childOrg(app, `停用${kept.loginName.slice(-6)}`, false)
@@ -162,6 +164,7 @@ describe('去向已有归属', () => {
     const actor = await temporaryAdmin(app, nowMs, 'secadmin')
     const session = await adminLogin(app, baseUrl, actor, nowMs)
     expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, nowMs)
     const target = await temporaryPlain(app)
     const source = await childOrg(app, `来源${target.loginName.slice(-6)}`)
     const destination = await childOrg(app, `去向${target.loginName.slice(-6)}`)
@@ -469,13 +472,14 @@ describe('免问窗口', () => {
     }
   })
 
-  it('建立、解除、改窄和解除自定义角色不需要窗口', async () => {
+  it('解除、改窄和解除自定义角色不需要窗口；同时授角色的建立要窗口', async () => {
     const app = ctx.app!
     const baseUrl = ctx.baseUrl!
     const nowMs = Date.now()
     const actor = await temporaryAdmin(app, nowMs, 'secadmin')
     const session = await adminLogin(app, baseUrl, actor, nowMs)
     expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, nowMs)
     const target = await temporaryPlain(app)
     const org = await childOrg(app, `不必窗口${target.loginName.slice(-6)}`)
     const role = await customRole(app, `t174n-${target.loginName.slice(-6)}`, ['point:read'])
@@ -506,6 +510,47 @@ describe('免问窗口', () => {
     const removed = await sendJson(baseUrl, 'DELETE', `/api/admin/affiliations/${affiliation.id}`, session.accessToken, null)
     expect(removed.status).toBe(200)
     expect(await grantsOf(app, target.id)).toEqual([])
+  })
+
+  it('窗口关着时，建立并同时授角色的归属是 STEP_UP_REQUIRED，什么都不落；不带角色仍可建立', async () => {
+    const issuedAt = 1_700_400_550_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, actor, issuedAt)
+      expect(session.status).toBe(200)
+      const target = await temporaryPlain(app)
+      const org = await childOrg(app, `同时授${target.loginName.slice(-6)}`)
+      const role = await customRole(app, `t174g-${target.loginName.slice(-6)}`, ['point:read'])
+
+      const granted = await postJson(baseUrl, '/api/admin/affiliations', session.accessToken, {
+        userId: target.id,
+        organizationId: org.id,
+        dataScope: 'org',
+        roleCodes: [role.code],
+      })
+      expect(granted.status).toBe(403)
+      expect(await granted.json()).toMatchObject({ code: 'STEP_UP_REQUIRED' })
+      expect(await grantsOf(app, target.id)).toEqual([])
+
+      const bare = await postJson(baseUrl, '/api/admin/affiliations', session.accessToken, {
+        userId: target.id,
+        organizationId: org.id,
+        dataScope: 'org',
+        roleCodes: [],
+      })
+      expect(bare.status).toBe(201)
+      expect(await grantsOf(app, target.id)).toEqual([
+        { organizationId: org.id, dataScope: 'org', roles: [] },
+      ])
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
   })
 })
 
@@ -612,6 +657,102 @@ describe('三员至少留一名启用用户', () => {
         expect((await grantsOf(app, seed.id))[0]?.roles).toContain('secadmin')
       } finally {
         await seedParked()
+      }
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('解除归属会拆掉三员最后一名启用持有者时被拒绝，授予还在；停用组织上的启用持有者也算', async () => {
+    const issuedAt = 1_700_400_750_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const holder = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const caller = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, caller, issuedAt)
+      expect(session.status).toBe(200)
+      const parked = await parkOtherPresetHolders(app, 'auditadmin', [holder.id])
+      try {
+        const rejected = await sendJson(
+          baseUrl,
+          'DELETE',
+          `/api/admin/affiliations/${await rootAffiliationId(app, holder.id)}`,
+          session.accessToken,
+          null,
+        )
+        expect(rejected.status).toBe(409)
+        expect(((await rejected.json()) as { code?: string }).code).not.toBe('STEP_UP_REQUIRED')
+        expect((await grantsOf(app, holder.id))[0]?.roles).toContain('auditadmin')
+      } finally {
+        await parked()
+      }
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('停用组织上的启用持有者仍算在三员名额里，解除另一条归属不能拆掉最后一名', async () => {
+    const issuedAt = 1_700_400_760_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const holder = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const caller = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, caller, issuedAt)
+      expect(session.status).toBe(200)
+      const disabledOrg = await childOrg(app, `停用仍算${holder.loginName.slice(-6)}`, false)
+      const parkedAgain = await parkOtherPresetHolders(app, 'auditadmin', [holder.id])
+      try {
+        const root = await app.get(PrismaService).organization.findFirstOrThrow({
+          where: { isRoot: true },
+          select: { id: true },
+        })
+        const role = await app.get(PrismaService).role.findUniqueOrThrow({
+          where: { code: 'auditadmin' },
+          select: { id: true },
+        })
+        const rootAffiliation = await rootAffiliationId(app, holder.id)
+        await app.get(PrismaService).roleGrant.deleteMany({ where: { affiliationId: rootAffiliation } })
+        await app.get(PrismaService).organizationAffiliation.delete({ where: { id: rootAffiliation } })
+        await app.get(PrismaService).organizationAffiliation.create({
+          data: {
+            userId: holder.id,
+            organizationId: disabledOrg.id,
+            dataScope: 'org',
+            grants: { create: { roleId: role.id } },
+          },
+        })
+        await app.get(PrismaService).organizationAffiliation.create({
+          data: {
+            userId: holder.id,
+            organizationId: root.id,
+            dataScope: 'all',
+            grants: { create: { roleId: role.id } },
+          },
+        })
+
+        const stillLast = await sendJson(
+          baseUrl,
+          'DELETE',
+          `/api/admin/affiliations/${await rootAffiliationId(app, holder.id)}`,
+          session.accessToken,
+          null,
+        )
+        expect(stillLast.status).toBe(409)
+        const remaining = await grantsOf(app, holder.id)
+        expect(remaining.find((item) => item.organizationId === root.id)?.roles).toContain('auditadmin')
+        expect(remaining.find((item) => item.organizationId === disabledOrg.id)?.roles).toContain('auditadmin')
+      } finally {
+        await parkedAgain()
       }
     } finally {
       clock.set({ epochMs: null })
@@ -762,6 +903,7 @@ describe('失去最后的进入权限', () => {
     const actor = await temporaryAdmin(app, nowMs, 'secadmin')
     const session = await adminLogin(app, baseUrl, actor, nowMs)
     expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, nowMs)
     const target = await temporaryField(app, nowMs, { meetsAdminTier: true })
     const org = await childOrg(app, `进入${target.loginName.slice(-6)}`)
     const role = await customRole(app, `t174e-${target.loginName.slice(-6)}`, ['business:enter'])

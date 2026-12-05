@@ -272,6 +272,50 @@ describe('窗口已开时强制结束', () => {
       await app.close()
     }
   })
+
+  it('强制结束的审计写失败时会话仍然结束，世代号写入 Redis', async () => {
+    const issuedAt = 1_700_300_350_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, clock, auditFailure: audit })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const admin = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, admin, issuedAt)
+      const opened = await postStepUp(baseUrl, session.accessToken, totpCode(admin.secret, totpStep(issuedAt) + 1))
+      expect(opened.status).toBe(200)
+      const target = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const targetSession = await adminLogin(app, baseUrl, target, issuedAt)
+      expect(targetSession.status).toBe(200)
+      const prefix = process.env.AUTH_REDIS_PREFIX
+      if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+      const key = `${prefix}:auth:generation:${target.id}`
+      await redis.del(key)
+
+      audit.arm(1)
+      const revoked = await postAction(baseUrl, session.accessToken, target.id, 'revoke')
+      expect(revoked.status).toBe(200)
+      const after = await personState(app, target.id)
+      expect(after.user.generation).toBe(1)
+      expect(after.sessions.every((row) => row.revokedAt !== null)).toBe(true)
+      expect(await redis.get(key)).toBe('1')
+      const targetMe = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${targetSession.accessToken}` },
+      })
+      expect(targetMe.status).toBe(401)
+      const written = await app.get(PrismaService).auditRecord.findMany({
+        where: { targetLogin: target.loginName, eventType: 'session.revoked' },
+      })
+      expect(written).toHaveLength(0)
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
 })
 
 describe('窗口已开时解除绑定', () => {
