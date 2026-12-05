@@ -138,6 +138,34 @@ describe('改显示名', () => {
   })
 })
 
+describe('停用整枝', () => {
+  it('免问窗口未开时停用组织返回 403，code 为 STEP_UP_REQUIRED，组织仍启用', async () => {
+    const issuedAt = 1_700_300_500_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const root = await rootOf(baseUrl, session.accessToken)
+      const created = await createOrg(baseUrl, session.accessToken, root.id, `t171-open-${user.loginName}`)
+      expect(created.status).toBe(201)
+      const node = (await created.json()) as OrgNode
+      const denied = await postOrg(baseUrl, session.accessToken, `${node.id}/disable`)
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toMatchObject({ statusCode: 403, code: 'STEP_UP_REQUIRED' })
+      const still = (await listedOrgs(baseUrl, session.accessToken)).find((org) => org.id === node.id)
+      expect(still?.enabled).toBe(true)
+      expect(still?.disabledReason).toBeNull()
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
 describe('建立组织', () => {
   it('在启用的根下建立下级，列表里出现这个节点', async () => {
     const issuedAt = 1_700_300_200_000
@@ -213,6 +241,17 @@ describe('建立组织', () => {
     }
   })
 })
+
+function postOrg(baseUrl: string, accessToken: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(`${baseUrl}/api/admin/orgs/${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
 
 function renameOrg(baseUrl: string, accessToken: string, id: string, displayName: string): Promise<Response> {
   return fetch(`${baseUrl}/api/admin/orgs/${id}`, {
