@@ -4,6 +4,7 @@ import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
 import { AdminUserScreen } from './AdminUserScreen.js'
+import { GrantBoard } from './GrantBoard.js'
 import { RoleListScreen } from './RoleListScreen.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
@@ -64,7 +65,8 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
         />
       ) : null}
       {menu && allowed && menu.screenTestId === 'role-list' ? <RoleListScreen /> : null}
-      {menu && allowed && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' ? (
+      {menu && allowed && menu.screenTestId === 'grant-board' ? <GrantBoard fetchImpl={fetchImpl} /> : null}
+      {menu && allowed && menu.screenTestId !== 'user-list' && menu.screenTestId !== 'role-list' && menu.screenTestId !== 'grant-board' ? (
         <div data-testid={menu.screenTestId} />
       ) : null}
     </>
