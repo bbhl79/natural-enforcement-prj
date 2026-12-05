@@ -3,6 +3,7 @@ import { Button } from 'antd'
 import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
+import { SessionBoard } from './SessionBoard.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
 import { accessToken, forgetAccessToken } from './memory.js'
@@ -55,7 +56,8 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       </nav>
       <AdminSessionBar fetchImpl={fetchImpl} />
       {menu && !allowed ? <div data-testid="admin-menu-unavailable" /> : null}
-      {menu && allowed ? <div data-testid={menu.screenTestId} /> : null}
+      {menu && allowed && menu.screenTestId === 'session-board' ? <SessionBoard fetchImpl={fetchImpl} /> : null}
+      {menu && allowed && menu.screenTestId !== 'session-board' ? <div data-testid={menu.screenTestId} /> : null}
     </>
   )
 }

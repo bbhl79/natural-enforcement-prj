@@ -2,6 +2,7 @@ import { Module, type DynamicModule } from '@nestjs/common'
 import { HealthController } from './health/health.controller.js'
 import { PrismaModule } from './prisma/prisma.module.js'
 import { EnforcementPointModule } from './enforcement-point/enforcement-point.module.js'
+import { AdminSessionsModule } from './admin-sessions/admin-sessions.module.js'
 import { AuthModule } from './auth/auth.module.js'
 import type { AuditFailure } from './auth/audit-failure.js'
 import type { Clock } from './auth/clock.js'
@@ -13,6 +14,7 @@ import { EvidenceModule } from './evidence/evidence.module.js'
     PrismaModule,
     EnforcementPointModule,
     EvidenceModule,
+    AdminSessionsModule,
     // @gen:module-entry
   ],
   controllers: [HealthController],

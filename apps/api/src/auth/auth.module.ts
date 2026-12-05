@@ -46,7 +46,7 @@ class OriginCheckModule implements NestModule {
       useFactory: () => process.env.AUTH_ENTRY_MODE ?? null,
     },
   ],
-  exports: [SessionService, CLOCK, AUDIT_FAILURE],
+  exports: [SessionService, FailureCounter, CLOCK, AUDIT_FAILURE],
 })
 export class AuthModule {
   /**
@@ -74,7 +74,7 @@ export class AuthModule {
         ...(options.clock ? [{ provide: CLOCK, useValue: options.clock }] : []),
         ...(options.auditFailure ? [{ provide: AUDIT_FAILURE, useValue: options.auditFailure }] : []),
       ],
-      exports: [SessionService, CLOCK, AUDIT_FAILURE],
+      exports: [SessionService, FailureCounter, CLOCK, AUDIT_FAILURE],
     }
   }
 }

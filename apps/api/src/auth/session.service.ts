@@ -393,6 +393,11 @@ export class SessionService implements OnModuleDestroy {
     await this.writeGeneration(session.userId, generation)
   }
 
+  /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */
+  async publishGeneration(userId: string, generation: number): Promise<void> {
+    await this.writeGeneration(userId, generation)
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.redisConnection?.quit()
   }
