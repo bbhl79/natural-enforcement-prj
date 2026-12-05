@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
-import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
+import { resolveApiBaseUrl, setApiFetch, useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
+import App from '../App.js'
 import { LoginScreen } from './LoginScreen.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 
@@ -54,12 +55,13 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
   return <BusinessShell leave={leave} />
 }
 
-function BusinessShell({ leave }: { leave: (path: string, body?: string) => Promise<void> }) {
-  useHealthQuery(undefined, { pollingInterval: 10_000 })
+function BusinessShell({ leave }: { leave: (path: string, body?: string) => void }) {
   const current = useCurrentUserQuery()
+  const scopes = useCallerScopesQuery()
   return (
     <div data-testid="business-shell">
       <span data-testid="current-user">{current.data?.loginName}</span>
+      <App scopes={scopes.data?.scopes ?? []} />
       <Button data-testid="change-password" htmlType="button">
         改密
       </Button>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema } from '@ne/contracts'
+import { resolveApiBaseUrl } from '../api.js'
 import { rememberAccessToken } from './memory.js'
 
 export interface LoginScreenProps {
@@ -14,7 +15,7 @@ export function LoginScreen({ fetchImpl = fetch }: LoginScreenProps) {
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const response = await fetchImpl(AUTH_ROUTES.login, {
+    const response = await fetchImpl(new URL(AUTH_ROUTES.login, resolveApiBaseUrl()), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ loginName, password, portal: 'business' }),

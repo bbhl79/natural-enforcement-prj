@@ -5,14 +5,20 @@ import {
   EVIDENCE_CONTENT_TYPE,
   EVIDENCE_ROUTES,
   encodeOriginalName,
+  ORG_ID_HEADER,
   ORIGINAL_NAME_HEADER,
   POINT_ID_HEADER,
+  SCOPE_ID_HEADER,
+  SCOPE_KIND_HEADER,
 } from '@ne/contracts'
 
 export interface EvidenceUploadInput {
   readonly name: string
   readonly pointId: number | null
   readonly bytes: Uint8Array
+  readonly scopeKind?: string
+  readonly scopeId?: string
+  readonly orgId?: string
 }
 
 export interface EvidenceUploadRequest {
@@ -28,6 +34,9 @@ export function buildEvidenceUploadRequest(input: EvidenceUploadInput): Evidence
     [ORIGINAL_NAME_HEADER]: encodeOriginalName(input.name),
   }
   if (input.pointId != null) headers[POINT_ID_HEADER] = String(input.pointId)
+  if (input.scopeKind) headers[SCOPE_KIND_HEADER] = input.scopeKind
+  if (input.scopeId) headers[SCOPE_ID_HEADER] = input.scopeId
+  if (input.orgId) headers[ORG_ID_HEADER] = input.orgId
   return {
     url: EVIDENCE_ROUTES.base,
     method: 'POST',

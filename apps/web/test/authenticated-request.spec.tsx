@@ -34,6 +34,12 @@ describe('业务会话的请求', () => {
           headers: { 'content-type': 'application/json' },
         })
       }
+      if (url.endsWith('/auth/scopes')) {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
       if (url.endsWith('/auth/me')) {
         meAttempts += 1
         if (headers.get('authorization') === 'Bearer expired-access') {
@@ -50,6 +56,12 @@ describe('业务会话的请求', () => {
           headers: { 'content-type': 'application/json' },
         })
       }
+      if (url.includes('/points/nearby') || url.includes('/enforcement-points')) {
+        return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
       return new Response('{}', { status: 404 })
     }
 
@@ -59,7 +71,10 @@ describe('业务会话的请求', () => {
       </WebProviders>,
     )
 
-    expect(await screen.findByTestId('current-user')).toHaveTextContent('from-session')
+    await waitFor(
+      () => expect(screen.getByTestId('current-user')).toHaveTextContent('from-session'),
+      { timeout: SLOW_QEMU_TIMEOUT_MS },
+    )
     const health = seen.find((call) => call.url.endsWith('/health'))
     expect(health?.authorization).toBeNull()
     const refresh = seen.find((call) => call.url.endsWith('/auth/refresh'))

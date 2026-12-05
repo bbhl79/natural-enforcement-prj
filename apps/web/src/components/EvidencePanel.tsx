@@ -1,7 +1,7 @@
 // 证据同源往返的 UI（#69）：
 // 浏览器原始字节上传 → api 入队 → 后台 worker 回写 sha256/状态 → 前端轮询 pending→ready。
 // 下载只经同源 contentPath；UI 不展示/不携带任何内部存储地址或 presigned URL。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
   App as AntApp,
@@ -15,14 +15,31 @@ import {
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import type { UploadFile } from 'antd'
-import type { EvidenceRecordDto } from '@ne/contracts'
-import { useGetEvidenceQuery, useUploadEvidenceMutation } from '../api.js'
+import type { CallerScope, EvidenceRecordDto } from '@ne/contracts'
+import { neApi, resolveApiBaseUrl, useUploadEvidenceMutation } from '../api.js'
+import { useAppDispatch } from '../store.js'
 import { formatBytes, shortSha } from '../lib/format.js'
+import { accessToken } from '../session/memory.js'
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
   pending: { color: 'processing', label: 'pending（后台处理中）' },
   ready: { color: 'success', label: 'ready（sha256 已回写）' },
   failed: { color: 'error', label: 'failed' },
+}
+
+async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<void> {
+  const token = accessToken()
+  const response = await fetch(new URL(record.contentPath, resolveApiBaseUrl()), {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  })
+  if (!response.ok) return
+  const blob = await response.blob()
+  const href = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = href
+  anchor.download = record.originalName
+  anchor.click()
+  URL.revokeObjectURL(href)
 }
 
 export function EvidenceDetails({ record }: { record: EvidenceRecordDto }) {
@@ -45,14 +62,15 @@ export function EvidenceDetails({ record }: { record: EvidenceRecordDto }) {
         <Typography.Text code>{shortSha(record.sha256)}</Typography.Text>
       </Descriptions.Item>
       <Descriptions.Item label="同源下载">
-        <Typography.Link
+        <Button
           data-testid="evidence-download"
-          href={record.contentPath}
-          target="_blank"
-          rel="noreferrer"
+          htmlType="button"
+          onClick={() => {
+            void saveEvidenceBytes(record)
+          }}
         >
-          {record.contentPath}
-        </Typography.Link>
+          下载
+        </Button>
       </Descriptions.Item>
       {record.error && (
         <Descriptions.Item label="错误">
@@ -63,22 +81,77 @@ export function EvidenceDetails({ record }: { record: EvidenceRecordDto }) {
   )
 }
 
-export default function EvidencePanel() {
+const MAX_PENDING_POLLS = 40
+const DEFAULT_POLL_INTERVAL_MS = 1500
+
+export interface EvidencePanelProps {
+  /** 组件测试缩短间隔。页面默认 1.5 秒。 */
+  pollIntervalMs?: number
+  scopes?: readonly CallerScope[]
+}
+
+function only(values: readonly string[]): string {
+  return values.length === 1 ? values[0]! : ''
+}
+
+export default function EvidencePanel({
+  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  scopes = [],
+}: EvidencePanelProps) {
+  const evidenceScopes = scopes.filter((scope) =>
+    scope.roles.some((role) => role.permissions.includes('evidence:create')),
+  )
+  const [scopeId, setScopeId] = useState('')
+  const [chosen, setChosen] = useState(false)
+  const soleScope = only(evidenceScopes.map((scope) => scope.scopeId))
+  useEffect(() => {
+    if (!chosen && soleScope) setScopeId(soleScope)
+  }, [chosen, soleScope])
+  const selectedScope = evidenceScopes.find((scope) => scope.scopeId === scopeId)
+  const orgs = selectedScope?.orgs ?? []
+  const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
+  const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
   const { message } = AntApp.useApp()
+  const dispatch = useAppDispatch()
   const [fileList, setFileList] = useState<UploadFile[]>([])
   const [pointId, setPointId] = useState<number | null>(null)
   const [recordId, setRecordId] = useState<string | null>(null)
   const [polling, setPolling] = useState(false)
+  const [record, setRecord] = useState<EvidenceRecordDto | null>(null)
+  const polls = useRef(0)
+  const pageHidden = useRef(document.hidden)
   const [uploadEvidence, { isLoading: uploading, error: uploadError }] = useUploadEvidenceMutation()
 
-  // pending 期间 1.5s 轮询；观察到终态即停（避免 ready 后仍定时请求）
-  const { data: record } = useGetEvidenceQuery(recordId ?? '', {
-    skip: !recordId,
-    pollingInterval: polling ? 1500 : 0,
-  })
   useEffect(() => {
-    if (record && record.status !== 'pending') setPolling(false)
-  }, [record])
+    const sync = (): void => {
+      pageHidden.current = document.hidden
+    }
+    document.addEventListener('visibilitychange', sync)
+    return () => document.removeEventListener('visibilitychange', sync)
+  }, [])
+
+  // pending 期间最多 40 次，间隔 1.5 秒。终态、页面隐藏或满 40 次即停。
+  useEffect(() => {
+    if (!recordId || !polling) return
+    let stopped = false
+    const read = (): void => {
+      if (stopped || pageHidden.current || polls.current >= MAX_PENDING_POLLS) return
+      polls.current += 1
+      dispatch(neApi.util.resetApiState())
+      const request = dispatch(neApi.endpoints.getEvidence.initiate(recordId, { subscribe: false }))
+      void request.then((next) => {
+        if (stopped || !next.data) return
+        setRecord(next.data)
+        if (next.data.status !== 'pending') setPolling(false)
+      })
+    }
+    const timer = window.setInterval(read, pollIntervalMs)
+    read()
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [dispatch, pollIntervalMs, polling, recordId])
 
   const file = fileList[0]?.originFileObj
 
@@ -86,7 +159,14 @@ export default function EvidencePanel() {
     if (!file) return
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const started = await uploadEvidence({ name: file.name, pointId, bytes }).unwrap()
+      const started = await uploadEvidence({
+        name: file.name,
+        pointId,
+        bytes,
+        scopeKind: selectedScope?.scopeKind,
+        scopeId: scopeId || undefined,
+        orgId: orgId || undefined,
+      }).unwrap()
       setPolling(true)
       setRecordId(started.id)
       message.success(`已上传并入队：${started.originalName}`)
@@ -95,8 +175,41 @@ export default function EvidencePanel() {
     }
   }
 
+  if (scopes.length > 0 && evidenceScopes.length === 0) return null
+
   return (
     <Card size="small" title="证据文件（原始字节 → 后台 worker → sha256 回写；下载同源）">
+      {evidenceScopes.length > 0 && (
+        <form data-testid="evidence-create-form">
+          <select
+            data-testid="evidence-scope"
+            value={scopeId}
+            onChange={(event) => {
+              setChosen(true)
+              setScopeId(event.target.value)
+            }}
+          >
+            <option value="" />
+            {evidenceScopes.map((scope) => (
+              <option key={scope.scopeId} value={scope.scopeId}>
+                {scope.scopeId}
+              </option>
+            ))}
+          </select>
+          <select
+            data-testid="evidence-org"
+            value={orgId}
+            onChange={(event) => setOrgByScope((current) => ({ ...current, [scopeId]: event.target.value }))}
+          >
+            <option value="" />
+            {orgs.map((org) => (
+              <option key={org.orgId} value={org.orgId}>
+                {org.displayName}
+              </option>
+            ))}
+          </select>
+        </form>
+      )}
       <Upload.Dragger
         maxCount={1}
         beforeUpload={(f) => {
@@ -120,7 +233,7 @@ export default function EvidencePanel() {
           value={pointId ?? undefined}
           onChange={(value) => setPointId(typeof value === 'number' ? value : null)}
         />
-        <Button type="primary" disabled={!file} loading={uploading} onClick={upload}>
+        <Button data-testid="evidence-upload" type="primary" disabled={!file} loading={uploading} onClick={upload}>
           上传并入队
         </Button>
         {record?.status === 'pending' && <span className="text-xs opacity-60">轮询处理状态…</span>}

@@ -32,9 +32,34 @@ describe('业务登录屏', () => {
   it('口令直接建会话时进入 /，且只提交 portal=business', async () => {
     const seen: Array<{ url: string; body: unknown }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      seen.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null })
-      return new Response(JSON.stringify({ accessToken: 'access-from-login' }), {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        seen.push({ url: path, body: JSON.parse(await request.clone().text()) as unknown })
+        return new Response(JSON.stringify({ accessToken: 'access-from-login' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/health') {
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
@@ -85,11 +110,38 @@ describe('业务登录屏', () => {
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('已持有业务会话时再打开 /login 去 /', async () => {
-    const fetchImpl: typeof fetch = async () =>
-      new Response(JSON.stringify({ accessToken: 'access-already' }), {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/login') {
+        return new Response(JSON.stringify({ accessToken: 'access-already' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/health') {
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
+    }
     renderAt('/login', fetchImpl)
     fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })

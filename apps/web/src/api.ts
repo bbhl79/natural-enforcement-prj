@@ -10,6 +10,7 @@ import {
 } from '@reduxjs/toolkit/query/react'
 import {
   AUTH_ROUTES,
+  CallerScopesSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
   ENFORCEMENT_POINT_ROUTES,
@@ -18,6 +19,7 @@ import {
   HEALTH_ROUTES,
   HealthResultSchema,
   NearbyResultSchema,
+  type CallerScopes,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
   type CurrentUser,
@@ -72,7 +74,9 @@ const rawBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError
     if (existing instanceof Headers) {
       existing.forEach((value, key) => headers.set(key, value))
     } else if (Array.isArray(existing)) {
-      for (const [key, value] of existing) headers.set(key, value)
+      for (const [key, value] of existing) {
+        if (typeof key === 'string' && typeof value === 'string') headers.set(key, value)
+      }
     } else if (existing) {
       for (const [key, value] of Object.entries(existing)) {
         if (value !== undefined) headers.set(key, String(value))
@@ -117,6 +121,11 @@ export const neApi = createApi({
       transformResponse: validated(CurrentUserSchema),
     }),
 
+    callerScopes: b.query<CallerScopes, void>({
+      query: () => AUTH_ROUTES.scopes,
+      transformResponse: validated(CallerScopesSchema),
+    }),
+
     nearby: b.query<NearbyResult, NearbyQueryDto>({
       query: (p) => ({ url: ENFORCEMENT_POINT_ROUTES.nearby, params: p }),
       transformResponse: validated(NearbyResultSchema),
@@ -140,7 +149,7 @@ export const neApi = createApi({
     getEvidence: b.query<EvidenceRecordDto, string>({
       query: (id) => evidenceRecordPath(id),
       transformResponse: validated(EvidenceRecordDtoSchema),
-      providesTags: ['Evidence'],
+      providesTags: (_result, _error, id) => [{ type: 'Evidence', id }],
     }),
   }),
 })
@@ -148,6 +157,7 @@ export const neApi = createApi({
 export const {
   useHealthQuery,
   useCurrentUserQuery,
+  useCallerScopesQuery,
   useNearbyQuery,
   useCreatePointMutation,
   useUploadEvidenceMutation,

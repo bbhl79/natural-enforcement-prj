@@ -1,14 +1,34 @@
-import { useId } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button, Card, Form, Input, InputNumber, App as AntApp } from 'antd'
+import type { CallerScope } from '@ne/contracts'
 import { useCreatePointMutation } from '../api.js'
 
 type FormValues = { name: string; lat: number; lng: number; scopeId: string; orgId: string }
 
-export default function CreatePointForm() {
+function only(values: readonly string[]): string {
+  return values.length === 1 ? values[0]! : ''
+}
+
+export default function CreatePointForm({ scopes = [] }: { scopes?: readonly CallerScope[] }) {
+  const pointScopes = scopes.filter((scope) =>
+    scope.roles.some((role) => role.permissions.includes('point:create')),
+  )
   const formId = useId()
   const [form] = Form.useForm<FormValues>()
   const { message } = AntApp.useApp()
   const [createPoint, { isLoading }] = useCreatePointMutation()
+  const choices = pointScopes.length > 0 ? pointScopes : scopes
+  const [scopeId, setScopeId] = useState('')
+  const [chosen, setChosen] = useState(false)
+  const soleScope = only(choices.map((scope) => scope.scopeId))
+  useEffect(() => {
+    if (!chosen && soleScope) setScopeId(soleScope)
+  }, [chosen, soleScope])
+  const selected = choices.find((scope) => scope.scopeId === scopeId)
+  const orgs = selected?.orgs ?? []
+  const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
+  const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
+  if (scopes.length > 0 && pointScopes.length === 0) return null
 
   return (
     <Card size="small" title="新建执法点位（写路径：POST → 真实插入，nearby 自动重查）">
@@ -16,6 +36,7 @@ export default function CreatePointForm() {
         form={form}
         name={formId}
         layout="inline"
+        data-testid="point-create-form"
         onFinish={async (v) => {
           const r = await createPoint({ ...v, scopeKind: 'orgAffiliation' }).unwrap()
           message.success(`已创建点位 #${r.id}（nearby 已自动失效重查）`)
@@ -23,22 +44,66 @@ export default function CreatePointForm() {
         }}
       >
         <Form.Item name="name" label="名称" rules={[{ required: true, max: 200 }]}>
-          <Input style={{ width: 200 }} />
+          <Input data-testid="point-name" style={{ width: 200 }} />
         </Form.Item>
         <Form.Item name="lat" label="纬度" rules={[{ required: true }]}>
-          <InputNumber min={-90} max={90} step={0.0001} style={{ width: 120 }} />
+          <InputNumber data-testid="point-lat" min={-90} max={90} step={0.0001} style={{ width: 120 }} />
         </Form.Item>
         <Form.Item name="lng" label="经度" rules={[{ required: true }]}>
-          <InputNumber min={-180} max={180} step={0.0001} style={{ width: 120 }} />
+          <InputNumber data-testid="point-lng" min={-180} max={180} step={0.0001} style={{ width: 120 }} />
         </Form.Item>
-        <Form.Item name="scopeId" label="作用域" rules={[{ required: true }]}>
-          <Input style={{ width: 200 }} />
+        {choices.length > 0 && (
+          <>
+            <Form.Item label="作用域">
+              <select
+                data-testid="point-scope"
+                value={scopeId}
+                onChange={(event) => {
+                  const next = event.target.value
+                  setChosen(true)
+                  setScopeId(next)
+                  form.setFieldValue('scopeId', next)
+                  const nextOrgs = choices.find((scope) => scope.scopeId === next)?.orgs ?? []
+                  const nextOrg = orgByScope[next] ?? only(nextOrgs.map((org) => org.orgId))
+                  form.setFieldValue('orgId', nextOrg)
+                }}
+              >
+                <option value="" />
+                {choices.map((scope) => (
+                  <option key={scope.scopeId} value={scope.scopeId}>
+                    {scope.scopeId}
+                  </option>
+                ))}
+              </select>
+            </Form.Item>
+            <Form.Item label="所属组织">
+              <select
+                data-testid="point-org"
+                value={orgId}
+                onChange={(event) => {
+                  const next = event.target.value
+                  setOrgByScope((current) => ({ ...current, [scopeId]: next }))
+                  form.setFieldValue('orgId', next)
+                }}
+              >
+                <option value="" />
+                {orgs.map((org) => (
+                  <option key={org.orgId} value={org.orgId}>
+                    {org.displayName}
+                  </option>
+                ))}
+              </select>
+            </Form.Item>
+          </>
+        )}
+        <Form.Item name="scopeId" hidden initialValue={scopeId}>
+          <Input />
         </Form.Item>
-        <Form.Item name="orgId" label="所属组织" rules={[{ required: true }]}>
-          <Input style={{ width: 200 }} />
+        <Form.Item name="orgId" hidden initialValue={orgId}>
+          <Input />
         </Form.Item>
         <Form.Item>
-          <Button type="primary" htmlType="submit" loading={isLoading}>
+          <Button data-testid="point-create" type="primary" htmlType="submit" loading={isLoading}>
             创建
           </Button>
         </Form.Item>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Badge, Layout, Tabs, Typography } from 'antd'
 import type { TabsProps } from 'antd'
-import type { NearbyQueryDto } from '@ne/contracts'
+import type { CallerScope, NearbyQueryDto } from '@ne/contracts'
 import { useHealthQuery } from './api.js'
 import NearbyPanel from './components/NearbyPanel.js'
 import EvidencePanel from './components/EvidencePanel.js'
@@ -17,13 +17,31 @@ function resolveInitialTab(items: NonNullable<TabsProps['items']>): string {
   return 'points'
 }
 
-export default function App() {
+export default function App({ scopes = [] }: { scopes?: readonly CallerScope[] }) {
   const [query, setQuery] = useState<NearbyQueryDto>(DEFAULT_QUERY)
   const { data: health } = useHealthQuery(undefined, { pollingInterval: 10_000 })
+  const [tab, setTab] = useState(() =>
+    resolveInitialTab([
+      { key: 'points', label: '执法点位' },
+      { key: 'evidence', label: '证据文件' },
+    ]),
+  )
 
   const items: NonNullable<TabsProps['items']> = [
-    { key: 'points', label: '执法点位', children: <NearbyPanel query={query} onQueryChange={setQuery} /> },
-    { key: 'evidence', label: '证据文件', children: <EvidencePanel /> },
+    {
+      key: 'points',
+      label: '执法点位',
+      children: (
+        <div hidden={tab !== 'points'}>
+          <NearbyPanel query={query} onQueryChange={setQuery} scopes={scopes} />
+        </div>
+      ),
+    },
+    {
+      key: 'evidence',
+      label: '证据文件',
+      children: tab === 'evidence' ? <EvidencePanel scopes={scopes} /> : null,
+    },
     // @gen:page-item
   ]
 
@@ -39,7 +57,7 @@ export default function App() {
         />
       </Layout.Header>
       <Layout.Content className="p-4">
-        <Tabs defaultActiveKey={resolveInitialTab(items)} items={items} />
+        <Tabs activeKey={tab} onChange={setTab} items={items} />
       </Layout.Content>
     </Layout>
   )

@@ -42,7 +42,18 @@ describe('业务壳', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
       }
-      if (path !== '/auth/logout') return new Response('{}', { status: 200 })
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path !== '/auth/logout') {
+        return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
       seen.push({
         url: path,
         body: JSON.parse(await request.clone().text()) as unknown,
@@ -73,13 +84,25 @@ describe('业务壳', () => {
       const request = new Request(input, init)
       const path = new URL(request.url).pathname
       if (path === '/auth/logout-all') seen.push(`${request.method} ${path}`)
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
       if (path === '/auth/me') {
         return new Response(
           JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
       }
-      return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+      if (path === '/health') {
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })

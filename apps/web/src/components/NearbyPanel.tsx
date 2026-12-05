@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Alert, Button, Card, Flex, Form, InputNumber, Spin } from 'antd'
-import type { NearbyQueryDto } from '@ne/contracts'
+import type { CallerScope, NearbyQueryDto } from '@ne/contracts'
 import { useNearbyQuery } from '../api.js'
 import CreatePointForm from './CreatePointForm.js'
 import NearbyMap from './NearbyMap.js'
@@ -11,9 +11,11 @@ type FormValues = { lat: number; lng: number; radiusM: number }
 export default function NearbyPanel({
   query,
   onQueryChange,
+  scopes = [],
 }: {
   query: NearbyQueryDto
   onQueryChange: (q: NearbyQueryDto) => void
+  scopes?: readonly CallerScope[]
 }) {
   const formId = useId()
   const [form] = Form.useForm<FormValues>()
@@ -59,7 +61,7 @@ export default function NearbyPanel({
         </Card>
       </Flex>
 
-      <CreatePointForm />
+      <CreatePointForm scopes={scopes} />
     </Flex>
   )
 }
