@@ -115,4 +115,92 @@ describe('业务壳', () => {
     expect(accessToken()).toBeNull()
     await waitFor(() => expect(seen).toEqual(['POST /auth/logout-all']))
   }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('已绑定双因素时展示恢复码，未绑定时不展示', async () => {
+    rememberAccessToken('access-unbound')
+    window.history.replaceState(null, '', '/')
+    const { unmount } = render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp
+          fetchImpl={async (input, init) => {
+            const path = new URL(new Request(input, init).url).pathname
+            if (path === '/auth/me') {
+              return new Response(
+                JSON.stringify({
+                  loginName: 'from-session',
+                  displayName: '一线',
+                  portal: 'business',
+                  mfaBound: false,
+                  stepUpExpiresAt: null,
+                  permissions: ['business:enter'],
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } },
+              )
+            }
+            if (path === '/auth/scopes') {
+              return new Response(JSON.stringify({ scopes: [] }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              })
+            }
+            if (path === '/health') {
+              return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              })
+            }
+            return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }}
+        />
+      </WebProviders>,
+    )
+    expect(await screen.findByTestId('business-shell')).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument()
+    unmount()
+
+    rememberAccessToken('access-bound')
+    window.history.replaceState(null, '', '/')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp
+          fetchImpl={async (input, init) => {
+            const path = new URL(new Request(input, init).url).pathname
+            if (path === '/auth/me') {
+              return new Response(
+                JSON.stringify({
+                  loginName: 'from-session',
+                  displayName: '一线',
+                  portal: 'business',
+                  mfaBound: true,
+                  stepUpExpiresAt: null,
+                  permissions: ['business:enter'],
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } },
+              )
+            }
+            if (path === '/auth/scopes') {
+              return new Response(JSON.stringify({ scopes: [] }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              })
+            }
+            if (path === '/health') {
+              return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              })
+            }
+            return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }}
+        />
+      </WebProviders>,
+    )
+    expect(await screen.findByTestId('recovery-codes')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
 })

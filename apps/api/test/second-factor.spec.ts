@@ -334,7 +334,7 @@ describe('可信代理名单为空', () => {
       expect(res.status).toBe(200)
       const body = (await res.json()) as { accessToken?: string; stepToken?: string; step?: string }
       expect(body.accessToken).toBeUndefined()
-      expect(body.step).toBe('secondFactor')
+      expect(body.step).toBe('bindSecondFactor')
       expect(body.stepToken?.length).toBeGreaterThan(0)
       expect(res.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
     } finally {

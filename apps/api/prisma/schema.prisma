@@ -98,6 +98,7 @@ model User {
   sessions           Session[]
   stepCredentials    StepCredential[]
   passwordHistory    PasswordHistory[]
+  recoveryCodes      RecoveryCode[]
   createdPoints      EnforcementPoint[] @relation("PointCreator")
   createdEvidence    EvidenceRecord[]   @relation("EvidenceCreator")
 }
@@ -146,8 +147,23 @@ model StepCredential {
   generation Int
   // 改密凭证的失败次数。复杂度或历史防重没通过也算。用尽后必须重新登录。
   failures   Int      @default(0)
+  // 尚未绑定时的临时种子，AES-256-GCM，附加认证数据是用户 id。校验通过才写入用户。
+  pendingTotpSecret String?
 
   @@unique([userId, portal])
+}
+
+// 恢复码只存哈希。明文只在生成当次的响应里。用掉的记下时刻，不删行。
+model RecoveryCode {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  codeHash   String
+  createdAt  DateTime
+  consumedAt DateTime?
+
+  @@unique([userId, codeHash])
+  @@index([userId])
 }
 
 model OrganizationAffiliation {

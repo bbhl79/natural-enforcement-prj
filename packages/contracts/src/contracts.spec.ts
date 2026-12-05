@@ -13,6 +13,12 @@ import {
 import { ValidationErrorSchema } from './http-errors.js'
 import { API_CONTRACT_ENDPOINTS } from './api-registry.js'
 import { ADMIN_STEP_UP_ENDPOINTS, ADMIN_STEP_UP_ROUTES, StepUpRequestSchema } from './admin-step-up.js'
+import {
+  AUTH_ENDPOINTS,
+  AUTH_ROUTES,
+  RecoveryCodesIssuedSchema,
+  RegenerateRecoveryCodesRequestSchema,
+} from './auth.js'
 import { PERMISSIONS } from './permissions.js'
 import { SecurityMarkSchema } from './enforcement-point.js'
 
@@ -311,5 +317,25 @@ describe('管理权限点全集', () => {
     expect(StepUpRequestSchema.safeParse({ totp: '123456' }).success).toBe(true)
     expect(StepUpRequestSchema.safeParse({ totp: '123456', extra: true }).success).toBe(false)
     expect(StepUpRequestSchema.safeParse({ totp: '12345' }).success).toBe(false)
+  })
+
+  it('重新生成恢复码进入契约注册表并声明 bearer，正文只接受六位动态口令', () => {
+    const endpoint = AUTH_ENDPOINTS.find(
+      (item) => item.method === 'post' && item.path === AUTH_ROUTES.recoveryCodesRegenerate,
+    )
+    expect(endpoint?.path).toBe('/auth/recovery-codes/regenerate')
+    expect(endpoint?.bearer).toBe(true)
+    expect(endpoint?.requestBody).toBe(RegenerateRecoveryCodesRequestSchema)
+    expect(endpoint?.responses[200]).toBe(RecoveryCodesIssuedSchema)
+    expect(endpoint?.responses[400]).toBeDefined()
+    expect(endpoint?.responses[401]).toBeDefined()
+    expect(API_CONTRACT_ENDPOINTS).toEqual(expect.arrayContaining([endpoint]))
+    expect(RegenerateRecoveryCodesRequestSchema.safeParse({ totp: '123456' }).success).toBe(true)
+    expect(RegenerateRecoveryCodesRequestSchema.safeParse({ totp: '123456', recoveryCode: 'code' }).success).toBe(
+      false,
+    )
+    expect(RegenerateRecoveryCodesRequestSchema.safeParse({ recoveryCode: 'code' }).success).toBe(false)
+    expect(RecoveryCodesIssuedSchema.safeParse({ recoveryCodes: Array.from({ length: 10 }, (_, index) => `c${index}`) }).success).toBe(true)
+    expect(RecoveryCodesIssuedSchema.safeParse({ recoveryCodes: ['only-one'] }).success).toBe(false)
   })
 })

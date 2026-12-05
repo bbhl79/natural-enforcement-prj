@@ -19,3 +19,15 @@ export function secondFactorPath(portal: Portal): string {
 export function accountPasswordPath(portal: Portal): string {
   return portal === 'admin' ? '/admin/account/password' : '/account/password'
 }
+
+export function bindPath(portal: Portal): string {
+  return portal === 'admin' ? '/admin/login/bind' : '/login/bind'
+}
+
+export function recoveryCodesPath(portal: Portal): string {
+  return portal === 'admin' ? '/admin/login/recovery-codes' : '/login/recovery-codes'
+}
+
+export function accountRecoveryPath(portal: Portal): string {
+  return portal === 'admin' ? '/admin/account/recovery-codes' : '/account/recovery-codes'
+}
