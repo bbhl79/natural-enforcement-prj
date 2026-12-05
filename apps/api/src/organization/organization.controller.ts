@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -67,6 +67,7 @@ export class OrganizationController {
   }
 
   @Post(':id')
+  @HttpCode(200)
   @ApiContractResponse({
     status: 200,
     description: '只改组织的显示名',
