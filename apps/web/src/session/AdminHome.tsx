@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Button } from 'antd'
 import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
+import { AuditScreen } from './AuditScreen.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
 import { adminLanding } from './landing.js'
@@ -49,7 +50,8 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       </nav>
       <AdminSessionBar fetchImpl={fetchImpl} />
       {menu && !allowed ? <div data-testid="admin-menu-unavailable" /> : null}
-      {menu && allowed ? <div data-testid={menu.screenTestId} /> : null}
+      {menu && allowed && menu.screenTestId === 'audit-board' ? <AuditScreen fetchImpl={fetchImpl} /> : null}
+      {menu && allowed && menu.screenTestId !== 'audit-board' ? <div data-testid={menu.screenTestId} /> : null}
     </>
   )
 }

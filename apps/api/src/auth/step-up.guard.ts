@@ -7,6 +7,7 @@ import { STEP_UP_REQUIRED, stepUpPermission } from './step-up.js'
 interface StepUpRequest {
   headers: { authorization?: string }
   params: { operation?: string }
+  stepUpOperation?: string
 }
 
 @Injectable()
@@ -15,7 +16,7 @@ export class StepUpGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<StepUpRequest>()
-    const operation = request.params.operation ?? ''
+    const operation = request.stepUpOperation ?? request.params.operation ?? ''
     const permission = stepUpPermission(operation)
     if (!permission) throw new ForbiddenException('没有这个权限')
     const session = await this.sessions.openAdmin(request.headers.authorization)

@@ -7,6 +7,7 @@
 //   - `// @gen:endpoint-spread` 之后插入 `...<UPPER>_ENDPOINTS,`。
 // 因此生成端点无需事后手工补注册表，OpenAPI 文档与运行时共享同一契约。
 import type { ApiContractEndpoint } from './api-contract.js'
+import { ADMIN_AUDIT_ENDPOINTS } from './admin-audit.js'
 import { ADMIN_STEP_UP_ENDPOINTS } from './admin-step-up.js'
 import { AUTH_ENDPOINTS } from './auth.js'
 import { ENFORCEMENT_POINT_ENDPOINTS } from './enforcement-point.js'
@@ -15,6 +16,7 @@ import { EVIDENCE_ENDPOINTS } from './evidence.js'
 
 export const API_CONTRACT_ENDPOINTS: readonly ApiContractEndpoint[] = [
   ...AUTH_ENDPOINTS,
+  ...ADMIN_AUDIT_ENDPOINTS,
   ...ADMIN_STEP_UP_ENDPOINTS,
   ...ENFORCEMENT_POINT_ENDPOINTS,
   ...EVIDENCE_ENDPOINTS,

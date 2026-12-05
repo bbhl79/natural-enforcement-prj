@@ -60,10 +60,14 @@ function adminFetch(options: {
   mfaBound: boolean
   stepUpExpiresAt: string | null
   onStepUp?: (body: unknown) => Response
+  onAudit?: (request: Request) => Promise<Response> | Response
 }): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
+    if (path === '/api/admin/audit' || path === '/api/admin/audit/export') {
+      return options.onAudit?.(request) ?? json({ records: [] })
+    }
     if (path === '/auth/me') {
       return json({
         loginName: 'from-session',
@@ -265,5 +269,110 @@ describe('管理会话条', () => {
     expect(shown).toBeLessThanOrEqual(5 * 60 * 1000)
     expect(shown).toBeGreaterThan(4 * 60 * 1000)
     expect(seen).toEqual([{ totp: '654321' }])
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('审计屏', () => {
+  it('按筛选查询，并用页面的访问令牌取回导出字节后保存', async () => {
+    rememberAccessToken('access-audit-page')
+    const calls: Array<{ path: string; authorization: string | null; body: string | null }> = []
+    const line = JSON.stringify({ eventType: 't170.saved' })
+    const downloads: Array<{ href: string; download: string }> = []
+    const created: string[] = []
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const originalClick = HTMLAnchorElement.prototype.click
+    URL.createObjectURL = (blob: Blob | MediaSource) => {
+      const href = `blob:audit-${created.length}`
+      created.push(blob instanceof Blob ? blob.type : '')
+      return href
+    }
+    URL.revokeObjectURL = () => undefined
+    HTMLAnchorElement.prototype.click = function click() {
+      downloads.push({ href: this.href, download: this.download })
+    }
+    try {
+      renderAt(
+        '/admin/audit',
+        adminFetch({
+          code: 'auditadmin',
+          permissions: AUDITADMIN,
+          mfaBound: true,
+          stepUpExpiresAt: null,
+          onAudit: async (request) => {
+            calls.push({
+              path: `${new URL(request.url).pathname}${new URL(request.url).search}`,
+              authorization: request.headers.get('authorization'),
+              body: request.method === 'GET' ? null : await request.clone().text(),
+            })
+            if (request.method === 'GET') {
+              return json({
+                records: [
+                  {
+                    occurredAt: '2026-01-01T00:00:00.000Z',
+                    eventType: 't170.saved',
+                    success: true,
+                    actorLogin: 'actor-1',
+                    actorDisplay: null,
+                    targetLogin: null,
+                    targetDisplay: null,
+                    sourceNote: null,
+                    beforeSnapshot: null,
+                    afterSnapshot: { kept: 'yes' },
+                  },
+                ],
+              })
+            }
+            return new Response(`${line}\n`, {
+              status: 200,
+              headers: { 'content-type': 'application/x-ndjson' },
+            })
+          },
+        }),
+      )
+      expect(await screen.findByTestId('audit-board')).toBeInTheDocument()
+      expect(screen.queryByTestId('org-tree')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('user-list')).not.toBeInTheDocument()
+      const from = screen.getByTestId('audit-from')
+      const to = screen.getByTestId('audit-to')
+      const operator = screen.getByTestId('audit-operator')
+      const target = screen.getByTestId('audit-target')
+      const eventType = screen.getByTestId('audit-event-type')
+      const success = screen.getByTestId('audit-success')
+      fireEvent.change(from, { target: { value: '2026-01-01T00:00:00.000Z' } })
+      fireEvent.change(to, { target: { value: '2026-01-02T00:00:00.000Z' } })
+      fireEvent.change(operator, { target: { value: 'actor-1' } })
+      fireEvent.change(target, { target: { value: 'target-1' } })
+      fireEvent.change(eventType, { target: { value: 't170.saved' } })
+      fireEvent.change(success, { target: { value: 'true' } })
+      fireEvent.click(screen.getByTestId('audit-query'))
+      expect(await screen.findByTestId('audit-row')).toHaveAttribute('data-event-type', 't170.saved')
+      fireEvent.click(screen.getByTestId('audit-export'))
+      await waitFor(() => expect(downloads).toHaveLength(1))
+      expect(calls.map((call) => call.authorization)).toEqual([
+        'Bearer access-audit-page',
+        'Bearer access-audit-page',
+      ])
+      expect(calls[0]?.path).toContain('/api/admin/audit?')
+      expect(calls[0]?.path).toContain('from=2026-01-01T00%3A00%3A00.000Z')
+      expect(calls[0]?.path).toContain('operator=actor-1')
+      expect(calls[0]?.path).toContain('eventType=t170.saved')
+      expect(calls[0]?.path).toContain('success=true')
+      expect(calls[1]?.path).toBe('/api/admin/audit/export')
+      expect(JSON.parse(calls[1]?.body ?? '{}')).toMatchObject({
+        from: '2026-01-01T00:00:00.000Z',
+        to: '2026-01-02T00:00:00.000Z',
+        operator: 'actor-1',
+        target: 'target-1',
+        eventType: 't170.saved',
+        success: 'true',
+      })
+      expect(downloads[0]?.download).toBe('audit.jsonl')
+      expect(downloads[0]?.href).toContain('blob:audit-0')
+    } finally {
+      URL.createObjectURL = originalCreate
+      URL.revokeObjectURL = originalRevoke
+      HTMLAnchorElement.prototype.click = originalClick
+    }
   }, SLOW_QEMU_TIMEOUT_MS)
 })
