@@ -28,7 +28,7 @@ expect() {
 [[ -x "$PREPUSH" ]] || { fail "pre-push 可执行" "$PREPUSH 不可执行"; }
 
 # --- 放行：唯一入口与只读观察 ---
-expect allow './devenv/devenv test:unit'
+expect allow './devenv/devenv up'
 expect allow './devenv/devenv gh issue view 152 --json body --jq .body'
 expect allow './devenv/devenv git-push origin HEAD:refs/heads/x'
 expect allow 'DEVENV_X=1 ./devenv/devenv doctor'
@@ -80,6 +80,52 @@ expect deny 'vitest run'
 expect deny 'eslint .'
 expect deny 'cat x | node'
 expect deny './devenv/devenv up && pnpm test'
+
+# --- 拒绝：门禁/测试/构建的原始输出未落盘 ---
+expect deny './devenv/devenv verify'
+expect deny './devenv/devenv test:unit'
+expect deny './devenv/devenv test test/x.spec.ts'
+expect deny './devenv/devenv lint'
+expect deny './devenv/devenv typecheck'
+expect deny './devenv/devenv build'
+expect deny './devenv/devenv supply-chain'
+expect deny './devenv/devenv --json verify'
+expect deny './devenv/devenv verify 2>&1 | tail -20'
+expect deny './devenv/devenv verify > /tmp/verify.log 2>&1'
+expect deny 'mkdir -p .artifacts/174-x && ./devenv/devenv verify'
+expect deny 'cat .artifacts/174-x/verify.log && ./devenv/devenv verify'
+expect deny 'git diff > .artifacts/174-x/diff.patch && ./devenv/devenv verify > /tmp/v.log'
+expect deny './devenv/devenv verify > .artifacts/174-x/verify.log 2>&1; ./devenv/devenv lint > /tmp/l.log'
+expect deny 'out=$(./devenv/devenv verify)'
+expect deny 'bash -c "./devenv/devenv verify"'
+expect deny './devenv/devenv test:devenv'
+
+# --- 放行：已重定向/tee 进证据目录 ---
+expect allow './devenv/devenv verify > .artifacts/174-x/verify.log 2>&1'
+expect allow './devenv/devenv test:unit > .artifacts/174-grant/verify.log 2>&1; echo "exit=$?"'
+expect allow './devenv/devenv verify 2>&1 | tee .artifacts/174-x/verify.log | tail -20'
+expect allow './devenv/devenv verify 2>&1 | tee -a .artifacts/174-x/verify.log | tail -20'
+expect allow './devenv/devenv --json verify > .artifacts/12-a/verify.jsonl 2> .artifacts/12-a/verify.err'
+expect allow 'mkdir -p .artifacts/174-x && ./devenv/devenv verify > .artifacts/174-x/verify.log 2>&1'
+expect allow './devenv/devenv verify > .artifacts/174-x/verify.log 2>&1 && ./devenv/devenv lint > .artifacts/174-x/lint.log 2>&1'
+expect allow './devenv/devenv e2e run > .artifacts/e2e/run-1/run.out 2>&1'
+expect allow 'out=$(./devenv/devenv verify > .artifacts/174-x/verify.log 2>&1)'
+expect allow 'bash -c "./devenv/devenv verify > .artifacts/9-z/v.log 2>&1"'
+expect allow 'git commit -m "run ./devenv/devenv verify before push"'
+expect allow 'cat .artifacts/174-x/verify.log'
+expect allow './devenv/devenv logs api --tail 20'
+expect allow './devenv/devenv exec -- pnpm --filter @ne/web exec vitest run test/x.spec.tsx'
+expect allow './devenv/devenv doctor'
+
+# --- heredoc：数据型正文不是命令（不误拒散文）；shell 型正文是命令（照常检查） ---
+expect allow $'cat >> notes.md <<\'EOF\'\n用 `devenv verify` 验证过，退出码 0。\nEOF'
+expect allow $'git commit -F - <<\'EOF\'\n./devenv/devenv verify 通过\nEOF'
+expect allow $'./devenv/devenv gh issue comment 1 --body - <<EOF\n收尾跑 `./devenv/devenv test` 与 `./devenv/devenv verify`\nEOF'
+expect allow $'echo "<<EOF" && ./devenv/devenv verify > .artifacts/174-x/verify.log 2>&1'
+expect deny $'bash <<\'EOF\'\n./devenv/devenv verify\nEOF'
+expect allow $'bash <<\'EOF\'\n./devenv/devenv verify > .artifacts/1-a/v.log 2>&1\nEOF'
+expect deny $'cat <<\'EOF\' | bash\n./devenv/devenv verify\nEOF'
+expect deny $'bash <<\'EOF\'\n./devenv/devenv verify > .artifacts/1-a/v.log 2>&1\n./devenv/devenv lint > /tmp/l.log\nEOF'
 
 # --- 拒绝：compose 与引擎写操作 ---
 expect deny 'docker compose up -d'

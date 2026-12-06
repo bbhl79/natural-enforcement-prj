@@ -8,17 +8,20 @@
 #
 # agent_surface_check <root>：写 AGENT_SURFACE_VIOLATIONS（换行分隔），干净返回 0，
 # 有违规返回 1。检查项：
-#   a) 指针完整性  AGENTS.md / CLAUDE.md / docs/agents/*.md 反引号内的仓库相对路径必须存在
-#   b) ADR 命名    docs/adr/ 文件名格式 + 时间戳合法 + 时间戳唯一（docs/agents/domain.md）
+#   a) 指针完整性  AGENTS.md / CLAUDE.md / docs/agents/*.md 反引号内的仓库相对路径必须存在；
+#                  紧跟「（可选）」的指针不检查（目标允许缺失，如尚未建立的 GLOSSARY.md）
+#   b) ADR 命名    docs/adr/ 文件名格式 + 时间戳合法 + 时间戳唯一
 #   c) 证据目录    EVIDENCE_DIR 默认值只落 .artifacts/<票号>-<slug>/ 或
 #                  .artifacts/{e2e,ci,auth-acceptance}/；.artifacts/ 必须被 .gitignore 忽略
 #   d) compose     devenv/compose*.yaml 禁止 network_mode: host 与宿主路径 bind 挂载
 #   e) 供应链补充  devenv/lib/supply-chain.sh 静态门禁尚未覆盖的声明
 #   f) 版本矩阵    docs/research/README.md 版本矩阵 ↔ catalog / images.lock 的精确 pin
 #   g) worktree    .worktreeinclude 三分类标题（自 docs_check 迁入）
+#   h) @import     CLAUDE.md 里 @路径 后必须是空白或行尾（否则 Claude Code 静默不导入），
+#                  且导入目标必须存在
 #
-# agent_surface_orphans <root>：docs/agents/*.md 必须能从 AGENTS.md 沿仓库相对引用
-# 传递到达（暂不接入 docs_check，留给调用方决定）。
+# agent_surface_orphans <root>：docs/agents/*.md 必须能从 AGENTS.md / CLAUDE.md 沿仓库相对
+# 引用传递到达（暂不接入 docs_check）。
 #
 # 判定口径（有意为之，避免把「文档树整体移除」误判为指针漂移）：
 #   - 目标缺失且其父目录也不存在 → 视为子树整体移除，不判悬空；
@@ -26,17 +29,14 @@
 #   - GLOSSARY.md 与 docs/adr/ 是领域文档对：docs/adr/ 不存在时不判 GLOSSARY.md 悬空。
 #
 # 已知偏离登记（pre-existing；本次不得改文档/脚本，故显式登记并上报，禁止新增）：
-#   1. docs/agents/domain.md 的 `docs/adr/2026-10-05-16-57-事件溯源订单模型.md` 是命名
-#      规则示例（该 ADR 从未存在），不是真实指针；
-#   2. docs/agents/supply-chain.md 的 `.claude/skills` 是 pnpm 安装期链接目标，仓库内不存在；
-#   3. docs/adr/ 有两条 ADR 共用时间戳 2026-11-29-00-30（charter 认领 / 毕业转写）；
+#   1. docs/adr/ 有两条 ADR 共用时间戳 2026-11-29-00-30（charter 认领 / 毕业转写）；
 #   修复任一条后应删除对应登记；新增登记需审查。
 # ============================================================================
 
 AGENT_SURFACE_VIOLATIONS=""
 
 # --- 已知偏离登记（见文件头说明） -------------------------------------------
-AS_KNOWN_POINTER_GAPS=$'docs/agents/domain.md|docs/adr/2026-10-05-16-57-事件溯源订单模型.md\ndocs/agents/supply-chain.md|.claude/skills'
+AS_KNOWN_POINTER_GAPS=''
 AS_KNOWN_ADR_DUP_TIMESTAMPS='2026-11-29-00-30'
 AS_KNOWN_EVIDENCE_DIRS=''
 
@@ -114,10 +114,11 @@ _as_pointer_spans() { # <file> → 每行一个反引号内、符合前缀约定
       line = $0
       while (match(line, /`[^`]+`/)) {
         span = substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+        if (line ~ /^[[:blank:]]*（可选）/) continue   # 显式标为可选的指针不检查
         if (span ~ /^(devenv|docs|apps|packages|\.claude|\.github)\/[^` ]+$/ \
             || span == ".worktreeinclude" || span == "GLOSSARY.md")
           print span
-        line = substr(line, RSTART + RLENGTH)
       }
     }
   ' "$1"
@@ -423,6 +424,25 @@ _as_check_worktreeinclude() { # <root>
   return 0
 }
 
+# --- h) CLAUDE.md 的 @import 语法 --------------------------------------------
+# Claude Code 只在 @路径 后面是空白或行尾时才导入该文件；紧跟标点（如句号）时静默不导入。
+# 消融评测里 B/C 的最小 CLAUDE.md 就因为一个句号导致 AGENTS.md 没进上下文（偏差 D1）。
+_as_check_claude_imports() { # <root>
+  local root="${1:-${REPO_ROOT:-.}}"
+  local f="$root/CLAUDE.md"
+  [[ -f "$f" ]] || return 0
+  local hit imp
+  while IFS= read -r hit; do
+    [[ -n "$hit" ]] || continue
+    _as_add "CLAUDE.md 的 @import「${hit}」后面紧跟标点，Claude Code 不会导入它（@路径 后必须是空白或行尾）"
+  done < <(LC_ALL=C grep -oE '(^|[[:space:]])@[A-Za-z0-9._/-]+\.md[^[:space:]]' "$f" 2>/dev/null | sed 's/^[[:space:]]*//' || true)
+  while IFS= read -r imp; do
+    [[ -n "$imp" ]] || continue
+    [[ -f "$root/$imp" ]] || _as_add "CLAUDE.md 的 @import 目标不存在：${imp}"
+  done < <(LC_ALL=C grep -oE '(^|[[:space:]])@[A-Za-z0-9._/-]+\.md' "$f" 2>/dev/null | sed 's/^[[:space:]]*@//' || true)
+  return 0
+}
+
 # --- 主检查 ------------------------------------------------------------------
 agent_surface_check() { # <root>
   local root="${1:-${REPO_ROOT:-.}}"
@@ -434,6 +454,7 @@ agent_surface_check() { # <root>
   _as_check_supply_chain_claims "$root"
   _as_check_version_matrix "$root"
   _as_check_worktreeinclude "$root"
+  _as_check_claude_imports "$root"
   [[ -z "$AGENT_SURFACE_VIOLATIONS" ]] && return 0
   return 1
 }
@@ -450,6 +471,7 @@ agent_surface_orphans() { # <root>
   local tmp
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/agent-surface-orphans.XXXXXX")" || return 0
   printf 'AGENTS.md\n' > "$tmp/queue"
+  if [[ -f "$root/CLAUDE.md" ]]; then printf 'CLAUDE.md\n' >> "$tmp/queue"; fi
   : > "$tmp/visited"
   while [[ -s "$tmp/queue" ]]; do
     : > "$tmp/next"

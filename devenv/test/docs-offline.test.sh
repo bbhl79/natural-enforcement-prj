@@ -30,8 +30,11 @@ mkdir -p "$ROOT" "$BIN" "$PRISTINE/devenv/lib" "$PRISTINE/docs/agents"
 # 复制当前工作树（含未提交修改，排除 git/运行产物），保证测试绑定实施中的文件。
 (
   cd "$REPO_ROOT"
-  git ls-files -co --exclude-standard -z \
-    | tar --null -T - -cf -
+  # 工作树里可能有已删但未暂存的文件（git ls-files 仍会列出），只打包存在的路径
+  git ls-files -co --exclude-standard -z |
+    while IFS= read -r -d '' f; do
+      if [ -e "$f" ]; then printf '%s\0' "$f"; fi
+    done | tar --null -T - -cf -
 ) | ( cd "$ROOT" && tar -xf - )
 
 git -C "$ROOT" init -q

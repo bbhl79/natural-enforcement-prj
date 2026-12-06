@@ -50,7 +50,7 @@ build_base() {
 领域文档：根目录 `GLOSSARY.md` + `docs/adr/`；细则见 `docs/agents/guide.md`。
 MD
   cat > "$BASE/CLAUDE.md" <<'MD'
-遵循 @AGENTS.md；细则见 `docs/agents/guide.md`。
+遵循 @AGENTS.md —— 细则见 `docs/agents/guide.md`。
 MD
   cat > "$BASE/docs/agents/guide.md" <<'MD'
 # 指引
@@ -188,7 +188,7 @@ expect_clean() { # <name> <dir>
   if (( RC == 0 )); then
     pass "$1"
   else
-    fail "$1" "期望洁净，实际（rc=$RC）：$(flat)"
+    fail "$1" "期望洁净，实际（rc=${RC}）：$(flat)"
   fi
 }
 
@@ -368,7 +368,11 @@ REDUCED="$SANDBOX/reduced"
 mkdir -p "$REDUCED"
 (
   cd "$REPO_ROOT"
-  git ls-files -co --exclude-standard -z | tar --null -T - -cf -
+  # 工作树里可能有已删但未暂存的文件（git ls-files 仍会列出），只打包存在的路径
+  git ls-files -co --exclude-standard -z |
+    while IFS= read -r -d '' f; do
+      if [ -e "$f" ]; then printf '%s\0' "$f"; fi
+    done | tar --null -T - -cf -
 ) | ( cd "$REDUCED" && tar -xf - )
 rm -rf "$REDUCED/docs/agents" "$REDUCED/docs/adr" "$REDUCED/GLOSSARY.md"
 expect_clean "T30 移除 docs/agents、docs/adr、GLOSSARY.md 的副本洁净" "$REDUCED"
@@ -399,6 +403,50 @@ RC=0
 agent_surface_orphans "$REPO_ROOT" || RC=$?
 printf '信息：真实仓库孤儿文档 rc=%s\n' "$RC"
 printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | sed '/^$/d; s/^/信息：  /'
+
+# ---------------------------------------------------------------------------
+# h) CLAUDE.md 的 @import 语法
+# ---------------------------------------------------------------------------
+F=$(new_case import-punct)
+printf '# Claude Code 项目指引\n\n项目规则见 @AGENTS.md。\n' > "$F/CLAUDE.md"
+RC=0
+agent_surface_check "$F" || RC=$?
+if (( RC == 1 )) && printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | grep -Fq '@import'; then
+  pass "T33 @import 后紧跟标点被判违规"
+else
+  fail "T33 @import 后紧跟标点被判违规" "rc=$RC 违规：$(printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | tr '\n' ';')"
+fi
+
+F=$(new_case import-missing)
+printf '# Claude Code 项目指引\n\n项目规则见 @MISSING.md\n' > "$F/CLAUDE.md"
+RC=0
+agent_surface_check "$F" || RC=$?
+if (( RC == 1 )) && printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | grep -Fq '@import 目标不存在'; then
+  pass "T34 @import 目标不存在被判违规"
+else
+  fail "T34 @import 目标不存在被判违规" "rc=$RC 违规：$(printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | tr '\n' ';')"
+fi
+
+F=$(new_case import-ok)
+printf '# Claude Code 项目指引\n\n项目规则见 @AGENTS.md\n' > "$F/CLAUDE.md"
+RC=0
+agent_surface_check "$F" || RC=$?
+if (( RC == 0 )); then
+  pass "T35 @import 后为行尾且目标存在时洁净"
+else
+  fail "T35 @import 后为行尾且目标存在时洁净" "rc=$RC 违规：$(printf '%s\n' "$AGENT_SURFACE_VIOLATIONS" | tr '\n' ';')"
+fi
+
+# ---------------------------------------------------------------------------
+# a) 可选指针：紧跟「（可选）」的悬空指针不判违规
+# ---------------------------------------------------------------------------
+F=$(new_case optional-pointer)
+printf '\n可选：`docs/agents/not-created-yet.md`（可选）。\n' >> "$F/AGENTS.md"
+expect_clean "T36 标为可选的悬空指针不判违规" "$F"
+
+F=$(new_case optional-pointer-control)
+printf '\n必读：`docs/agents/not-created-yet.md`。\n' >> "$F/AGENTS.md"
+expect_violation "T37 未标可选的悬空指针仍被检出" "$F" '指针悬空：AGENTS.md 引用 docs/agents/not-created-yet.md'
 
 printf '\n智能体界面离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
 (( FAILURES == 0 ))
