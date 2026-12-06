@@ -8,7 +8,7 @@
 #   2. Command 位置参数/选项必填可选、Action/逐命令退出码漂移 → 4 + docs；
 #   3. 并发语义、输出分流、全局/逐命令退出码契约删除或空集 → 4 + docs；
 #   4. docs/lint/lifecycle 提前失败时六阶段终值字段保持稳定；
-#   5. AGENTS/worktree/session 文档分类、指针与安全手工步骤存在。
+#   5. AGENTS 入口阅读预算；智能体界面静态门禁（指针完整性等）的 docs_check 接线。
 # ============================================================================
 set -Eeuo pipefail
 
@@ -55,14 +55,12 @@ cp -p "$ROOT/devenv/devenv" "$PRISTINE/devenv/devenv"
 cp -p "$ROOT/devenv/lib/docs.sh" "$PRISTINE/devenv/lib/docs.sh"
 cp -p "$ROOT/devenv/COMMANDS.md" "$PRISTINE/devenv/COMMANDS.md"
 cp -p "$ROOT/AGENTS.md" "$PRISTINE/AGENTS.md"
-cp -p "$ROOT/docs/agents/worktree-guide.md" "$PRISTINE/docs/agents/worktree-guide.md"
 
 restore_fixture() {
   cp -p "$PRISTINE/devenv/devenv" "$ROOT/devenv/devenv"
   cp -p "$PRISTINE/devenv/lib/docs.sh" "$ROOT/devenv/lib/docs.sh"
   cp -p "$PRISTINE/devenv/COMMANDS.md" "$ROOT/devenv/COMMANDS.md"
   cp -p "$PRISTINE/AGENTS.md" "$ROOT/AGENTS.md"
-  cp -p "$PRISTINE/docs/agents/worktree-guide.md" "$ROOT/docs/agents/worktree-guide.md"
 }
 
 cat > "$BIN/docker" <<'MOCK'
@@ -440,46 +438,16 @@ unset MOCK_FAIL_FRESHNESS
 if (( rc == 4 )); then pass "T15 新鲜度失败：verify → 4"; else fail "T15 新鲜度失败" "期望 4 实际 ${rc}：$(tail -3 "$SANDBOX/freshness-fail.err")"; fi
 assert_verify_schema freshness-fail '.docs == "ok" and .lint == "not-run" and .typecheck == "not-run" and .test_unit == "not-run" and .lifecycle == "not-run" and .diff == "not-run"'
 
-# T16：入口阅读预算与权威指针。
+# T16：入口阅读预算（指针完整性、worktree 三分类与证据目录约定已迁至
+# devenv/lib/agent-surface.sh，由 agent-surface-offline.test.sh 覆盖）。
 agents_lines="$(wc -l < "$REPO_ROOT/AGENTS.md" | tr -d ' ')"
-if (( agents_lines < 200 )); then pass "T15 AGENTS.md 少于 200 行（${agents_lines}）"; else fail "T15 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
-for pointer in 'devenv/COMMANDS.md' 'docs/agents/worktree-guide.md' 'docs/agents/session-protocol.md' 'docs/agents/issue-tracker.md'; do
-  if grep -q "$pointer" "$REPO_ROOT/AGENTS.md"; then pass "T15 AGENTS 指针：$pointer"; else fail "T15 AGENTS 指针" "缺 $pointer"; fi
-done
+if (( agents_lines < 200 )); then pass "T16 AGENTS.md 少于 200 行（${agents_lines}）"; else fail "T16 AGENTS.md 阅读预算" "实际 $agents_lines 行"; fi
 
-# T16：worktree 三分类与安全手工步骤。
-if [[ -f "$REPO_ROOT/.worktreeinclude" ]] \
-  && grep -q '^## 可复制' "$REPO_ROOT/.worktreeinclude" \
-  && grep -q '^## 每 worktree 必须重新生成' "$REPO_ROOT/.worktreeinclude" \
-  && grep -q '^## 不得复制' "$REPO_ROOT/.worktreeinclude"; then
-  pass "T16 .worktreeinclude 三分类齐全"
-else
-  fail "T16 .worktreeinclude" "缺文件或三分类标题"
-fi
-if [[ -f "$REPO_ROOT/docs/agents/worktree-guide.md" ]] \
-  && grep -q 'git worktree add' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q '保证边界' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q '.worktreeinclude' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q './devenv/devenv branch-cleanup' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q './devenv/devenv web --down' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && grep -q 'cd <主工作树>' "$REPO_ROOT/docs/agents/worktree-guide.md" \
-  && ! grep -Eq '^[[:space:]]*git (fetch origin|worktree remove|branch -d)' "$REPO_ROOT/docs/agents/worktree-guide.md"; then
-  pass "T16b worktree 手工步骤安全且删除只走 branch-cleanup"
-else
-  fail "T16b worktree 指引" "缺手工步骤/保证边界/安全删除约束"
-fi
-
-# T17：会话协议仅文档化，issue tracker 明确为状态事实源。
-if [[ -f "$REPO_ROOT/docs/agents/session-protocol.md" ]] \
-  && grep -q 'doctor' "$REPO_ROOT/docs/agents/session-protocol.md" \
-  && grep -q 'verify' "$REPO_ROOT/docs/agents/session-protocol.md" \
-  && grep -q '状态事实源' "$REPO_ROOT/docs/agents/issue-tracker.md" \
-  && grep -q 'charter claim' "$REPO_ROOT/docs/agents/issue-tracker.md" \
-  && ! grep -q -- '--add-assignee @me' "$REPO_ROOT/docs/agents/issue-tracker.md"; then
-  pass "T17 会话首尾协议与 issue 状态事实源已文档化"
-else
-  fail "T17 会话协议" "缺 session-protocol 或 issue-tracker 状态事实源声明"
-fi
+# T17：智能体界面静态门禁接线——AGENTS.md 悬空指针 → verify 4 + docs。
+restore_fixture
+printf '\n参见 `docs/agents/no-such-guide.md`。\n' >> "$ROOT/AGENTS.md"
+expect_docs_fail pointer-dangling '指针悬空：AGENTS.md 引用 docs/agents/no-such-guide.md'
+restore_fixture
 
 printf '\n文档离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
 (( FAILURES == 0 ))

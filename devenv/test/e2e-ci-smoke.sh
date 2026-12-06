@@ -13,7 +13,7 @@
 #               它是 #116/#117 的稳定夹具；永久修复 + 单测归 #117 项 8）
 #   all         依次执行全部演练（每步还原后再进行下一步）
 #
-# 证据：$EVIDENCE_DIR（默认 .artifacts/e2e-ci-smoke/<演练>/），每步 .out/.err/.exitcode；
+# 证据：$EVIDENCE_DIR（默认 .artifacts/112-e2e-ci-smoke/<演练>/），每步 .out/.err/.exitcode；
 # run 产物按 run 组织在 .artifacts/e2e/<run-id>/（ci-verdict.json 是逐条判定证据）。
 # 用法：bash devenv/test/e2e-ci-smoke.sh <baseline|infra|weaken|wording|locator|confirm-fix|all>
 # ============================================================================
@@ -22,7 +22,7 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 DEVENV="./devenv/devenv"
-EVIDENCE_DIR="${E2E_CI_SMOKE_EVIDENCE:-$REPO_ROOT/.artifacts/e2e-ci-smoke}"
+EVIDENCE_DIR="${E2E_CI_SMOKE_EVIDENCE:-$REPO_ROOT/.artifacts/112-e2e-ci-smoke}"
 CASE_REL="apps/e2e/tests/repro/def-0001.spec.ts"
 RECORD_REL="apps/e2e/defects/DEF-0001.json"
 SERVICE_REL="apps/api/src/enforcement-point/enforcement-point.service.ts"

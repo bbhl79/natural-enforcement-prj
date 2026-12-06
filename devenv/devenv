@@ -73,6 +73,8 @@ source "$REPO_ROOT/devenv/lib/branch-cleanup.sh"
 source "$REPO_ROOT/devenv/lib/reclaim.sh"
 # shellcheck source=lib/docs.sh
 source "$REPO_ROOT/devenv/lib/docs.sh"
+# shellcheck source=lib/agent-surface.sh
+source "$REPO_ROOT/devenv/lib/agent-surface.sh"
 
 trap 'e2e_cleanup_on_exit; gen_txn_rollback; lease_release_all; lock_release_all; snapshot_cleanup' EXIT
 
@@ -327,6 +329,21 @@ cmd_doctor() {
     fi
   else
     chk ci-workflows fail "$(ci_workflow_error_summary)。修复：CI 中一切项目操作改经 ./devenv/devenv（唯一入口，见 devenv/COMMANDS.md）"
+  fi
+
+  # git pre-push 守卫挂载（合规路径默认化；未挂载只告警，不阻塞开工）。
+  local hooks_path="" hooks_resolved=""
+  hooks_path="$(git -C "$REPO_ROOT" config --get core.hooksPath 2>/dev/null || true)"
+  if [[ -n "$hooks_path" ]]; then
+    case "$hooks_path" in
+      /*) hooks_resolved="$hooks_path" ;;
+      *) hooks_resolved="$REPO_ROOT/$hooks_path" ;;
+    esac
+  fi
+  if [[ "$hooks_resolved" == "$REPO_ROOT/devenv/hooks" && -x "$REPO_ROOT/devenv/hooks/pre-push" ]]; then
+    chk git-hooks ok "pre-push 守卫已挂载（裸 git push 被拒，只放行 devenv git-push）"
+  else
+    chk git-hooks warn "pre-push 守卫未挂载：裸 git push 仍可用个人凭据。启用：git config core.hooksPath devenv/hooks"
   fi
 
   # worktree 身份与 per-worktree 隔离状态（#59）：不触引擎，纯状态报告
@@ -1635,7 +1652,7 @@ case "$CMD" in
   test:auth:integration)  bash "$REPO_ROOT/devenv/test/integration.test.sh" "$@" ;;
   test:branch-protection) bash "$REPO_ROOT/devenv/test/branch-protection-acceptance.sh" "$@" ;;
   test:branch-cleanup)    bash "$REPO_ROOT/devenv/test/branch-cleanup-acceptance.sh" "$@" ;;
-  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" && bash "$REPO_ROOT/devenv/test/host-residue-check.test.sh" && bash "$REPO_ROOT/devenv/test/auth-distribution-offline.test.sh" ;;
+  test:devenv)            bash "$REPO_ROOT/devenv/test/stack-offline.test.sh" && bash "$REPO_ROOT/devenv/test/snapshot-offline.test.sh" && bash "$REPO_ROOT/devenv/test/isolation-offline.test.sh" && bash "$REPO_ROOT/devenv/test/supply-chain-offline.test.sh" && bash "$REPO_ROOT/devenv/test/ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-protection-offline.test.sh" && bash "$REPO_ROOT/devenv/test/branch-cleanup-offline.test.sh" && bash "$REPO_ROOT/devenv/test/gen-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-offline.test.sh" && bash "$REPO_ROOT/devenv/test/reclaim-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-lifecycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-charter-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-recycle-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-ci-offline.test.sh" && bash "$REPO_ROOT/devenv/test/e2e-verify-offline.test.sh" && bash "$REPO_ROOT/devenv/test/agent-surface-offline.test.sh" && bash "$REPO_ROOT/devenv/test/docs-offline.test.sh" && bash "$REPO_ROOT/devenv/test/host-residue-check.test.sh" && bash "$REPO_ROOT/devenv/test/auth-distribution-offline.test.sh" ;;
   help)                   usage; exit 0 ;;
   # 供应链静态门禁：不触引擎，可在任意平台/无引擎时执行
   supply-chain)           cmd_supply_chain "$@" ;;

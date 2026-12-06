@@ -40,13 +40,16 @@ setup() {
   # 输入，否则门禁会以「缺 pnpm-workspace.yaml」失败，掩盖引擎用例本身。
   cp "$REPO_ROOT/pnpm-workspace.yaml" "$REPO_ROOT/pnpm-lock.yaml" \
      "$REPO_ROOT/package.json" "$SANDBOX/"
-  mkdir -p "$SANDBOX/apps/api" "$SANDBOX/apps/web" "$SANDBOX/apps/e2e" \
-           "$SANDBOX/packages/contracts" "$SANDBOX/packages/tsconfig"
-  cp "$REPO_ROOT/apps/api/package.json" "$SANDBOX/apps/api/package.json"
-  cp "$REPO_ROOT/apps/web/package.json" "$SANDBOX/apps/web/package.json"
-  cp "$REPO_ROOT/apps/e2e/package.json" "$SANDBOX/apps/e2e/package.json"
-  cp "$REPO_ROOT/packages/contracts/package.json" "$SANDBOX/packages/contracts/package.json"
-  cp "$REPO_ROOT/packages/tsconfig/package.json" "$SANDBOX/packages/tsconfig/package.json"
+  # 逐个镜像仓库里全部 workspace 的 package.json（含 lockfile 未列为 importer 的
+# packages/tsconfig）：漏掉后加的 workspace 会让供应链门禁以「锁文件出现
+# manifest 未声明的直接依赖」失败，把本文件用例全部染红（实测假失败）。
+local _imp _rel
+for _imp in "$REPO_ROOT"/apps/* "$REPO_ROOT"/packages/*; do
+  [[ -f "$_imp/package.json" ]] || continue
+  _rel="${_imp#"$REPO_ROOT"/}"
+  mkdir -p "$SANDBOX/$_rel"
+  cp "$_imp/package.json" "$SANDBOX/$_rel/package.json"
+done
 
   # mock docker：version 输出可配置 JSON；compose version 正常；ps 空；image inspect 未构建
   cat > "$SANDBOX/stubbin/docker" <<'EOF'

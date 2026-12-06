@@ -37,17 +37,20 @@ echo "沙箱：$SANDBOX"
 MINI="$SANDBOX/mini"
 mkdir -p "$MINI"
 cp -r "$REPO_ROOT/devenv" "$MINI/devenv"
-mkdir -p "$MINI/apps/api" "$MINI/apps/web" "$MINI/apps/e2e" \
-         "$MINI/packages/contracts" "$MINI/packages/tsconfig"
 printf 'node_modules/\n.devenv-state/\n.artifacts/\n' > "$MINI/.gitignore"
 cp "$REPO_ROOT/package.json" "$MINI/package.json"
 cp "$REPO_ROOT/pnpm-lock.yaml" "$MINI/pnpm-lock.yaml"
 cp "$REPO_ROOT/pnpm-workspace.yaml" "$MINI/pnpm-workspace.yaml"
-cp "$REPO_ROOT/apps/api/package.json" "$MINI/apps/api/package.json"
-cp "$REPO_ROOT/apps/web/package.json" "$MINI/apps/web/package.json"
-cp "$REPO_ROOT/apps/e2e/package.json" "$MINI/apps/e2e/package.json"
-cp "$REPO_ROOT/packages/contracts/package.json" "$MINI/packages/contracts/package.json"
-cp "$REPO_ROOT/packages/tsconfig/package.json" "$MINI/packages/tsconfig/package.json"
+# 逐个镜像仓库里全部 workspace 的 package.json（含 lockfile 未列为 importer 的
+# packages/tsconfig）：漏掉后加的 workspace 会让供应链门禁以「锁文件出现
+# manifest 未声明的直接依赖」失败，把本文件用例全部染红（实测假失败）。
+_imp=""; _rel=""
+for _imp in "$REPO_ROOT"/apps/* "$REPO_ROOT"/packages/*; do
+  [[ -f "$_imp/package.json" ]] || continue
+  _rel="${_imp#"$REPO_ROOT"/}"
+  mkdir -p "$MINI/$_rel"
+  cp "$_imp/package.json" "$MINI/$_rel/package.json"
+done
 printf '{"compilerOptions":{}}\n' > "$MINI/packages/tsconfig/tsconfig.json"
 git -C "$MINI" init -q
 git -C "$MINI" config user.email "offline@test"

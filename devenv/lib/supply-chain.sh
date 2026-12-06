@@ -32,6 +32,12 @@ sc_is_versioned_key() {
   [[ "${1:-}" =~ ^(@[^/@]+/[^/@]+|[^/@][^/@]*)@[^@/]+$ ]]
 }
 
+# 冷却期例外键：必须是精确 pkg@version（版本部分以数字开头且不含范围/通配符）。
+# sc_is_versioned_key 只要求「有 @」，`zod@^4.6.7` / `zod@*` 也会通过，故另立此判定。
+sc_is_exact_key() {
+  [[ "${1:-}" =~ ^(@[^/@]+/[^/@]+|[^/@][^/@]*)@[0-9][0-9A-Za-z.+-]*$ ]]
+}
+
 sc_trim() { local s="${1:-}"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"; printf '%s' "$s"; }
 sc_unquote() {
   local s="${1:-}" c
@@ -300,10 +306,18 @@ supply_chain_static_check() {
   [[ -z "$mrait" || "$mrait" == "false" ]] || sc_fail "禁止 minimumReleaseAgeIgnoreMissingTime: true（缺发布时间时不得静默跳过冷却期检查）"
   danger="$(sc_yaml_scalar "$ws" dangerouslyAllowAllBuilds)"
   [[ -z "$danger" || "$danger" == "false" ]] || sc_fail "禁止 dangerouslyAllowAllBuilds: true（构建脚本必须逐版本审批）"
+  # pnpm 12.21 不生效的旧键（docs/agents/supply-chain.md）：出现即视为配置漂移，
+  # 否则构建脚本审批会被误以为已声明（与 agent-surface.sh 的静态检查同口径）。
+  local banned
+  for banned in onlyBuiltDependencies ignoredBuiltDependencies; do
+    if LC_ALL=C grep -Eq "^[[:space:]]*${banned}[[:space:]]*:" "$ws"; then
+      sc_fail "pnpm-workspace.yaml 禁止 ${banned}（pnpm 12.21 不生效；构建脚本只认版本化 allowBuilds）"
+    fi
+  done
   while IFS= read -r ex; do
     [[ -n "$ex" ]] || continue
-    if ! sc_is_versioned_key "$ex"; then
-      sc_fail "minimumReleaseAgeExclude 例外必须精确到版本（pkg@version）：${ex}（禁止裸包名/通配；紧急流程见 docs/agents/supply-chain.md）"
+    if ! sc_is_exact_key "$ex"; then
+      sc_fail "minimumReleaseAgeExclude 例外必须精确到版本（pkg@version）：${ex}（禁止裸包名/范围/通配；紧急流程见 docs/agents/supply-chain.md）"
     fi
   done < <(sc_yaml_list "$ws" minimumReleaseAgeExclude)
 

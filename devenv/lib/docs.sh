@@ -6,7 +6,9 @@
 #   - 手册 Action/Command/退出码表中的命令路径与选项；
 #   - devenv --help 的命令路径与选项；
 #   - 全局退出码枚举与输出协议/JSON schema 章节；
-#   - AGENTS 入口预算、worktree 三分类、会话协议与状态事实源指针。
+#   - AGENTS 入口阅读预算；
+#   - 智能体界面静态门禁（devenv/lib/agent-surface.sh：指针完整性 / ADR 命名 /
+#     证据目录约定 / compose 无 bind / 供应链补充声明 / 版本矩阵 / worktree 三分类）。
 # 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读，不生成第二份命令表。
 # ============================================================================
 
@@ -480,42 +482,33 @@ docs_check() { # <help-file>
     _docs_add_violation "devenv --help 未说明 --json 输出协议"
   fi
 
-  # 4) 短入口文档：阅读预算 + 权威指针（不以行数替代指针质量）。
+  # 4) 短入口文档：阅读预算（指针完整性与 worktree 三分类见 agent_surface_check）。
   local agents_lines
   agents_lines="$(wc -l < "$root/AGENTS.md" 2>/dev/null | tr -d ' ' || printf '0')"
   if (( agents_lines >= 200 )); then
     _docs_add_violation "AGENTS.md 达到 ${agents_lines} 行，超出 <200 行阅读预算"
   fi
-  local pointer
-  for pointer in \
-    'devenv/COMMANDS.md' \
-    'docs/agents/worktree-guide.md' \
-    'docs/agents/session-protocol.md' \
-    'docs/agents/issue-tracker.md'; do
-    grep -q "$pointer" "$root/AGENTS.md" 2>/dev/null \
-      || _docs_add_violation "AGENTS.md 缺权威指针：${pointer}"
-  done
 
-  # 5) worktree 三分类与手工步骤；会话协议仅文档化。
-  if [[ ! -f "$root/.worktreeinclude" ]] \
-    || ! grep -q '^## 可复制' "$root/.worktreeinclude" \
-    || ! grep -q '^## 每 worktree 必须重新生成' "$root/.worktreeinclude" \
-    || ! grep -q '^## 不得复制' "$root/.worktreeinclude"; then
-    _docs_add_violation ".worktreeinclude 缺可复制/每 worktree 必须重新生成/不得复制三分类"
+  # 5) 智能体界面静态门禁（指针完整性 / ADR 命名 / 证据目录 / compose 无 bind /
+  #    供应链补充声明 / 版本矩阵 / .worktreeinclude 三分类）。
+  if ! declare -F agent_surface_check >/dev/null 2>&1; then
+    local _docs_lib_dir
+    _docs_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # shellcheck source=agent-surface.sh
+    if [[ -f "$_docs_lib_dir/agent-surface.sh" ]]; then
+      source "$_docs_lib_dir/agent-surface.sh"
+    fi
   fi
-  if [[ ! -f "$root/docs/agents/worktree-guide.md" ]] \
-    || ! grep -q 'git worktree add' "$root/docs/agents/worktree-guide.md" \
-    || ! grep -q '保证边界' "$root/docs/agents/worktree-guide.md" \
-    || ! grep -q '.worktreeinclude' "$root/docs/agents/worktree-guide.md"; then
-    _docs_add_violation "worktree 指引缺手工步骤、保证边界或 .worktreeinclude 指针"
-  fi
-  if [[ ! -f "$root/docs/agents/session-protocol.md" ]] \
-    || ! grep -q 'doctor' "$root/docs/agents/session-protocol.md" \
-    || ! grep -q 'verify' "$root/docs/agents/session-protocol.md"; then
-    _docs_add_violation "会话首尾协议缺 doctor/verify 文档化步骤"
-  fi
-  if ! grep -q '状态事实源' "$root/docs/agents/issue-tracker.md" 2>/dev/null; then
-    _docs_add_violation "issue tracker 未明确为状态事实源"
+  if declare -F agent_surface_check >/dev/null 2>&1; then
+    if ! agent_surface_check "$root"; then
+      local surface_violation
+      while IFS= read -r surface_violation; do
+        [[ -n "$surface_violation" ]] || continue
+        _docs_add_violation "$surface_violation"
+      done <<< "$AGENT_SURFACE_VIOLATIONS"
+    fi
+  else
+    _docs_add_violation "devenv/lib/agent-surface.sh 缺失（智能体界面静态门禁不可用）"
   fi
 
   if [[ -n "$DOCS_VIOLATIONS" ]]; then

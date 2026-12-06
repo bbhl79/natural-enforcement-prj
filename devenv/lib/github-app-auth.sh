@@ -189,10 +189,13 @@ gha_cmd_git_push() {
 
   local token
   token=$(gha_mint_token) || return
-  GH_APP_INSTALLATION_TOKEN="$token" \
+  # DEVENV_GIT_PUSH=1 + 按调用挂载 devenv/hooks：pre-push 守卫只放行本入口，
+  # 裸 git push 在已配置 core.hooksPath 的克隆里一律被拒。
+  GH_APP_INSTALLATION_TOKEN="$token" DEVENV_GIT_PUSH=1 \
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false \
   env -u GITHUB_TOKEN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN \
   git -C "$REPO_ROOT" \
+      -c core.hooksPath="$REPO_ROOT/devenv/hooks" \
       -c credential.helper= \
       -c credential.https://github.com.helper= \
       -c "credential.https://github.com.helper=!\"$REPO_ROOT/devenv/bin/github-app-git-credential\"" \

@@ -793,9 +793,10 @@ describe('验收不写死种子号码', () => {
       new URL('../src/taskforce/taskforce.controller.ts', import.meta.url),
     ]
     const source = files.map((file) => readFileSync(file, 'utf8')).join('\n')
-    for (const phone of ['13800000001', '13800000002', '13800000003', '13800000004']) {
-      expect(source.includes(phone), phone).toBe(false)
-    }
+    // 不复制种子手机号字面量（那会让本文件成为第二个事实源，并与 auth-distribution
+    // 离线门禁冲突；容器里也读不到 devenv/lib/stack.sh）。改为更强的断言：专班实现
+    // 不得写死任何大陆手机号。
+    expect(source, '专班实现不应写死任何大陆手机号').not.toMatch(/1[3-9]\d{9}/)
   })
 })
 
