@@ -9,7 +9,8 @@
 #   3. 并发语义、输出分流、全局/逐命令退出码契约删除或空集 → 4 + docs；
 #   4. docs/lint/lifecycle 提前失败时六阶段终值字段保持稳定；
 #   5. AGENTS 入口阅读预算；智能体界面静态门禁（指针完整性等）的 docs_check 接线。
-#   6. 命令表「用途」列与「命令速查」生成区：手改/缺失即漂移，`devenv docs --write` 重写。
+#   6. 命令表「用途」列与「命令速查」生成区：手改/缺失即漂移，`devenv docs --write` 重写；
+#   7. 帮助描述由「用途」列渲染：渲染诊断标记（无表项/未引用）与用途以 [ 开头即漂移。
 # ============================================================================
 set -Eeuo pipefail
 
@@ -56,12 +57,14 @@ printf 'SNAPSHOT_HASH=%s\nIMAGE_ID=%s\nTOOLS_INPUT_HASH=%s\nTOOLS_IMAGE_ID=%s\nB
   "$TREE" "$WS_ID" "$TOOLS_HASH" "$TOOLS_ID" > "$ROOT/.devenv-state/workspace-image.env"
 
 cp -p "$ROOT/devenv/devenv" "$PRISTINE/devenv/devenv"
+cp -p "$ROOT/devenv/usage.tmpl" "$PRISTINE/devenv/usage.tmpl"
 cp -p "$ROOT/devenv/lib/docs.sh" "$PRISTINE/devenv/lib/docs.sh"
 cp -p "$ROOT/devenv/COMMANDS.md" "$PRISTINE/devenv/COMMANDS.md"
 cp -p "$ROOT/AGENTS.md" "$PRISTINE/AGENTS.md"
 
 restore_fixture() {
   cp -p "$PRISTINE/devenv/devenv" "$ROOT/devenv/devenv"
+  cp -p "$PRISTINE/devenv/usage.tmpl" "$ROOT/devenv/usage.tmpl"
   cp -p "$PRISTINE/devenv/lib/docs.sh" "$ROOT/devenv/lib/docs.sh"
   cp -p "$PRISTINE/devenv/COMMANDS.md" "$ROOT/devenv/COMMANDS.md"
   cp -p "$PRISTINE/AGENTS.md" "$ROOT/AGENTS.md"
@@ -156,6 +159,12 @@ expect_docs_rc() { # <name> <expected-rc> [docs args...]
   if (( rc == expected )); then pass "${name}：docs → ${expected}"; else fail "$name" "期望 ${expected} 实际 ${rc}：$(tail -3 "$prefix.err")"; fi
 }
 
+run_help() { # <out-prefix>（帮助文本走 stderr：usage >&2）
+  local prefix="$1" rc=0
+  ( cd "$ROOT" && ./devenv/devenv --help ) >"$prefix.out" 2>"$prefix.err" || rc=$?
+  return "$rc"
+}
+
 expect_docs_fail() { # <name> <fixed-string>
   local name="$1" pattern="$2" rc=0
   run_verify "$SANDBOX/$name" || rc=$?
@@ -184,11 +193,10 @@ assert_verify_schema baseline '.docs == "ok" and .lint == "ok" and .typecheck ==
 
 # T2：帮助命令字段漂移 → 4 + docs，且未运行阶段显式 not-run。
 awk '
-  /^  doctor[[:space:]]/ { sub(/doctor/, "doctor --bogus") }
+  /^  doctor$/ { sub(/doctor/, "doctor --bogus") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail help-drift 'doctor pos=- opts=--bogus:1:0'
 assert_verify_schema help-drift '.docs == "fail(4)" and .lint == "not-run" and .typecheck == "not-run" and .test_unit == "not-run" and .lifecycle == "not-run" and .diff == "not-run" and .categories == "docs"'
 
@@ -206,28 +214,37 @@ restore_fixture
 awk '
   /^退出码：/ { $0 = $0 " | 99 未登记演练" }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail exit-drift '退出码 99 仅在帮助全局枚举出现'
 
-# T5：帮助尾部逐命令 Action/退出码同源字段被篡改 → 4 + docs。
+# T5：帮助描述与命令表断开（渲染器拿不到表）→ 帮助留下【无表项】标记 → 4 + docs。
+#     模板语法未变，字段级比较（检查 1）仍通过——只有标记检查能拦住。
 restore_fixture
 awk '
-  /printf .*\[field\]/ { sub(/"\$exits"/, "\"0 或 4\"") }
+  /^    _docs_manual_quick_records "\$manual"/ { sub(/_docs_manual_quick_records "\$manual"/, ":"); print; next }
   { print }
 ' "$ROOT/devenv/lib/docs.sh" > "$ROOT/devenv/lib/docs.sh.tmp"
 mv "$ROOT/devenv/lib/docs.sh.tmp" "$ROOT/devenv/lib/docs.sh"
-expect_docs_fail field-drift 'devenv doctor | action=一键体检（'
+expect_docs_fail render-missing-entry '帮助含渲染诊断标记'
+expect_docs_fail render-missing-entry-detail '【无表项：doctor】'
+
+# T5b：模板解析结果为空（渲染器列不出任何用法行）→ 表里每行都留下【未引用】标记 → 4 + docs。
+restore_fixture
+awk '
+  /^  _docs_help_commands "\$template"/ { sub(/_docs_help_commands "\$template"/, ":"); print; next }
+  { print }
+' "$ROOT/devenv/lib/docs.sh" > "$ROOT/devenv/lib/docs.sh.tmp"
+mv "$ROOT/devenv/lib/docs.sh.tmp" "$ROOT/devenv/lib/docs.sh"
+expect_docs_fail render-unreferenced '【未引用：devenv doctor】'
 
 # T6：删除必填位置参数（gh <args...> → gh）→ 4 + docs。
 restore_fixture
 awk '
   /^  gh <args\.\.\.>/ { sub(/gh <args\.\.\.>/, "gh") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail positional-drift 'gh pos=r'
 
 # T7：必填选项改可选（e2e retire --reason → [--reason]）→ 4 + docs。
@@ -235,9 +252,8 @@ restore_fixture
 awk '
   /^  e2e retire / { sub(/--reason R/, "[--reason R]") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail required-option-drift '--reason:1:1'
 
 # T8：可选选项改必填（down [--volumes] → --volumes）→ 4 + docs。
@@ -245,9 +261,8 @@ restore_fixture
 awk '
   /^  down / { sub(/\[--volumes\]/, "--volumes") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail optional-option-drift '--volumes:0:0'
 
 # T9：多形态命令的可选改必填（graduate [--fixed] → --fixed）→ 4 + docs。
@@ -255,19 +270,17 @@ restore_fixture
 awk '
   /^  e2e graduate / { sub(/\[--fixed\]/, "--fixed") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail multi-required-drift '--fixed:0:0'
 
 # T10：删除多形态命令的一个形态（branch-protection 基础形态）→ 4 + docs。
 restore_fixture
 awk '
-  /^  branch-protection[[:space:]]+Git 保护配置漂移核对/ { next }
+  /^  branch-protection$/ { next }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail variant-deletion 'branch-protection pos=- opts=-'
 
 # T11：删除并发语义整节 → 4 + docs。
@@ -326,9 +339,8 @@ mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 awk '
   /^退出码：/ { next }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail empty-exit-codes '全局退出码枚举为空'
 
 # T12：逐命令声明 exit 1，但全局表/帮助图例漏登 → 4 + docs。
@@ -341,9 +353,8 @@ mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 awk '
   /^退出码：/ { sub(/1 测试\/harness 失败 \| /, "") }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail missing-exit-1 '逐命令退出码 1 未进入手册全局枚举'
 
 # T16：Action 置空（同源索引同步为空）→ 仍必须拒绝。
@@ -365,11 +376,10 @@ awk -F '|' '
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 awk '
-  /^  doctor[[:space:]]/ { next }
+  /^  doctor$/ { next }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail empty-command '命令表行字段非法'
 
 # T18：退出码置空且同步删除帮助形态 → 仍必须拒绝。
@@ -381,11 +391,10 @@ awk -F '|' '
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 awk '
-  /^  doctor[[:space:]]/ { next }
+  /^  doctor$/ { next }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail empty-command-exit '命令表行字段非法'
 
 # T19：删除整个退出码列（两列 malformed row）→ 仍必须拒绝。
@@ -396,11 +405,10 @@ awk -F '|' '
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
 awk '
-  /^  doctor[[:space:]]/ { next }
+  /^  doctor$/ { next }
   { print }
-' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail missing-exit-column '命令表列数不足/缺退出码或用途列'
 
 # T20：反向退出码范围 23–20 → 4 + docs。
@@ -519,9 +527,8 @@ expect_docs_rc quick-index-missing-write 4 --write
 
 # T22：帮助缺 `docs [--write]` 形态 → 4 + docs。
 restore_fixture
-awk '!/^  docs \[--write\]/' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
-mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
-chmod +x "$ROOT/devenv/devenv"
+awk '!/^  docs \[--write\]/' "$ROOT/devenv/usage.tmpl" > "$ROOT/devenv/usage.tmpl.tmp"
+mv "$ROOT/devenv/usage.tmpl.tmp" "$ROOT/devenv/usage.tmpl"
 expect_docs_fail docs-help-missing '命令字段仅手册存在：docs'
 
 # T23：devenv docs 基线 → 0（只跑文档门禁，不触引擎）；未知参数 → 2。
@@ -533,6 +540,52 @@ else
   fail "docs-baseline：终值 schema" "$(tail -1 "$SANDBOX/docs-baseline.out")"
 fi
 expect_docs_rc docs-unknown-arg 2 --bogus
+
+# T24：用途以 [ 开头 → 4 + docs（渲染出的描述行会被帮助解析器当成语法折行）。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /^\| 一键体检/ { $5 = " [--x] 体检探针"; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail bracket-use '用途不得以 [ 开头'
+
+# T25：描述单源——只改命令表「用途」一处，`docs --write` 同步速查区后，帮助与速查区
+#      都跟着变，verify 仍全绿；帮助不再有 [field] 索引，也不含渲染诊断标记。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /^\| 一键体检/ { $5 = " 体检改写探针"; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_rc single-source-rewrite 0 --write
+rc=0
+run_help "$SANDBOX/single-source-help" || rc=$?
+if (( rc == 0 )); then pass "single-source：--help → 0"; else fail "single-source：--help" "期望 0 实际 ${rc}：$(tail -3 "$SANDBOX/single-source-help.err")"; fi
+if grep -Eq '^  doctor +体检改写探针$' "$SANDBOX/single-source-help.err"; then
+  pass "single-source：帮助的 doctor 描述来自命令表"
+else
+  fail "single-source：帮助描述" "doctor 行缺改写后的用途：$(grep '^  doctor' "$SANDBOX/single-source-help.err")"
+fi
+if grep -Fq '| `devenv doctor` | 体检改写探针 |' "$ROOT/devenv/COMMANDS.md"; then
+  pass "single-source：命令速查区同步为改写后的用途"
+else
+  fail "single-source：命令速查区" "缺改写后的用途"
+fi
+if grep -Fq '[field]' "$SANDBOX/single-source-help.err"; then
+  fail "single-source：帮助" "仍含 [field] 同源索引行"
+else
+  pass "single-source：帮助不再含 [field] 索引"
+fi
+if grep -Fq '【' "$SANDBOX/single-source-help.err"; then
+  fail "single-source：帮助" "含渲染诊断标记"
+else
+  pass "single-source：帮助不含渲染诊断标记"
+fi
+expect_docs_rc single-source-docs 0
+restore_fixture
 
 printf '\n文档离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
 (( FAILURES == 0 ))

@@ -4,14 +4,14 @@
 #
 # COMMANDS.md 是命令面唯一权威。本库独立解析：
 #   - 手册 Action/Command/退出码/用途表中的命令路径与选项；
-#   - devenv --help 的命令路径与选项；
+#   - devenv --help 的命令路径与选项（帮助描述由「用途」列渲染，见 usage_render）；
 #   - 「命令速查」生成区与命令表的同源（`devenv docs --write` 重写）；
 #   - 全局退出码枚举与输出协议/JSON schema 章节；
 #   - AGENTS 入口阅读预算；
 #   - 智能体界面静态门禁（devenv/lib/agent-surface.sh：指针完整性 / ADR 命名 /
 #     证据目录约定 / compose 无 bind / 供应链补充声明 / 版本矩阵 / worktree 三分类）。
-# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读；命令速查是
-# 命令表的生成视图，不是第二份事实源。
+# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读；命令速查与
+# 帮助描述都是命令表的生成视图，不是第二份事实源。
 # ============================================================================
 
 DOCS_VIOLATIONS=""
@@ -75,6 +75,8 @@ _docs_manual_row_errors() { # <COMMANDS.md>
           printf "line %d: 退出码字段无数字：%s\n", NR, exits
         else if (length(use) > 240)
           printf "line %d: 用途超过 240（字节或字符，随 awk 实现）：%s\n", NR, use
+        else if (substr(use, 1, 1) == "[")
+          printf "line %d: 用途不得以 [ 开头（帮助解析器会把它当作语法折行）：%s\n", NR, use
       }
       next
     }
@@ -82,8 +84,8 @@ _docs_manual_row_errors() { # <COMMANDS.md>
   ' "$1"
 }
 
-# 从手册命令表提取同源机器字段：raw command <TAB> Action <TAB> exit cell。
-# devenv --help 尾部由这些字段生成，避免自然语言帮助与权威表各自漂移。
+# 从手册命令表提取机器字段：raw command <TAB> Action <TAB> exit cell。
+# 只供门禁核对（字段非空、逐命令退出码 ⊆ 全局枚举）；帮助不再复制这份索引。
 _docs_manual_field_records() { # <COMMANDS.md>
   awk '
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
@@ -200,16 +202,65 @@ docs_write_quick_index() { # <COMMANDS.md>
   return 0
 }
 
-# 帮助尾部的同源字段索引（人读；verify 再独立解析回比）。
-usage_command_fields() {
-  local root="${REPO_ROOT:-.}"
-  if [[ ! -f "$root/devenv/COMMANDS.md" ]]; then
-    printf '  [field] ERROR: COMMANDS.md 缺失\n'
-    return 0
+# 帮助渲染：模板只列语法（段标题 + 用法行 + 退出码图例），用法行的描述取自
+# COMMANDS.md 命令表「用途」列，按归一化语法键连接。模板里有表里没有的语法、或
+# 表里有模板没列的命令，都在帮助里留下诊断标记（docs_check 据此判漂移）。
+usage_render() { # <template-file>
+  local root="${REPO_ROOT:-.}" template="$1" tmp manual
+  manual="$root/devenv/COMMANDS.md"
+  tmp="$(mktemp -d /tmp/devenv-usage.XXXXXX)" || return 1
+  _docs_help_commands "$template" \
+    | LC_ALL=C awk -F '\t' '{ printf "%s\t%s\tH%d\n", $1, $2, NR }' > "$tmp/help.in"
+  if [[ -f "$manual" ]]; then
+    _docs_manual_quick_records "$manual" \
+      | LC_ALL=C awk -F '\t' '{ printf "%s\t%s\tM%d\n", $1, $2, NR }' > "$tmp/manual.in"
+  else
+    : > "$tmp/manual.in"
   fi
-  _docs_manual_field_records "$root/devenv/COMMANDS.md" | while IFS=$'\t' read -r command action exits; do
-    printf '  [field] %s | action=%s | exits=%s\n' "$command" "$action" "$exits"
-  done
+  cat "$tmp/help.in" "$tmp/manual.in" | _docs_normalize_commands > "$tmp/keys"
+  # LC_ALL=C：按字节算宽度（各平台 awk 的 length 语义一致），多字节字符原样透传。
+  LC_ALL=C awk -F '\t' '
+    function matched(hid, mi,    i, j, a, b, na, nb) {
+      # 每个键后带换行，split 的末元素为空串——空串不得算相等
+      na = split(keys[hid], a, "\n"); nb = split(keys[mi], b, "\n")
+      for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) if (a[i] != "" && a[i] == b[j]) return 1
+      return 0
+    }
+    function render(raw, use) {
+      if (length("  " raw) < 26) printf "  %-26s%s\n", raw, use
+      else printf "  %s\n%28s%s\n", raw, "", use
+    }
+    function unpipe(s,    out, i) {
+      out = ""
+      while ((i = index(s, "@@PIPE@@")) > 0) { out = out substr(s, 1, i - 1) "|"; s = substr(s, i + 10) }
+      return out s
+    }
+    FILENAME == ARGV[1] { keys[$5] = keys[$5] $1 "\t" $2 "\t" $3 "\t" $4 "\n"; next }
+    FILENAME == ARGV[2] { mraw[++mcount] = unpipe($1); muse[mcount] = unpipe($2); mid[mcount] = $3; next }
+    FILENAME == ARGV[3] { hraw[++hcount] = $1; hid[hcount] = $3; hline[hcount] = $2; lines[$2] = 1; next }
+    /^  +\[/ { next }   # 语法折行已由 _docs_help_commands 并入上一条用法行
+    {
+      # FNR：模板内的行号（NR 跨文件累计，不能用来对模板行）
+      if (FNR in lines) {
+        for (hi = 1; hi <= hcount; hi++) if (hline[hi] == FNR) {
+          use = ""
+          # 一条语法可对应多行（e2e graduate 两段式）：全部记为已引用，描述取表内首行
+          for (mi = 1; mi <= mcount; mi++) if (matched(hid[hi], mid[mi])) {
+            used[mi] = 1
+            if (use == "") use = muse[mi]
+          }
+          if (use == "") render(hraw[hi], "【无表项：" hraw[hi] "】")
+          else render(hraw[hi], use)
+        }
+        next
+      }
+      print $0
+    }
+    END {
+      for (mi = 1; mi <= mcount; mi++) if (!(mi in used)) printf "【未引用：%s】\n", mraw[mi]
+    }
+  ' "$tmp/keys" "$tmp/manual.in" "$tmp/help.in" "$template"
+  rm -rf "$tmp"
 }
 
 # 从帮助文本提取命令语法（含折行选项），输出：raw command <TAB> help line。
@@ -265,7 +316,9 @@ _docs_help_commands() { # <help-file>
 
 # 命令语法归一化：保留位置参数数量/顺序/必填性、-- 分隔符，以及每个选项的
 # required/optional 与是否带值；只归一占位符名称和描述文案。
-# 输出：V <TAB> path <TAB> positional-signature <TAB> sorted-options。
+# 输出：V <TAB> path <TAB> positional-signature <TAB> sorted-options [<TAB> id]。
+# 第 3 个输入字段（可选）原样带到输出行尾，供 usage_render 把归一化结果连回原始命令；
+# 门禁调用只传两个字段，输出与此前逐字节相同。
 _docs_normalize_commands() {
   awk -F '\t' '
     function add_opt(opt, req, hasval,    item) {
@@ -307,6 +360,7 @@ _docs_normalize_commands() {
     }
     {
       raw = $1
+      id = ($3 == "" ? "" : "\t" $3)
       gsub(/\\\|/, "|", raw)
       sub(/^devenv[[:space:]]+/, "", raw)
       gsub(/<[^>]*>/, "_", raw)
@@ -350,11 +404,11 @@ _docs_normalize_commands() {
       if (path == "") path = "_unknown"
       opts = sort_options(opts)
       if (path == "e2e graduate" && opts ~ /--confirm:0:/ && (opts ~ /--fixed:/ || opts ~ /--run-id:/)) {
-        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" without_option(opts, "--confirm")
-        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" graduate_stage2(opts)
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" without_option(opts, "--confirm") id
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" graduate_stage2(opts) id
         next
       }
-      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" opts
+      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" opts id
     }
   ' | sort -u
 }
@@ -435,23 +489,13 @@ docs_check() { # <help-file>
     _docs_add_violation "命令字段仅帮助存在：${path} pos=${pos:-empty} opts=${opts}（手册缺失或漂移）"
   done < "$tmp/help-only"
 
-  # 1b) Action 与逐命令期望退出码：帮助尾部必须保留同源字段索引。
+  # 1b) Action 与逐命令期望退出码：表内字段必须齐全非空（帮助不再复制这份索引；
+  #     逐命令退出码 ⊆ 全局枚举/帮助图例见第 2 段）。
   _docs_manual_field_records "$root/devenv/COMMANDS.md" > "$tmp/manual.fields"
-  awk '
-    /^  \[field\] / {
-      line = $0
-      sub(/^  \[field\] /, "", line)
-      n = split(line, head, / \| action=/)
-      if (n != 2) next
-      m = split(head[2], tail, / \| exits=/)
-      if (m != 2) next
-      print head[1] "\t" tail[1] "\t" tail[2]
-    }
-  ' "$help_file" | sort -u > "$tmp/help.fields"
   local field_count
   field_count="$(wc -l < "$tmp/manual.fields" | tr -d ' ')"
   if (( field_count < 20 )); then
-    _docs_add_violation "Action/退出码同源字段索引解析结果异常（$field_count 条，拒绝空集假通过）"
+    _docs_add_violation "命令表 Action/退出码字段解析结果异常（$field_count 条，拒绝空集假通过）"
   fi
   awk -F '\t' 'NF < 3 || $1 ~ /^[[:space:]]*$/ || $2 ~ /^[[:space:]]*$/ || $3 ~ /^[[:space:]]*$/ { print }' \
     "$tmp/manual.fields" > "$tmp/empty-fields"
@@ -459,21 +503,18 @@ docs_check() { # <help-file>
     [[ -n "$empty_field" ]] || continue
     _docs_add_violation "命令字段存在空白 Command/Action/退出码：${empty_field}"
   done < "$tmp/empty-fields"
-  comm -23 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/manual-field-only"
-  comm -13 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/help-field-only"
-  local field_command field_action field_exits
-  while IFS=$'\t' read -r field_command field_action field_exits; do
-    [[ -n "$field_command" ]] || continue
-    _docs_add_violation "Action/退出码字段仅手册存在：${field_command} | action=${field_action} | exits=${field_exits}"
-  done < "$tmp/manual-field-only"
-  while IFS=$'\t' read -r field_command field_action field_exits; do
-    [[ -n "$field_command" ]] || continue
-    _docs_add_violation "Action/退出码字段仅帮助存在：${field_command} | action=${field_action} | exits=${field_exits}"
-  done < "$tmp/help-field-only"
 
   # 1c) 「命令速查」生成区必须与命令表同源（`devenv docs --write` 重写）。
   if ! _docs_quick_index_matches "$root/devenv/COMMANDS.md"; then
     _docs_add_violation "命令速查区与命令表不同步或缺失：运行 ./devenv/devenv docs --write 重写"
+  fi
+
+  # 1d) 帮助不得含渲染诊断标记：模板里有表里没有的语法、或表里有模板没列的命令，
+  #     usage_render 都会留下标记（与 1 的字段级比较互为独立信号）。
+  local render_diag
+  render_diag="$(grep -n '【无表项：\|【未引用：' "$help_file" | head -5 || true)"
+  if [[ -n "$render_diag" ]]; then
+    _docs_add_violation "帮助含渲染诊断标记（帮助模板与命令表未对齐）：${render_diag//$'\n'/ ；}"
   fi
 
   # 2) 全局退出码枚举：手册逐码登记，帮助末行必须覆盖同一码集合。

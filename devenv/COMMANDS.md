@@ -7,7 +7,8 @@ coreutils、tar、find、jq、openssl、curl、gh；macOS 自带 bsdtar/BSD find
 
 本文件是命令面的**唯一权威**（Action | Command | 期望退出码 | 用途 + 输出协议 + 并发语义）；
 AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本表保持一致。
-命令描述只在命令表「用途」列手写一份；下方「命令速查」是它的生成视图，勿手改。
+命令描述只在命令表「用途」列手写一份；下方「命令速查」与 `devenv --help` 的描述都是
+它的生成视图，勿手改。
 
 ## 命令速查（生成区：`devenv docs --write` 从下方命令表生成，勿手改）
 
@@ -104,7 +105,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 仅单元测试（零数据库基础设施；仍使用 tools 容器/项目网络，运行期持共享栈使用租约） | `devenv test:unit` | 0 或 3/4/6 | 仅单元测试（零数据库基础设施） |
 | ESLint（运行期持共享栈使用租约） | `devenv lint` | 0 或 3/4/6 | ESLint |
 | tsc --noEmit（运行期持共享栈使用租约） | `devenv typecheck` | 0 或 3/4/6 | tsc --noEmit |
-| 文档一致性 + 聚合质量门 + 生命周期防降级校验（#76/#116；本地与 CI **同一入口同一校验器**）：① 帮助与本表命令路径/选项、Action/逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema、入口指针字段级核对（漂移 → **4** + `categories=docs`）② lint + typecheck + test:unit（任一失败 → 4）③ 生命周期校验（索引一致性/注解纪律/编号唯一连续/门禁/状态；违规 → **7** + 类别输出 index/annotation/numbering/…）④ 可选 diff 级（`--diff-base <ref>`：删缺陷记录**无条件红**/删用例须伴随退役；本地默认不跑，CI 必须带基线参数；基线不可解析 → 2）。文档门先于快照/构建，失败不消费混合构建输入；运行期持共享栈使用租约；生命周期校验段另取 `e2e-lifecycle-<wt>` 写锁（注册表始终重建，漂移仅 WARN） | `devenv verify [--diff-base <git-ref>]` | 0 或 2/3/4/6/7 | 文档一致性 + lint + typecheck + test:unit + 生命周期（可选 --diff-base） |
+| 文档一致性 + 聚合质量门 + 生命周期防降级校验（#76/#116；本地与 CI **同一入口同一校验器**）：① 帮助模板与本表命令路径/选项、逐命令期望退出码、全局退出码、输出协议/JSON schema、「命令速查」生成区、帮助渲染诊断标记、入口指针字段级核对（漂移 → **4** + `categories=docs`）② lint + typecheck + test:unit（任一失败 → 4）③ 生命周期校验（索引一致性/注解纪律/编号唯一连续/门禁/状态；违规 → **7** + 类别输出 index/annotation/numbering/…）④ 可选 diff 级（`--diff-base <ref>`：删缺陷记录**无条件红**/删用例须伴随退役；本地默认不跑，CI 必须带基线参数；基线不可解析 → 2）。文档门先于快照/构建，失败不消费混合构建输入；运行期持共享栈使用租约；生命周期校验段另取 `e2e-lifecycle-<wt>` 写锁（注册表始终重建，漂移仅 WARN） | `devenv verify [--diff-base <git-ref>]` | 0 或 2/3/4/6/7 | 文档一致性 + lint + typecheck + test:unit + 生命周期（可选 --diff-base） |
 | 文档一致性自检（#76）：只跑文档门禁与智能体界面静态门禁，不触引擎、不取栈租约；`--write` 按下方命令表重写「命令速查」生成区（速查区与命令表不同步时门禁报漂移） | `devenv docs [--write]` | 0 或 2/4 | 文档一致性自检（不触引擎）；--write 重写命令速查 |
 | CI 同构复现轨道质量门（#112）：起隔离栈 → **只跑复现轨道**（`playwright.repro.config.ts`，探索轨道不进 CI）→ **失败签名逐条判定** → 拆栈。判定权收归判定引擎（`apps/e2e/src/judger/`，纯函数库；读结果 JSON 逐条比对入库 `graduation.failureSignature`——毕业 verify-run 经人确认的那份证据），**不依赖裸 expected-fail 语义**；`devenv ci` 与 GHA CI（#72 接线）同一判定器。判绿含「预期失败且签名匹配」（输出仍可见失败用例与其签名匹配）；基础设施错误→红、定位失败→红+「需要人判断是 UI 改版还是缺陷」、其他签名不符→红、预期失败却通过→红（触发 confirm-fix）、`errorClass=unknown` 永不判绿。**判红=任务失败 exit 4**（质量门未过，与 explore「发现=产出」语义区分）；运行期持共享栈租约，只读事实源不取生命周期写锁；启动调用 #113 机会式回收钩子（缺席则登记事件不阻塞） | `devenv ci [--run-id BASE]` | 0 或 2/3/4/5/6 | CI 同构复现轨道质量门：起隔离栈 → 只跑复现轨道 → 失败签名逐条判定 → 拆栈 |
 | 从当前工作树生成器生成新 workspace 包/应用、契约完整的 Nest 模块或自动注册页面：package/app 自动补 workspace.Dockerfile 两靶 manifest 并触发机器级 lockgen；nest-module `--http` 生成契约/schema/校验/集成测试并整行锚点登记 OpenAPI 清单，`--internal` 仅生成 module/service（不强制 HTTP 契约）；page 经 RTK Query + `validated` 消费既有 HTTP 契约并整行锚点注册到 `App.tsx`，表单使用 React `useId`（多 React 根带根级前缀）；来源路径+子树哈希+整集哈希可核；目标已存在/锚点已注入即拒绝，全有或全无；缺业务信息或契约 exit 2；非预期 lockfile diff 停止并保留现场 | `devenv gen <package\|app> <kebab-case 名>`、`devenv gen nest-module <kebab-case 名> --http\|--internal --spec <仓库相对路径>` 或 `devenv gen page <kebab-case 名> --spec <仓库相对路径> [--contract <契约名>]` | 0 或 2/3/4/6 | 生成 workspace 包/应用、Nest 模块或自动注册页面（来源路径+树哈希可核） |
@@ -253,10 +254,11 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 ## 文档一致性门禁（#76）
 
 `devenv verify` 的第①段与 `devenv docs` 独立解析本手册与 `devenv --help`，核对命令路径、
-选项集合、Action 与逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema 章节、
-「命令速查」生成区与命令表的同源，以及 AGENTS 入口指针与 worktree/会话文档。
-本手册是唯一权威；门禁只读比较。唯一的生成物是「命令速查」视图（`devenv docs --write`
-重写；不同步即判漂移）。漂移时 exit 4、终值
+选项集合、逐命令期望退出码、全局退出码、输出协议/JSON schema 章节、「命令速查」生成区
+与命令表的同源、帮助渲染诊断标记，以及 AGENTS 入口指针与 worktree/会话文档。
+本手册是唯一权威；门禁只读比较。生成物只有两个视图：「命令速查」（`devenv docs --write`
+重写）与 `devenv --help` 的命令描述（模板 `devenv/usage.tmpl` 只列语法，描述取自「用途」
+列）。任一视图不同步即判漂移。漂移时 exit 4、终值
 `categories=docs`，stderr 逐条给出 `[docs]` 字段差异；文档门先于源码快照/构建，避免
 用混合输入继续执行。worktree 配置三分类见
 [`.worktreeinclude`](../.worktreeinclude)。
