@@ -10,7 +10,7 @@ packages:
 #   - 显式配置 minimumReleaseAge 时 minimumReleaseAgeStrict 默认 true；这里显式写出，
 #     太新的版本会以 ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION 失败并要求审查，
 #     而不是静默写入 minimumReleaseAgeExclude。
-#   - 例外只允许精确 pkg@version（紧急安全更新流程见 docs/agents/supply-chain.md）。
+#   - 例外只允许精确 pkg@version（紧急安全更新流程见 devenv/COMMANDS.md「供应链门禁」）。
 #   - minimumReleaseAgeIgnoreMissingTime 保持 false：缺发布时间不得静默跳过。
 minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true

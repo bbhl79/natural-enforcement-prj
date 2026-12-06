@@ -697,8 +697,8 @@ cmd_e2e_build() { # e2e 执行器镜像显式构建（AC1：可经 devenv 构建
   # （e2e 镜像消费者必须基于已审查的输入构建）
   if ! supply_chain_static_check "$REPO_ROOT" 0; then
     sc_print_report
-    final failed 4 step="supply-chain" errors="$(sc_error_count)" hint="docs/agents/supply-chain.md"
-    die 4 "供应链门禁未通过（$(sc_error_count) 项）：e2e 执行器镜像构建已停止。审查后重试；规则见 docs/agents/supply-chain.md"
+    final failed 4 step="supply-chain" errors="$(sc_error_count)" hint="devenv/COMMANDS.md 供应链门禁"
+    die 4 "供应链门禁未通过（$(sc_error_count) 项）：e2e 执行器镜像构建已停止。审查后重试；规则见 devenv/COMMANDS.md「供应链门禁」"
   fi
   local s
   s="$(snapshot_capture)"

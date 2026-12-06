@@ -62,7 +62,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 解钉（#113）：默认核对**发现全部过门禁登记**（缺陷记录 evidence/gate 关联本 run 且 gate 实测达标；有发现未登记 → exit 8）；`--abandon --reason R` **显式放弃**（记原因，总是可用）；绿跑无发现可直接解钉；解钉后数据+产物转入保留窗口（非立即删除）；已解钉/已回收 → exit 8 | `devenv e2e unpin <rid> [--abandon --reason R] [--by WHO]` | 0 或 2/6/8 |
 | 显式机会式回收（#113；与 explore/ci 启动钩子**同一函数** `e2e_recycle_cleanup`）：清理到期且未钉住 run 的库/bucket/队列键空间+产物；删除双条件（e2e 前缀 AND 登记册记录，缺一 WARN 不删）；持栈共享租约 + `e2e-recycle-<wt>` + 每候选所有权锁 | `devenv e2e recycle` | 0 或 2/3/6 |
 
-### GitHub App 认证入口（不触引擎；详见 docs/agents/github-app-auth.md）
+### GitHub App 认证入口（不触引擎；身份模型、退出码与安全边界见本节与 `devenv help gh`）
 
 | Action | Command | 期望退出码 |
 |---|---|---|
@@ -74,7 +74,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 认证入口真实集成测试（默认只读；写操作需显式旗标） | `devenv test:auth:integration [旗标]` | 0 或 1 或 2 |
 | 命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/e2e 生命周期决策引擎/e2e charter 认领与 triage 衔接/e2e ci 判定编排与 confirm-fix 闭环/文档一致性/宿主残留检查，mock docker/gh） | `devenv test:devenv` | 0 或 1 |
 
-### 分支保护与清理（#73/#74；不触引擎；详见 docs/agents/branch-protection.md、docs/agents/branch-cleanup.md）
+### 分支保护与清理（#73/#74；不触引擎；保存配置 `devenv/rulesets/*.json`，漂移核对 `devenv branch-protection`）
 
 | Action | Command | 期望退出码 |
 |---|---|---|
@@ -182,10 +182,8 @@ Action 与逐命令期望退出码同源字段、全局退出码、输出协议/
 AGENTS 入口指针与 worktree/会话文档。
 本手册是唯一权威；门禁只读比较，不生成第二份命令表。漂移时 exit 4、终值
 `categories=docs`，stderr 逐条给出 `[docs]` 字段差异；文档门先于源码快照/构建，避免
-用混合输入继续执行。worktree 配置三分类与手工步骤见
-[`docs/agents/worktree-guide.md`](../docs/agents/worktree-guide.md) 与
-[`.worktreeinclude`](../.worktreeinclude)；会话首尾协议见
-[`docs/agents/session-protocol.md`](../docs/agents/session-protocol.md)。
+用混合输入继续执行。worktree 配置三分类见
+[`.worktreeinclude`](../.worktreeinclude)。
 
 ## 引擎端点解析（Spec-工程基座 支持环境节）
 
@@ -248,7 +246,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 
 ## 供应链门禁（#63）
 
-规则与例外流程权威文档：`docs/agents/supply-chain.md`。命令面只做执行与报告：
+规则与例外流程：本节与 `devenv supply-chain` 的逐条输出。命令面只做执行与报告：
 
 - `devenv supply-chain`：宿主侧静态核对（jq/awk，不触引擎）——
   - `pnpm-workspace.yaml` 存在；`catalog` 非空且每个值都是**精确版本**
@@ -525,8 +523,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 
 ## per-worktree 运行资源隔离（#59，Spec-工程基座 硬不变量 4）
 
-配置可复制/必须重建/不得复制三分类与手工步骤见
-[`docs/agents/worktree-guide.md`](../docs/agents/worktree-guide.md) + `.worktreeinclude`。
+配置可复制/必须重建/不得复制三分类见 `.worktreeinclude`。
 本节只描述命令行为，不重复配置清单。
 
 - **worktree 身份**：git 目录路径（`git rev-parse --absolute-git-dir`；主工作树
@@ -571,7 +568,7 @@ exit 3，compose v2 由 doctor `compose-plugin` 检查项校验）；裸 Linux +
 
 `devenv reclaim-images [--apply] [--min-age N]`：回收**确定无主**的项目构建产物
 镜像。宁多留勿误删——任何引用存在都保留，无法确定一律「待确认」。
-使用口径与设计理由见 `docs/agents/image-reclaim.md`。
+钉住判据与退出码以本节为准；反例由 `devenv/test/reclaim-offline.test.sh` 覆盖。
 
 - **范围（仅项目标签镜像）**：`natural-enforcement/*` 任意 tag（`wt-*` /
   内容寻址别名 `imm-*` / #59 前 `:local`）+ 无 tag 但带 `devenv.*` 产物 label
@@ -951,7 +948,7 @@ hint/runs[]`）。脚本原始输出与人类诊断走 **stderr**，结果流纯
 
 ## e2e report 实测复现门禁与缺陷登记（#109）
 
-**命令语义（Spec-e2e §5 / GLOSSARY「复现门禁」）**：`devenv e2e report` 把探索发现
+**命令语义（Spec-e2e §5）**：`devenv e2e report` 把探索发现
 登记为标准缺陷报告，**门禁由命令实测回填而非自查申报**：起隔离栈跑发现载荷内的
 `replayCommand` N 次，逐轮采集失败签名并比对，过门禁才登记。
 **次数是检查预算不是证明**——跑够 N 次不等于过门禁，每轮都须从明确前置状态开始、
@@ -1158,7 +1155,7 @@ die 前已发出**（机器可消费）。
 
 ## e2e graduate 毕业转写与真跑校验落账（#110 三段式；#111 两段式确认令牌）
 
-**命令语义（Spec-e2e §6 / GLOSSARY「毕业」「确认令牌」）**：`devenv e2e graduate <ID>` 把
+**命令语义（Spec-e2e §6）**：`devenv e2e graduate <ID>` 把
 `reported` 缺陷转写为复现轨道用例——复现轨道用例的**唯一合法写入路径**。**两段式**（#111）：
 第一段（无 `--confirm`）预检→转写→verify 真跑→产**证据摘要 + 确认令牌**，**不落账**（记录保持
 reported、无用例落盘）；人类指挥者核对证据摘要后执行第二段 `--confirm <令牌>`，在 per-worktree
@@ -1524,8 +1521,8 @@ exit 2；正确语义是 exit 10「缺陷不存在」）。
 
 ### charter issue 正文约定（五要素；解析器唯一口径）
 
-charter 以 GitHub issue 承载，标题建议 `Charter-<简体中文描述>`（前缀约定见
-docs/agents/issue-tracker.md；charter 是探索组织单位，非 Spec/Task 工单）。正文
+charter 以 GitHub issue 承载，标题建议 `Charter-<简体中文描述>`（charter 是探索组织
+单位，非 Spec/Task 工单）。正文
 **必须**含五个要素小节（`devenv/lib/e2e-charter.sh` 的 `e2e_charter_parse_body` 解析）：
 
 ```markdown

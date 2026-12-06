@@ -6,7 +6,7 @@
 # 退出码、GitHub 响应捕获进证据目录（默认 .artifacts/74-branch-cleanup/，gitignored），
 # 对「应拒」/「应成」做 PASS/FAIL 断言，并**记录提交哈希**（以哈希为最终定位依据）。
 # 本 harness 只做 App 身份能做的部分（经 ./devenv/devenv 唯一入口）；开启自动删除、
-# 创建 archive 标签规则集、批准/合入探针 PR 是指挥者本人步骤，见 docs/agents/branch-cleanup.md。
+# 创建 archive 标签规则集、批准/合入探针 PR 是指挥者本人步骤，字段值见 devenv/rulesets/*.json。
 #
 # 与离线测试的分工（验收覆盖分类：项 11「一次 + 一平台」）：
 #   - 清理逻辑反例（未提交文件/未推送提交/合入后新增提交/prototype 豁免/无强制路径）
@@ -189,7 +189,7 @@ stage_prepare() {
      || { echo "state.json 写入失败" >&2; rm -f "$STATE.tmp"; exit 1; }
   # 注：与既有 state merge（不覆盖 negatives 等先写键，如 archive_probe）
   ev_log "state.json 已写入（探针 PR #${pr}）"
-  human_next "① 按 docs/agents/branch-cleanup.md 在 GitHub UI 开启「Automatically delete head branches」并创建 protect-archive-tags 规则集（target=tag，include=archive/*，rules=Restrict updates+Restrict deletions，无绕过）；② 运行 ./devenv/devenv test:branch-cleanup verify-config 核对；③ 批准并以 squash 合入探针 PR #${pr}（靶为测试分支）；④ 运行 ./devenv/devenv test:branch-cleanup cleanup-positive"
+  human_next "① 在 GitHub UI 开启「Automatically delete head branches」并创建 protect-archive-tags 规则集（target=tag，include=archive/*，rules=Restrict updates+Restrict deletions，无绕过）；② 运行 ./devenv/devenv test:branch-cleanup verify-config 核对；③ 批准并以 squash 合入探针 PR #${pr}（靶为测试分支）；④ 运行 ./devenv/devenv test:branch-cleanup cleanup-positive"
   [[ "$FAILURES" == 0 ]]
 }
 
@@ -213,7 +213,7 @@ stage_verify_config() {
     pass "verify-config：dev 两层 + archive 标签规则集 + 自动删除设置与保存配置一致（App 身份）"
   else
     fail "verify-config" "rc=${rc}（漂移或无法核查）——指挥者须先应用配置（见 human-steps）"
-    human_next "按 docs/agents/branch-cleanup.md 应用：开启自动删除 + 创建 protect-archive-tags 规则集；应用后重跑 verify-config"
+    human_next "在 GitHub UI 应用：开启自动删除 + 创建 protect-archive-tags 规则集；应用后重跑 verify-config"
   fi
   # App 对 archive 规则集无绕过权断言（读取失败不静默跳过——显式 fail）
   local aid cub rcf=0
@@ -280,7 +280,7 @@ stage_negatives() {
   fi
   if [[ -n "$prefail" ]]; then
     fail "negatives 安全前置" "${prefail}——fail closed 不尝试（防误改真实归档标签）"
-    human_next "按 docs/agents/branch-cleanup.md 逐字段对齐 protect-archive-tags（target=tag / include=archive/* / update+deletion / 无绕过 / active）后重跑 negatives"
+    human_next "在 GitHub UI 逐字段对齐 protect-archive-tags（字段值 = devenv/rulesets/protect-archive-tags.json）（target=tag / include=archive/* / update+deletion / 无绕过 / active）后重跑 negatives"
     exit 1
   fi
   pass "negatives 前置：archive 规则集 active + 内容与保存配置一致 + 覆盖 refs/tags/$tag + App 无绕过权（尝试被拒即零写入）"

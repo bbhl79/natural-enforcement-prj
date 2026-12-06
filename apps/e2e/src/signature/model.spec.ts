@@ -1,4 +1,4 @@
-// 失败签名模型（#108；Spec-e2e §7 / ADR 双轨 §5 / GLOSSARY「失败签名」）。
+// 失败签名模型（#108；Spec-e2e §7 / ADR 双轨 §5）。
 // 签名 = 错误类别 + 断言标识 + 关键语义标记；**不绑定完整消息文本**。
 // 本单测零基础设施：只验模型的公开行为（规范化 / schema 校验），不碰容器。
 import { describe, expect, it } from 'vitest'

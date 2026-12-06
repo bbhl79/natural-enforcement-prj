@@ -47,7 +47,7 @@ gha_load_config() {
   command -v jq >/dev/null 2>&1 || { gha_die 20 "缺少 jq"; return; }
   command -v openssl >/dev/null 2>&1 || { gha_die 20 "缺少 openssl"; return; }
   [[ -f "$decl" ]] || { gha_die 20 "仓库身份声明缺失：$decl"; return; }
-  [[ -f "$authz" ]] || { gha_die 20 "本机授权文件缺失：${authz}（仓库外配置，见 docs/agents/github-app-auth.md）"; return; }
+  [[ -f "$authz" ]] || { gha_die 20 "本机授权文件缺失：${authz}（仓库外配置；身份模型见 devenv/COMMANDS.md「GitHub App 认证入口」）"; return; }
 
   local d_app_id d_slug a_app_id a_slug a_key
   d_app_id=$(jq -r '.app_id // empty' "$decl")

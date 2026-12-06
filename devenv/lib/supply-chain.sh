@@ -2,14 +2,14 @@
 # ============================================================================
 # 供应链门禁库（#63；被 devenv/devenv source，不直接执行）
 #
-# 权威规则（Spec-工程基座 §2 版本与镜像锁、§8 供应链；docs/agents/supply-chain.md）：
+# 权威规则（Spec-工程基座 §2 版本与镜像锁、§8 供应链；devenv/COMMANDS.md「供应链门禁」）：
 #   - catalog 一律精确 pin；catalog 依赖的权威声明位置是 pnpm-workspace.yaml，
 #     manifest 只能经 `catalog:` 引用（不得在包内写死同名版本）。
 #   - 普通构建 frozen install；锁文件与 catalog/manifest 不一致即停止并要求审查
 #     （不得以直接依赖已精确固定为由自动接受传递依赖记录变化）。
 #   - allowBuilds 只认带版本号的审批键（升级即显式审查点）。
 #   - minimumReleaseAge 以分钟为单位；本仓库显式 1440（1 天冷却）且 strict，
-#     例外只走版本化 minimumReleaseAgeExclude（docs/agents/supply-chain.md）。
+#     例外只走版本化 minimumReleaseAgeExclude（devenv/COMMANDS.md「供应链门禁」）。
 #   - 包内 agent skills 默认不采纳：待审批项由 build 容器内的
 #     devenv/supply-chain/check-permissions.sh 拦截。
 # ============================================================================
@@ -298,7 +298,7 @@ supply_chain_static_check() {
   local mra mras mrait danger ex
   mra="$(sc_yaml_scalar "$ws" minimumReleaseAge)"
   if [[ ! "$mra" =~ ^[0-9]+$ ]] || (( 10#$mra <= 0 )); then
-    sc_fail "minimumReleaseAge 必须显式设为正整数分钟（本仓库定值 1440 = 1 天冷却；pnpm 12.21 语义见 docs/agents/supply-chain.md）"
+    sc_fail "minimumReleaseAge 必须显式设为正整数分钟（本仓库定值 1440 = 1 天冷却；pnpm 12.21 语义见 pnpm-workspace.yaml 注释与 devenv/COMMANDS.md「供应链门禁」）"
   fi
   mras="$(sc_yaml_scalar "$ws" minimumReleaseAgeStrict)"
   [[ "$mras" == "true" ]] || sc_fail "必须显式 minimumReleaseAgeStrict: true（太新的版本应失败并要求审查，而非静默写入例外）"
@@ -306,7 +306,7 @@ supply_chain_static_check() {
   [[ -z "$mrait" || "$mrait" == "false" ]] || sc_fail "禁止 minimumReleaseAgeIgnoreMissingTime: true（缺发布时间时不得静默跳过冷却期检查）"
   danger="$(sc_yaml_scalar "$ws" dangerouslyAllowAllBuilds)"
   [[ -z "$danger" || "$danger" == "false" ]] || sc_fail "禁止 dangerouslyAllowAllBuilds: true（构建脚本必须逐版本审批）"
-  # pnpm 12.21 不生效的旧键（docs/agents/supply-chain.md）：出现即视为配置漂移，
+  # pnpm 12.21 不生效的旧键（pnpm 12.21 不生效）：出现即视为配置漂移，
   # 否则构建脚本审批会被误以为已声明（与 agent-surface.sh 的静态检查同口径）。
   local banned
   for banned in onlyBuiltDependencies ignoredBuiltDependencies; do
@@ -317,7 +317,7 @@ supply_chain_static_check() {
   while IFS= read -r ex; do
     [[ -n "$ex" ]] || continue
     if ! sc_is_exact_key "$ex"; then
-      sc_fail "minimumReleaseAgeExclude 例外必须精确到版本（pkg@version）：${ex}（禁止裸包名/范围/通配；紧急流程见 docs/agents/supply-chain.md）"
+      sc_fail "minimumReleaseAgeExclude 例外必须精确到版本（pkg@version）：${ex}（禁止裸包名/范围/通配；紧急流程见 devenv/COMMANDS.md「供应链门禁」）"
     fi
   done < <(sc_yaml_list "$ws" minimumReleaseAgeExclude)
 
