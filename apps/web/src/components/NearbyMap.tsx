@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { Circle, CircleMarker, MapContainer, TileLayer, Tooltip, useMap } from 'react-leaflet'
 import type { NearbyResult } from '@ne/contracts'
 import { formatDistance } from '../lib/format.js'
+import { color as palette } from '../theme/tokens.js'
 
 function Recenter({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap()
@@ -28,13 +29,13 @@ export default function NearbyMap({ result }: { result?: NearbyResult }) {
         <>
           <Recenter lat={result.center.lat} lng={result.center.lng} />
           <Circle center={[result.center.lat, result.center.lng]} radius={result.radiusM} />
-          <CircleMarker center={[result.center.lat, result.center.lng]} radius={6} pathOptions={{ color: '#1677ff' }} />
+          <CircleMarker center={[result.center.lat, result.center.lng]} radius={6} pathOptions={{ color: palette.brand }} />
           {result.points.map((p) => (
             <CircleMarker
               key={p.id}
               center={[p.lat, p.lng]}
               radius={8}
-              pathOptions={{ color: '#cf1322', fillOpacity: 0.7 }}
+              pathOptions={{ color: palette.danger, fillOpacity: 0.7 }}
             >
               <Tooltip>
                 {p.name} · {formatDistance(p.distanceM)}

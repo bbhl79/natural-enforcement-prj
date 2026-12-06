@@ -1,0 +1,134 @@
+// 设计系统门禁：把“样式只能来自 token / 屏幕必须使用统一外壳”固化成测试。
+// 视觉返工（#152）之后，新增屏幕或临时改样式若绕过设计系统，这里会先红。
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+// vitest 的 jsdom 环境里 import.meta.url 不是 file: 协议，按包目录定位源码。
+const webRoot = [process.cwd(), join(process.cwd(), 'apps', 'web')].find((dir) =>
+  existsSync(join(dir, 'src', 'session')),
+) ?? process.cwd()
+const srcRoot = join(webRoot, 'src')
+const sessionRoot = join(srcRoot, 'session')
+const componentsRoot = join(srcRoot, 'components')
+
+function sourceFiles(dir: string, pattern: RegExp): string[] {
+  const files: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...sourceFiles(full, pattern))
+    } else if (pattern.test(entry.name)) {
+      files.push(full)
+    }
+  }
+  return files
+}
+
+function read(file: string): string {
+  return readFileSync(file, 'utf8')
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+}
+
+function colorLiterals(source: string): string[] {
+  return source.match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/g) ?? []
+}
+
+const AUTH_SCREENS = [
+  'LoginScreen.tsx',
+  'ForcedPasswordScreen.tsx',
+  'SecondFactorScreen.tsx',
+  'BindScreen.tsx',
+  'RecoveryCodesScreen.tsx',
+] as const
+
+// 自带 AppShell 的页面：管理首页、业务首页、两个账户页。
+const APP_SHELL_SCREENS = [
+  'AdminHome.tsx',
+  'BusinessApp.tsx',
+  'AccountPasswordScreen.tsx',
+  'AccountRecoveryScreen.tsx',
+] as const
+
+// 由 AdminHome 的外壳承载、自身不再套壳的管理面板。
+const EMBEDDED_ADMIN_SCREENS = [
+  'AdminUserScreen.tsx',
+  'RoleListScreen.tsx',
+  'GrantBoard.tsx',
+  'TaskforceScreen.tsx',
+  'SessionBoard.tsx',
+  'AuditScreen.tsx',
+  'OrgTree.tsx',
+] as const
+
+function importsShell(file: string, shell: 'AuthLayout' | 'AppShell'): boolean {
+  return read(join(sessionRoot, file)).includes(`from '../ui/${shell}.js'`)
+}
+
+describe('设计系统门禁', () => {
+  it('色值只存在于 theme/tokens.ts，业务代码不写十六进制或 rgb/hsl', () => {
+    const offenders = sourceFiles(srcRoot, /\.(ts|tsx)$/)
+      .filter((file) => !/\.(spec|test)\./.test(file))
+      .filter((file) => !file.endsWith(join('theme', 'tokens.ts')))
+      .flatMap((file) => {
+        const found = colorLiterals(stripComments(read(file)))
+        return found.map((value) => `${relative(srcRoot, file)}: ${value}`)
+      })
+    expect(offenders).toEqual([])
+  })
+
+  it('index.css 的结构样式只经 CSS 变量取色，仅允许 var() 内的首屏回退值', () => {
+    const css = read(join(srcRoot, 'index.css'))
+    const withoutFallbacks = css.replace(
+      /var\(--ne-[a-z0-9-]+,\s*#[0-9a-fA-F]{3,8}\)/g,
+      '',
+    )
+    expect(colorLiterals(withoutFallbacks)).toEqual([])
+  })
+
+  it('会话与业务组件不写行内视觉样式，只保留尺寸类内联值', () => {
+    const files = [
+      ...sourceFiles(sessionRoot, /\.tsx$/),
+      ...sourceFiles(componentsRoot, /\.tsx$/),
+    ].filter((file) => !/\.(spec|test)\./.test(file))
+    const offenders: string[] = []
+    for (const file of files) {
+      const source = stripComments(read(file))
+      for (const match of source.matchAll(/style=\{\{[\s\S]*?\}\}/g)) {
+        if (
+          /\b(?:backgroundColor|borderColor|fontSize|background|color|fill|stroke)\s*:/.test(
+            match[0],
+          )
+        ) {
+          offenders.push(`${relative(srcRoot, file)}: ${match[0]}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('认证屏幕使用 AuthLayout', () => {
+    const missing = AUTH_SCREENS.filter((file) => !importsShell(file, 'AuthLayout'))
+    expect(missing).toEqual([])
+  })
+
+  it('自带外壳的页面使用 AppShell', () => {
+    const missing = APP_SHELL_SCREENS.filter((file) => !importsShell(file, 'AppShell'))
+    expect(missing).toEqual([])
+  })
+
+  it('新增屏幕必须登记到设计外壳分类，避免绕过统一布局', () => {
+    const screens = readdirSync(sessionRoot).filter(
+      (name) => name.endsWith('Screen.tsx') || name === 'AdminHome.tsx' || name === 'OrgTree.tsx',
+    )
+    const classified: readonly string[] = [
+      ...AUTH_SCREENS,
+      ...APP_SHELL_SCREENS,
+      ...EMBEDDED_ADMIN_SCREENS,
+    ]
+    expect(screens.filter((name) => !classified.includes(name))).toEqual([])
+  })
+})

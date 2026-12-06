@@ -1,6 +1,15 @@
-import { useEffect, useState } from 'react'
-import { Button } from 'antd'
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ApartmentOutlined,
+  ClusterOutlined,
+  DeploymentUnitOutlined,
+  DesktopOutlined,
+  FileSearchOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+} from '@ant-design/icons'
 import { useCallerScopesQuery, useCurrentUserQuery } from '../api.js'
+import { AppShell, type ShellMenuItem } from '../ui/AppShell.js'
 import { AuditScreen } from './AuditScreen.js'
 import { adminMenuAt, visibleAdminMenus } from './admin-menu.js'
 import { AdminSessionBar } from './AdminSessionBar.js'
@@ -13,6 +22,16 @@ import { TaskforceScreen } from './TaskforceScreen.js'
 import { adminLanding } from './landing.js'
 import { loginPath } from './paths.js'
 import { accessToken, forgetAccessToken } from './memory.js'
+
+const MENU_ICONS: Record<string, ReactNode> = {
+  '/admin/orgs': <ApartmentOutlined />,
+  '/admin/users': <TeamOutlined />,
+  '/admin/roles': <SafetyCertificateOutlined />,
+  '/admin/grants': <DeploymentUnitOutlined />,
+  '/admin/taskforces': <ClusterOutlined />,
+  '/admin/sessions': <DesktopOutlined />,
+  '/admin/audit': <FileSearchOutlined />,
+}
 
 function go(path: string): void {
   window.history.pushState(null, '', path)
@@ -61,17 +80,36 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
     menu.screenTestId !== 'taskforce-list' &&
     menu.screenTestId !== 'audit-board' &&
     menu.screenTestId !== 'session-board'
+  const shellMenus: ShellMenuItem[] = menus.map((item) => ({
+    key: item.path,
+    path: item.path,
+    label: item.label,
+    testId: item.testId,
+    group: item.group,
+    icon: MENU_ICONS[item.path],
+  }))
+
   return (
-    <>
-      <nav data-testid="admin-menu">
-        {menus.map((item) => (
-          <Button key={item.path} data-testid={item.testId} htmlType="button" onClick={() => go(item.path)}>
-            {item.path}
-          </Button>
-        ))}
-      </nav>
-      <AdminSessionBar fetchImpl={fetchImpl} />
-      {menu && !allowed ? <div data-testid="admin-menu-unavailable" /> : null}
+    <AppShell
+      portal="admin"
+      menus={shellMenus}
+      activePath={menu?.path}
+      onNavigate={go}
+      navTestId="admin-menu"
+      user={
+        current.data
+          ? { name: current.data.displayName || current.data.loginName, meta: '管理端' }
+          : undefined
+      }
+      headerExtra={<AdminSessionBar fetchImpl={fetchImpl} />}
+      pageTitle={allowed ? menu?.label : menu ? '访问受限' : undefined}
+      pageDescription={allowed ? menu?.description : menu ? '当前账号没有该菜单的权限点。' : undefined}
+    >
+      {menu && !allowed ? (
+        <div data-testid="admin-menu-unavailable" className="ne-card ne-empty">
+          当前账号没有该菜单的权限点，请从左侧可见菜单进入。
+        </div>
+      ) : null}
       {menu && allowed && menu.screenTestId === 'org-tree' ? <OrgTree fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'user-list' ? (
         <AdminUserScreen
@@ -85,6 +123,6 @@ export function AdminHome({ onSignedOut, fetchImpl }: { onSignedOut?: () => void
       {menu && allowed && menu.screenTestId === 'audit-board' ? <AuditScreen fetchImpl={fetchImpl} /> : null}
       {menu && allowed && menu.screenTestId === 'session-board' ? <SessionBoard fetchImpl={fetchImpl} /> : null}
       {placeholder ? <div data-testid={menu.screenTestId} /> : null}
-    </>
+    </AppShell>
   )
 }

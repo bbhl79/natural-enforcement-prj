@@ -54,7 +54,7 @@ export function EvidenceDetails({
   return (
     <Descriptions className="mt-4" size="small" bordered column={1}>
       <Descriptions.Item label="记录 ID">
-        <Typography.Text copyable style={{ fontSize: 12 }}>
+        <Typography.Text copyable className="ne-mono">
           {record.id}
         </Typography.Text>
       </Descriptions.Item>
@@ -200,6 +200,7 @@ export default function EvidencePanel({
       {evidenceScopes.length > 0 && (
         <form data-testid="evidence-create-form">
           <select
+            className="ne-input ne-input--auto"
             data-testid="evidence-scope"
             value={scopeId}
             onChange={(event) => {
@@ -215,6 +216,7 @@ export default function EvidencePanel({
             ))}
           </select>
           <select
+            className="ne-input ne-input--auto"
             data-testid="evidence-org"
             value={orgId}
             onChange={(event) => setOrgByScope((current) => ({ ...current, [scopeId]: event.target.value }))}
@@ -228,6 +230,7 @@ export default function EvidencePanel({
           </select>
           {canMark && (
             <select
+              className="ne-input ne-input--auto"
               data-testid="evidence-create-mark"
               value={markClearance}
               onChange={(event) =>

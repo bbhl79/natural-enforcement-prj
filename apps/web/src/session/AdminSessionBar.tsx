@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import { ADMIN_STEP_UP_ROUTES, AUTH_ROUTES, StepUpOpenedSchema } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { StatusTag } from '../ui/StatusTag.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 import { accountPasswordPath, accountRecoveryPath, loginPath } from './paths.js'
 
@@ -57,13 +58,17 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
   }
 
   return (
-    <div data-testid="admin-session-bar">
-      <Button data-testid="step-up" htmlType="button" onClick={() => setAsking(true)}>
+    <div data-testid="admin-session-bar" className="ne-session">
+      <StatusTag tone={open ? 'success' : 'neutral'}>
+        {open ? '免问窗口已开启' : '免问窗口未开启'}
+      </StatusTag>
+      <Button data-testid="step-up" htmlType="button" size="small" onClick={() => setAsking(true)}>
         打开免问窗口
       </Button>
       {asking ? (
         <form
           data-testid="step-up-form"
+          className="ne-session__form"
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault()
             void submitStepUp()
@@ -72,18 +77,27 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
           <input
             ref={totpRef}
             id="step-up-totp"
+            className="ne-session__input"
             data-testid="step-up-totp"
             name="totp"
             inputMode="numeric"
             autoComplete="one-time-code"
+            placeholder="动态口令"
+            aria-label="动态口令"
           />
-          <button data-testid="step-up-submit" type="button" onClick={() => void submitStepUp()}>
+          <button
+            className="ne-session__confirm"
+            data-testid="step-up-submit"
+            type="button"
+            onClick={() => void submitStepUp()}
+          >
             打开免问窗口
           </button>
         </form>
       ) : null}
       <span
         data-testid="step-up-remaining"
+        hidden
         data-open={open ? 'true' : 'false'}
         data-remaining-ms={open ? String(remainingMs) : '0'}
       />
@@ -91,6 +105,7 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         <Button
           data-testid="recovery-codes"
           htmlType="button"
+          size="small"
           onClick={() => {
             window.history.pushState(null, '', accountRecoveryPath('admin'))
             window.dispatchEvent(new PopStateEvent('popstate'))
@@ -102,6 +117,7 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
       <Button
         data-testid="change-password"
         htmlType="button"
+        size="small"
         onClick={() => {
           window.history.pushState(null, '', accountPasswordPath('admin'))
           window.dispatchEvent(new PopStateEvent('popstate'))
@@ -112,11 +128,12 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
       <Button
         data-testid="logout"
         htmlType="button"
+        size="small"
         onClick={() => leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'admin' }))}
       >
         登出
       </Button>
-      <Button data-testid="logout-all" htmlType="button" onClick={() => leave(AUTH_ROUTES.logoutAll)}>
+      <Button data-testid="logout-all" htmlType="button" size="small" onClick={() => leave(AUTH_ROUTES.logoutAll)}>
         退出全部
       </Button>
     </div>

@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { Button, Form, Input } from 'antd'
+import { LockOutlined, UserOutlined } from '@ant-design/icons'
+import { Button, Checkbox, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { AuthLayout } from '../ui/AuthLayout.js'
 import { rememberAccessToken } from './memory.js'
-import { bindPath, forcedPasswordPath, loginPath, secondFactorPath } from './paths.js'
+import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
 
 export interface LoginScreenProps {
@@ -13,9 +15,33 @@ export interface LoginScreenProps {
   onSession: (accessToken: string) => void
 }
 
+const REMEMBER_KEY = 'ne.loginName'
+
+function readRememberedName(): string {
+  try {
+    return window.localStorage.getItem(REMEMBER_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writeRememberedName(name: string, remember: boolean): void {
+  try {
+    if (remember) window.localStorage.setItem(REMEMBER_KEY, name)
+    else window.localStorage.removeItem(REMEMBER_KEY)
+  } catch {
+    // 隐私模式下 localStorage 不可用时忽略，不影响登录。
+  }
+}
+
 export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: LoginScreenProps) {
-  const [loginName, setLoginName] = useState('')
+  const remembered = readRememberedName()
+  const [loginName, setLoginName] = useState(remembered)
   const [password, setPassword] = useState('')
+  const [remember, setRemember] = useState(remembered !== '')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [forgot, setForgot] = useState(false)
 
   const go = (path: string): void => {
     window.history.pushState(null, '', path)
@@ -24,68 +50,116 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const response = await fetchImpl(new URL(AUTH_ROUTES.login, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName, password, portal }),
-    })
-    const parsed = LoginResultSchema.safeParse(await response.json())
-    if (!parsed.success) {
-      go(loginPath(portal))
-      return
+    setSubmitting(true)
+    setError(null)
+    try {
+      const response = await fetchImpl(new URL(AUTH_ROUTES.login, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName, password, portal }),
+      })
+      const parsed = LoginResultSchema.safeParse(await response.json())
+      if (!parsed.success) {
+        setError('登录失败，请检查用户名与口令后重试。')
+        return
+      }
+      writeRememberedName(loginName, remember)
+      const result = parsed.data
+      if ('stepToken' in result) {
+        if (result.step === 'changePassword') {
+          onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
+          go(forcedPasswordPath(portal))
+          return
+        }
+        if (result.step === 'secondFactor') {
+          onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
+          go(secondFactorPath(portal))
+          return
+        }
+        if (result.step === 'bindSecondFactor') {
+          onStep({
+            portal,
+            step: 'bindSecondFactor',
+            stepToken: result.stepToken,
+            otpauthUri: result.otpauthUri,
+            secret: result.secret,
+          })
+          go(bindPath(portal))
+          return
+        }
+        setError('登录流程状态异常，请重新登录。')
+        return
+      }
+      rememberAccessToken(result.accessToken)
+      onSession(result.accessToken)
+      go(portal === 'admin' ? '/admin' : '/')
+    } catch {
+      setError('网络异常，请稍后重试。')
+    } finally {
+      setSubmitting(false)
     }
-    const result = parsed.data
-    if ('stepToken' in result) {
-      if (result.step === 'changePassword') {
-        onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
-        go(forcedPasswordPath(portal))
-        return
-      }
-      if (result.step === 'secondFactor') {
-        onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
-        go(secondFactorPath(portal))
-        return
-      }
-      if (result.step === 'bindSecondFactor') {
-        onStep({
-          portal,
-          step: 'bindSecondFactor',
-          stepToken: result.stepToken,
-          otpauthUri: result.otpauthUri,
-          secret: result.secret,
-        })
-        go(bindPath(portal))
-        return
-      }
-      go(loginPath(portal))
-      return
-    }
-    rememberAccessToken(result.accessToken)
-    onSession(result.accessToken)
-    go(portal === 'admin' ? '/admin' : '/')
   }
 
   return (
-    <form data-testid="login-form" onSubmit={(event) => void submit(event)}>
-      <Form component="div">
-        <Form.Item>
-          <Input
-            data-testid="login-name"
-            value={loginName}
-            onChange={(event) => setLoginName(event.target.value)}
-          />
-        </Form.Item>
-        <Form.Item>
-          <Input.Password
-            data-testid="login-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </Form.Item>
-        <Button data-testid="login-submit" htmlType="submit">
-          登录
-        </Button>
-      </Form>
-    </form>
+    <AuthLayout
+      portal={portal}
+      title="欢迎登录"
+      subtitle={
+        portal === 'admin'
+          ? '请输入管理账号信息，进入监督监管与执法协同管理端。'
+          : '请输入您的账号信息以继续使用系统。'
+      }
+      notice={error}
+    >
+      <form data-testid="login-form" onSubmit={(event) => void submit(event)}>
+        <Form component="div" layout="vertical">
+          <Form.Item label="用户名">
+            <Input
+              data-testid="login-name"
+              prefix={<UserOutlined />}
+              placeholder="请输入用户名"
+              autoComplete="username"
+              value={loginName}
+              onChange={(event) => setLoginName(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="口令">
+            <Input.Password
+              data-testid="login-password"
+              prefix={<LockOutlined />}
+              placeholder="请输入登录口令"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </Form.Item>
+
+          <div className="ne-auth__row">
+            <Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)}>
+              记住用户名
+            </Checkbox>
+            <button type="button" className="ne-auth__link" onClick={() => setForgot((value) => !value)}>
+              忘记密码？
+            </button>
+          </div>
+          {forgot ? (
+            <p className="ne-auth__notice">
+              无法登录时，可使用恢复码完成二次验证，或联系管理员重置口令。
+            </p>
+          ) : null}
+
+          <Button
+            data-testid="login-submit"
+            htmlType="submit"
+            type="primary"
+            size="large"
+            block
+            loading={submitting}
+          >
+            登录
+          </Button>
+        </Form>
+      </form>
+    </AuthLayout>
   )
 }

@@ -89,6 +89,7 @@ export default function CreatePointForm({
           <>
             <Form.Item label="作用域">
               <select
+                className="ne-input ne-input--auto"
                 data-testid="point-scope"
                 value={scopeId}
                 onChange={(event) => {
@@ -112,6 +113,7 @@ export default function CreatePointForm({
             </Form.Item>
             <Form.Item label="所属组织">
               <select
+                className="ne-input ne-input--auto"
                 data-testid="point-org"
                 value={orgId}
                 onChange={(event) => {
@@ -131,6 +133,7 @@ export default function CreatePointForm({
             {canMark && (
               <Form.Item>
                 <select
+                  className="ne-input ne-input--auto"
                   data-testid="point-create-mark"
                   value={markClearance}
                   onChange={(event) =>

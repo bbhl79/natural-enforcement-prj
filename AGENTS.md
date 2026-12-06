@@ -52,6 +52,11 @@ Issues 和 specs 以 GitHub Issues 形式跟踪，使用 gh CLI；issue tracker 
 Single-context 布局：根目录 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
 嵌套目录需要额外规则时，在该目录放置 `AGENTS.md`；根入口只保留指针，不复制规则。
 
+### UI 设计系统
+
+样式只从 token 与统一外壳来；新增屏幕需在设计门禁测试里归类。规则、事实源与
+`/design` 画廊见 `docs/agents/ui-design-system.md`。
+
 ### 供应链门禁
 
 第三方版本只认 `pnpm-workspace.yaml` catalog（精确 pin）；锁文件漂移、未版本化的

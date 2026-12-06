@@ -105,8 +105,8 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
   extraOptions,
 ) => {
   const result = await rawBaseQuery(args, api, extraOptions)
-  if (result.error?.status !== 401) return result
   const url = typeof args === 'string' ? args : args.url
+  if (result.error?.status !== 401) return result
   if (url === HEALTH_ROUTES.base || url === AUTH_ROUTES.refresh) return result
   const renewed = await refreshAccess(apiFetch)
   if (!renewed.ok) return result

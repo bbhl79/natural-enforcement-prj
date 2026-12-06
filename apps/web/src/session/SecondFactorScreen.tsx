@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
+import { SafetyOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { AuthLayout } from '../ui/AuthLayout.js'
 import { rememberAccessToken } from './memory.js'
 import { forcedPasswordPath, recoveryCodesPath, secondFactorPath } from './paths.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
@@ -72,26 +74,38 @@ export function SecondFactorScreen({
   }
 
   return (
-    <form data-testid="login-mfa-form" onSubmit={(event) => void submit(event)}>
-      <Form component="div">
-        <Form.Item>
-          <Input
-            data-testid="login-totp"
-            value={totp}
-            onChange={(event) => setTotp(event.target.value)}
-          />
-        </Form.Item>
-        <Form.Item>
-          <Input
-            data-testid="login-recovery-code"
-            value={recoveryCode}
-            onChange={(event) => setRecoveryCode(event.target.value)}
-          />
-        </Form.Item>
-        <Button data-testid="login-mfa-submit" htmlType="submit">
-          校验
-        </Button>
-      </Form>
-    </form>
+    <AuthLayout
+      portal={portal}
+      title="二次验证"
+      subtitle="请输入认证器中的 6 位动态口令，或使用一枚恢复码完成验证。"
+      notice="动态口令与恢复码二选一填写，不要同时提交。"
+    >
+      <form data-testid="login-mfa-form" onSubmit={(event) => void submit(event)}>
+        <Form component="div" layout="vertical">
+          <Form.Item label="动态口令">
+            <Input
+              data-testid="login-totp"
+              prefix={<SafetyOutlined />}
+              placeholder="6 位数字"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={totp}
+              onChange={(event) => setTotp(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="恢复码">
+            <Input
+              data-testid="login-recovery-code"
+              placeholder="使用恢复码时填写"
+              value={recoveryCode}
+              onChange={(event) => setRecoveryCode(event.target.value)}
+            />
+          </Form.Item>
+          <Button data-testid="login-mfa-submit" htmlType="submit" type="primary" size="large" block>
+            校验
+          </Button>
+        </Form>
+      </form>
+    </AuthLayout>
   )
 }

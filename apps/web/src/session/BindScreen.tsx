@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
+import { SafetyOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { AuthLayout } from '../ui/AuthLayout.js'
 import { rememberAccessToken } from './memory.js'
 import { recoveryCodesPath } from './paths.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
@@ -36,21 +38,36 @@ export function BindScreen({ portal, step, fetchImpl = fetch, onCodes, onSession
   }
 
   return (
-    <form data-testid="login-bind-panel" onSubmit={(event) => void submit(event)}>
-      <Form component="div">
-        <output data-testid="login-otpauth-uri">{step.otpauthUri}</output>
-        <output data-testid="login-totp-secret">{step.secret}</output>
-        <Form.Item>
-          <Input
-            data-testid="login-bind-totp"
-            value={totp}
-            onChange={(event) => setTotp(event.target.value)}
-          />
-        </Form.Item>
-        <Button data-testid="login-bind-submit" htmlType="submit">
-          绑定
-        </Button>
-      </Form>
-    </form>
+    <AuthLayout
+      portal={portal}
+      title="绑定动态口令"
+      subtitle="使用认证器应用扫描下方信息，或手动录入密钥，再输入 6 位动态口令完成绑定。"
+    >
+      <form data-testid="login-bind-panel" onSubmit={(event) => void submit(event)}>
+        <Form component="div" layout="vertical">
+          <p className="ne-auth__notice">在认证器中新建条目，粘贴以下 URI 或手动录入密钥。</p>
+          <output data-testid="login-otpauth-uri" className="ne-auth__code">
+            {step.otpauthUri}
+          </output>
+          <output data-testid="login-totp-secret" className="ne-auth__code ne-auth__code--secret">
+            {step.secret}
+          </output>
+          <Form.Item label="动态口令">
+            <Input
+              data-testid="login-bind-totp"
+              prefix={<SafetyOutlined />}
+              placeholder="请输入 6 位动态口令"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={totp}
+              onChange={(event) => setTotp(event.target.value)}
+            />
+          </Form.Item>
+          <Button data-testid="login-bind-submit" htmlType="submit" type="primary" size="large" block>
+            绑定
+          </Button>
+        </Form>
+      </form>
+    </AuthLayout>
   )
 }
