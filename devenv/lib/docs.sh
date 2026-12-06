@@ -3,13 +3,15 @@
 # 文档一致性门禁库（#76；被 devenv/devenv source，不直接执行）
 #
 # COMMANDS.md 是命令面唯一权威。本库独立解析：
-#   - 手册 Action/Command/退出码表中的命令路径与选项；
+#   - 手册 Action/Command/退出码/用途表中的命令路径与选项；
 #   - devenv --help 的命令路径与选项；
+#   - 「命令速查」生成区与命令表的同源（`devenv docs --write` 重写）；
 #   - 全局退出码枚举与输出协议/JSON schema 章节；
 #   - AGENTS 入口阅读预算；
 #   - 智能体界面静态门禁（devenv/lib/agent-surface.sh：指针完整性 / ADR 命名 /
 #     证据目录约定 / compose 无 bind / 供应链补充声明 / 版本矩阵 / worktree 三分类）。
-# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读，不生成第二份命令表。
+# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读；命令速查是
+# 命令表的生成视图，不是第二份事实源。
 # ============================================================================
 
 DOCS_VIOLATIONS=""
@@ -46,7 +48,7 @@ _docs_manual_commands() { # <COMMANDS.md>
   ' "$1"
 }
 
-# 命令表逐行结构校验：三列必须在反引号/数字过滤前独立存在且非空白。
+# 命令表逐行结构校验：四列必须在反引号/数字过滤前独立存在且非空白。
 _docs_manual_row_errors() { # <COMMANDS.md>
   awk '
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
@@ -59,18 +61,20 @@ _docs_manual_row_errors() { # <COMMANDS.md>
         next
       }
       if (in_table) {
-        if (n < 5) {
-          printf "line %d: 命令表列数不足/缺退出码列：%s\n", NR, line
+        if (n < 6) {
+          printf "line %d: 命令表列数不足/缺退出码或用途列：%s\n", NR, line
           next
         }
         if (cells[2] ~ /^[[:space:]]*:?-+:?[[:space:]]*$/) next
-        action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4])
-        if (action == "" || command == "" || exits == "")
-          printf "line %d: blank Action/Command/退出码（action=%s command=%s exits=%s）\n", NR, action, command, exits
+        action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4]); use = trim(cells[5])
+        if (action == "" || command == "" || exits == "" || use == "")
+          printf "line %d: blank Action/Command/退出码/用途（action=%s command=%s exits=%s use=%s）\n", NR, action, command, exits, use
         else if (command !~ /`devenv[[:space:]]/)
           printf "line %d: Command 缺 devenv 命令：%s\n", NR, command
         else if (exits !~ /[0-9]/)
           printf "line %d: 退出码字段无数字：%s\n", NR, exits
+        else if (length(use) > 240)
+          printf "line %d: 用途超过 240（字节或字符，随 awk 实现）：%s\n", NR, use
       }
       next
     }
@@ -106,6 +110,94 @@ _docs_manual_field_records() { # <COMMANDS.md>
     }
     { in_table = 0 }
   ' "$1" | sort -u
+}
+
+# 命令表逐命令速查记录（保持表内顺序）：raw command <TAB> 用途 <TAB> 退出码。
+# 「命令速查」生成区由它生成；命令描述只在命令表里手写一份。
+_docs_manual_quick_records() { # <COMMANDS.md>
+  awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    function emit(command_cell, exit_cell, use_cell,    rest, span) {
+      rest = command_cell
+      while (match(rest, /`[^`]+`/)) {
+        span = substr(rest, RSTART + 1, RLENGTH - 2)
+        gsub(/@@PIPE@@/, "|", span)
+        if (span ~ /^devenv[[:space:]]/) print span "\t" trim(use_cell) "\t" trim(exit_cell)
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+    }
+    /^\|/ {
+      line = $0
+      gsub(/\\\|/, "@@PIPE@@", line)
+      n = split(line, cells, "|")
+      if (cells[2] ~ /Action/ && cells[3] ~ /Command/ && cells[4] ~ /退出码/) {
+        in_table = 1
+        next
+      }
+      if (in_table && n >= 6 && cells[4] ~ /[0-9]/) emit(cells[3], cells[4], cells[5])
+      next
+    }
+    { in_table = 0 }
+  ' "$1"
+}
+
+# 「命令速查」生成区整块（含 BEGIN/END 标记行）。表格单元格里的 | 必须写成 \|。
+_docs_quick_index_block() { # <COMMANDS.md>
+  printf '<!-- BEGIN 命令速查 -->\n'
+  printf '| 命令 | 用途 | 退出码 |\n'
+  printf '|---|---|---|\n'
+  _docs_manual_quick_records "$1" | LC_ALL=C awk -F '\t' '
+    function esc(s,    out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); out = out (c == "|" ? "\\|" : c) }
+      return out
+    }
+    function unpipe(s,    out, i) {
+      out = ""
+      while ((i = index(s, "@@PIPE@@")) > 0) { out = out substr(s, 1, i - 1) "\\|"; s = substr(s, i + 10) }
+      return out s
+    }
+    { printf "| `%s` | %s | %s |\n", esc($1), unpipe($2), unpipe($3) }
+  '
+  printf '<!-- END 命令速查 -->\n'
+}
+
+# 生成区与命令表一致返回 0；缺标记或内容不同返回 1。
+_docs_quick_index_matches() { # <COMMANDS.md>
+  local manual="$1" tmp rc=0
+  tmp="$(mktemp -d /tmp/devenv-quick-check.XXXXXX)" || return 1
+  _docs_quick_index_block "$manual" > "$tmp/expected"
+  awk '
+    /^<!-- BEGIN 命令速查 -->$/ { inblock = 1 }
+    inblock { print }
+    /^<!-- END 命令速查 -->$/ { inblock = 0; seen = 1 }
+    END { if (!seen) exit 1 }
+  ' "$manual" > "$tmp/actual" || { rm -rf "$tmp"; return 1; }
+  cmp -s "$tmp/expected" "$tmp/actual" || rc=1
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# 用生成内容替换 BEGIN/END 之间的整块；缺标记即失败（不猜测插入位置）。
+docs_write_quick_index() { # <COMMANDS.md>
+  local manual="$1" tmp
+  grep -q '^<!-- BEGIN 命令速查 -->$' "$manual" || return 1
+  grep -q '^<!-- END 命令速查 -->$' "$manual" || return 1
+  tmp="$(mktemp -d /tmp/devenv-quick-write.XXXXXX)" || return 1
+  _docs_quick_index_block "$manual" > "$tmp/block" || { rm -rf "$tmp"; return 1; }
+  awk -v block="$tmp/block" '
+    /^<!-- BEGIN 命令速查 -->$/ {
+      inblock = 1
+      while ((getline l < block) > 0) print l
+      close(block)
+      next
+    }
+    /^<!-- END 命令速查 -->$/ { inblock = 0; next }
+    !inblock { print }
+  ' "$manual" > "$tmp/out" || { rm -rf "$tmp"; return 1; }
+  cat "$tmp/out" > "$manual" || { rm -rf "$tmp"; return 1; }
+  rm -rf "$tmp"
+  return 0
 }
 
 # 帮助尾部的同源字段索引（人读；verify 再独立解析回比）。
@@ -378,6 +470,11 @@ docs_check() { # <help-file>
     [[ -n "$field_command" ]] || continue
     _docs_add_violation "Action/退出码字段仅帮助存在：${field_command} | action=${field_action} | exits=${field_exits}"
   done < "$tmp/help-field-only"
+
+  # 1c) 「命令速查」生成区必须与命令表同源（`devenv docs --write` 重写）。
+  if ! _docs_quick_index_matches "$root/devenv/COMMANDS.md"; then
+    _docs_add_violation "命令速查区与命令表不同步或缺失：运行 ./devenv/devenv docs --write 重写"
+  fi
 
   # 2) 全局退出码枚举：手册逐码登记，帮助末行必须覆盖同一码集合。
   awk '

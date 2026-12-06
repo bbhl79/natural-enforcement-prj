@@ -9,6 +9,7 @@
 #   3. 并发语义、输出分流、全局/逐命令退出码契约删除或空集 → 4 + docs；
 #   4. docs/lint/lifecycle 提前失败时六阶段终值字段保持稳定；
 #   5. AGENTS 入口阅读预算；智能体界面静态门禁（指针完整性等）的 docs_check 接线。
+#   6. 命令表「用途」列与「命令速查」生成区：手改/缺失即漂移，`devenv docs --write` 重写。
 # ============================================================================
 set -Eeuo pipefail
 
@@ -138,6 +139,21 @@ run_verify() { # <out-prefix>
   local prefix="$1" rc=0
   ( cd "$ROOT" && ./devenv/devenv --json verify ) >"$prefix.out" 2>"$prefix.err" || rc=$?
   return "$rc"
+}
+
+run_docs() { # <out-prefix> [args...]
+  local prefix="$1" rc=0
+  shift
+  ( cd "$ROOT" && ./devenv/devenv --json docs "$@" ) >"$prefix.out" 2>"$prefix.err" || rc=$?
+  return "$rc"
+}
+
+expect_docs_rc() { # <name> <expected-rc> [docs args...]
+  local name="$1" expected="$2" rc=0 prefix
+  shift 2
+  prefix="$SANDBOX/$name"
+  run_docs "$prefix" "$@" || rc=$?
+  if (( rc == expected )); then pass "${name}：docs → ${expected}"; else fail "$name" "期望 ${expected} 实际 ${rc}：$(tail -3 "$prefix.err")"; fi
 }
 
 expect_docs_fail() { # <name> <fixed-string>
@@ -334,7 +350,7 @@ expect_docs_fail missing-exit-1 '逐命令退出码 1 未进入手册全局枚�
 restore_fixture
 awk -F '|' '
   BEGIN { OFS = "|" }
-  /一键体检/ { $2 = " "; print; next }
+  /^\| 一键体检/ { $2 = " "; print; next }
   { print }
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
@@ -344,7 +360,7 @@ expect_docs_fail empty-action '空白 Command/Action/退出码'
 restore_fixture
 awk -F '|' '
   BEGIN { OFS = "|" }
-  /一键体检/ { $3 = " "; print; next }
+  /^\| 一键体检/ { $3 = " "; print; next }
   { print }
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
@@ -360,7 +376,7 @@ expect_docs_fail empty-command '命令表行字段非法'
 restore_fixture
 awk -F '|' '
   BEGIN { OFS = "|" }
-  /一键体检/ { $4 = " "; print; next }
+  /^\| 一键体检/ { $4 = " "; print; next }
   { print }
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
@@ -375,7 +391,7 @@ expect_docs_fail empty-command-exit '命令表行字段非法'
 # T19：删除整个退出码列（两列 malformed row）→ 仍必须拒绝。
 restore_fixture
 awk -F '|' '
-  /一键体检/ { print "|" $2 "|" $3 "|"; next }
+  /^\| 一键体检/ { print "|" $2 "|" $3 "|"; next }
   { print }
 ' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
 mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
@@ -385,7 +401,7 @@ awk '
 ' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
 mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
 chmod +x "$ROOT/devenv/devenv"
-expect_docs_fail missing-exit-column '命令表列数不足/缺退出码列'
+expect_docs_fail missing-exit-column '命令表列数不足/缺退出码或用途列'
 
 # T20：反向退出码范围 23–20 → 4 + docs。
 restore_fixture
@@ -451,6 +467,72 @@ restore_fixture
 printf '\n参见 `docs/agents/no-such-guide.md`。\n' >> "$ROOT/AGENTS.md"
 expect_docs_fail pointer-dangling '指针悬空：AGENTS.md 引用 docs/agents/no-such-guide.md'
 restore_fixture
+
+# T18：用途置空 → 4 + docs（速查区同步失配也必须报出）。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|" }
+  /^\| 一键体检/ { $5 = " "; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail empty-use 'blank Action/Command/退出码/用途'
+expect_docs_fail empty-use-index '命令速查区与命令表不同步或缺失'
+
+# T19：用途超长（>240）→ 4 + docs。
+restore_fixture
+awk -F '|' '
+  BEGIN { OFS = "|"; for (i = 0; i < 260; i++) pad = pad "x" }
+  /^\| 一键体检/ { $5 = " " pad; print; next }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail overlong-use '用途超过 240'
+
+# T20：命令速查区被手改 → 4 + docs；`docs --write` 重写后恢复一致。
+restore_fixture
+awk '
+  /^<!-- BEGIN 命令速查 -->$/ { inblock = 1 }
+  inblock && !done && /显示命令帮助/ { sub(/显示命令帮助（等价 --help）/, "手改的描述"); done = 1 }
+  { print }
+' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail quick-index-tampered '命令速查区与命令表不同步或缺失'
+expect_docs_rc quick-index-tampered-docs 4
+expect_docs_rc quick-index-rewritten 0 --write
+expect_docs_rc quick-index-rewritten-check 0
+if grep -Fq '手改的描述' "$ROOT/devenv/COMMANDS.md"; then
+  fail "quick-index-rewritten" "重写后仍残留手改内容"
+else
+  pass "quick-index-rewritten：生成区已按命令表重写"
+fi
+rc=0
+run_verify "$SANDBOX/quick-index-rewritten-verify" || rc=$?
+if (( rc == 0 )); then pass "quick-index-rewritten：verify → 0"; else fail "quick-index-rewritten" "verify 期望 0 实际 ${rc}：$(tail -3 "$SANDBOX/quick-index-rewritten-verify.err")"; fi
+
+# T21：命令速查区缺 BEGIN 标记 → 4 + docs；--write 拒绝猜测插入位置（exit 4）。
+restore_fixture
+awk '!/^<!-- BEGIN 命令速查 -->$/' "$ROOT/devenv/COMMANDS.md" > "$ROOT/devenv/COMMANDS.md.tmp"
+mv "$ROOT/devenv/COMMANDS.md.tmp" "$ROOT/devenv/COMMANDS.md"
+expect_docs_fail quick-index-missing '命令速查区与命令表不同步或缺失'
+expect_docs_rc quick-index-missing-write 4 --write
+
+# T22：帮助缺 `docs [--write]` 形态 → 4 + docs。
+restore_fixture
+awk '!/^  docs \[--write\]/' "$ROOT/devenv/devenv" > "$ROOT/devenv/devenv.tmp"
+mv "$ROOT/devenv/devenv.tmp" "$ROOT/devenv/devenv"
+chmod +x "$ROOT/devenv/devenv"
+expect_docs_fail docs-help-missing '命令字段仅手册存在：docs'
+
+# T23：devenv docs 基线 → 0（只跑文档门禁，不触引擎）；未知参数 → 2。
+restore_fixture
+expect_docs_rc docs-baseline 0
+if tail -1 "$SANDBOX/docs-baseline.out" | jq -e '.status == "ok" and .exitCode == 0' >/dev/null 2>&1; then
+  pass "docs-baseline：终值 status=ok exitCode=0"
+else
+  fail "docs-baseline：终值 schema" "$(tail -1 "$SANDBOX/docs-baseline.out")"
+fi
+expect_docs_rc docs-unknown-arg 2 --bogus
 
 printf '\n文档离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
 (( FAILURES == 0 ))

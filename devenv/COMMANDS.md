@@ -5,84 +5,159 @@
 coreutils、tar、find、jq、openssl、curl、gh；macOS 自带 bsdtar/BSD find 兼容所用法）；
 一切 node/pnpm/prisma 执行都在容器内。
 
-本文件是命令面的**唯一权威**（Action | Command | 期望退出码 + 输出协议 + 并发语义）；
+本文件是命令面的**唯一权威**（Action | Command | 期望退出码 | 用途 + 输出协议 + 并发语义）；
 AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本表保持一致。
+命令描述只在命令表「用途」列手写一份；下方「命令速查」是它的生成视图，勿手改。
 
-## 命令表（Action | Command | 期望退出码）
+## 命令速查（生成区：`devenv docs --write` 从下方命令表生成，勿手改）
+
+<!-- BEGIN 命令速查 -->
+| 命令 | 用途 | 退出码 |
+|---|---|---|
+| `devenv help` | 显示命令帮助（等价 --help） | 0 |
+| `devenv doctor` | 一键体检；退出码=可开工与否 | 0 或 3 |
+| `devenv prefetch` | 预取镜像锁中的上游镜像（分阶段、可中断续跑） | 0 或 3/4/5/6 |
+| `devenv build [--lockgen]` | 固定快照构建（tools + install + turbo build；幂等） | 0 或 3/4/6 |
+| `devenv up` | 启动 db/redis/rustfs/api/worker 并等待真实健康终态（幂等） | 0 或 3/4/5/6 |
+| `devenv down [--volumes] [--force\|--ignore-pins]` | 停止本 worktree 栈（--volumes 清数据卷；钉住时须 --force/--ignore-pins；不含 web） | 0 或 2/3/4/6 |
+| `devenv restart [svc...]` | 重启（默认全部） | 0 或 3/6 |
+| `devenv web [--port N] [--down]` | 启动前端并发布宿主端口（零端口不变量唯一例外；与栈命令互斥） | 0 或 2/3/4/5/6 |
+| `devenv ps [-a]` | 容器状态（含发布端口；--json 输出 JSONL） | 0 或 3 |
+| `devenv logs [svc] [-f] [--tail N]` | 跟随日志（透传原始流） | 0 或 3 或子进程码 |
+| `devenv exec [svc] -- cmd...` | 在容器内执行（默认 tools；透传原始流） | 0 或 2/3 或子进程码 |
+| `devenv shell [svc]` | 交互 shell（默认 tools；透传原始流） | 0 或 3 或子进程码 |
+| `devenv test [pattern...]` | 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs） | 0 或 3/4/6 |
+| `devenv test:unit` | 仅单元测试（零数据库基础设施） | 0 或 3/4/6 |
+| `devenv lint` | ESLint | 0 或 3/4/6 |
+| `devenv typecheck` | tsc --noEmit | 0 或 3/4/6 |
+| `devenv verify [--diff-base <git-ref>]` | 文档一致性 + lint + typecheck + test:unit + 生命周期（可选 --diff-base） | 0 或 2/3/4/6/7 |
+| `devenv docs [--write]` | 文档一致性自检（不触引擎）；--write 重写命令速查 | 0 或 2/4 |
+| `devenv ci [--run-id BASE]` | CI 同构复现轨道质量门：起隔离栈 → 只跑复现轨道 → 失败签名逐条判定 → 拆栈 | 0 或 2/3/4/5/6 |
+| `devenv gen <package\|app> <kebab-case 名>` | 生成 workspace 包/应用、Nest 模块或自动注册页面（来源路径+树哈希可核） | 0 或 2/3/4/6 |
+| `devenv gen nest-module <kebab-case 名> --http\|--internal --spec <仓库相对路径>` | 生成 workspace 包/应用、Nest 模块或自动注册页面（来源路径+树哈希可核） | 0 或 2/3/4/6 |
+| `devenv gen page <kebab-case 名> --spec <仓库相对路径> [--contract <契约名>]` | 生成 workspace 包/应用、Nest 模块或自动注册页面（来源路径+树哈希可核） | 0 或 2/3/4/6 |
+| `devenv gen evidence` | 读取绑定 workspace 镜像内的 pnpm 下载证据（需 DEVENV_PNPM_EVIDENCE=1） | 0 或 3/4 |
+| `devenv migrate` | 应用全部 pending 迁移到 dev 库 | 0 或 3/4/6 |
+| `devenv migrate:create --name N` | 生成空迁移待编辑（prisma migrate dev --create-only） | 0 或 2/3/4/6 |
+| `devenv seed` | 幂等种子数据 | 0 或 3/4/6 |
+| `devenv wait <db\|redis\|rustfs\|api\|worker\|web> [--timeout N]` | 等待服务健康终态（默认 60s） | 0 或 2/3/5 |
+| `devenv status` | 人读总览（容器+锁+租约+镜像+web 实际端口） | 0 或 3 |
+| `devenv images [--verify]` | 查看镜像锁与生效 DB 镜像 / 校验运行态 digest 漂移 | 0 或 1/2/3 |
+| `devenv reclaim-images [--apply] [--min-age N]` | 保守回收无主的项目构建产物镜像（默认 dry-run，--apply 才执行） | 0 或 2/3/4/6 |
+| `devenv supply-chain [--container]` | 供应链门禁：catalog/allowBuilds/冷却期/锁文件漂移静态核对（--container 加审包内脚本） | 0 或 2/3/4/6 |
+| `devenv e2e build` | 构建 e2e 执行器镜像（与 npm 包严格同版本） | 0 或 3/4/6 |
+| `devenv e2e runs` | 运行登记册（run id / status / live / db/bucket/queue；只读） | 0 或 3/4 |
+| `devenv e2e defect show <DEF-NNNN>` | 缺陷记录查询（show 摘要 + 证据 URI / list 清单；只读） | 0 或 2/3/4/10 |
+| `devenv e2e defect list` | 缺陷记录查询（show 摘要 + 证据 URI / list 清单；只读） | 0 或 2/3/4/10 |
+| `devenv e2e defect next-id [--remote] [--remote-ref REF]` | DEF-NNNN 取号（本地 max+1；--remote 叠读远端） | 0 或 2/3/4/10 |
+| `devenv e2e registry rebuild` | 重建缺陷注册表（派生缓存，不入库；始终重建） | 0 或 2/3/4/6/10 |
+| `devenv e2e replay <DEF-NNNN> [--attempts N] [--run-id BASE]` | 重放已登记缺陷：起隔离栈真跑 replayCommand（0=复现、4=未复现） | 0 或 2/3/4/5/6/10 |
+| `devenv e2e logs --run-id ID [svc] [-f] [--tail N]` | 观察 per-run 容器日志（api\|rker\|b，默认 api） | 0 或 2/3 或子进程码 |
+| `devenv e2e report --finding <file.json> [--from-results <results.json>] [--property NAME] [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]` | 登记探索发现：门禁由命令实测回填；不过 exit 8 零登记 | 0 或 2/3/4/5/6/8/10 |
+| `devenv journey [--run-id ID]` | 阶段 3 浏览器旅程：一次 run 跑完 tests/journey 两段 | 0 或 2/3/4/5/6 |
+| `devenv explore [--run-id ID] [--charter <issue#>]` | 探索轨道：每 run 独立库/bucket/队列键空间；发现失败=产出（exit 4） | 0 或 2/3/4/5/6/8 |
+| `devenv e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO]` | 毕业（两段式）：预检→转写→真跑→确认令牌；第二段 --confirm 落账 | 0 或 2/3/4/5/6/8/9/10 |
+| `devenv e2e graduate <DEF-NNNN> --confirm <令牌> [--by WHO]` | 毕业（两段式）：预检→转写→真跑→确认令牌；第二段 --confirm 落账 | 0 或 2/3/4/5/6/8/9/10 |
+| `devenv e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]` | 修复确认闭环：graduated 缺陷经真跑验证转入常绿回归 | 0 或 2/3/4/5/6/8/9/10 |
+| `devenv e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]` | 退役：reason 必填；同事务删用例 + 记录永久留档 | 0 或 2/3/4/6/8/10 |
+| `devenv e2e renumber` | 编号机械重排：撞号/断号收敛为 DEF-0001..n | 0 或 2/3/4/6/10 |
+| `devenv e2e triage <DEF-NNNN> [--by WHO]` | triage 衔接：过门禁缺陷 → needs-triage issue；证据不全 → needs-info | 0 或 2/3/4/6/8/10/20–23 |
+| `devenv e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]` | triage 衔接：过门禁缺陷 → needs-triage issue；证据不全 → needs-info | 0 或 2/3/4/6/8/10/20–23 |
+| `devenv e2e pins` | 钉住清单查询（原因 + 时长 + 到期标记；只读） | 0 或 2 |
+| `devenv e2e pin <rid> --reason R [--by WHO]` | 续钉 / 重新钉住（记原因） | 0 或 2/6/8 |
+| `devenv e2e unpin <rid> [--abandon --reason R] [--by WHO]` | 解钉：默认核对发现全部过门禁登记；--abandon 显式放弃 | 0 或 2/6/8 |
+| `devenv e2e recycle` | 显式机会式回收（到期未钉住 run 的资源 + 产物） | 0 或 2/3/6 |
+| `devenv gh <args...>` | 以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库） | 0 或 2/20/21/22/23 或 gh 自身退出码 |
+| `devenv git-push <remote> <refspec...>` | 以 App 身份经 HTTPS 推送（只接受已配置 remote 名；目标必须授权） | 0 或 2/20/21/22/23 或 git 自身退出码 |
+| `devenv charter validate <issue#>` | 探索任务书五要素校验（缺一 exit 8 并点名缺哪项） | 0 或 2/4/8/20–23 |
+| `devenv charter claim <issue#> [--by WHO]` | 认领探索任务书：五要素校验 + 评论留痕 + charter:claimed 标签 | 0 或 2/4/8/20–23 |
+| `devenv test:auth` | 认证入口离线测试（不访问 GitHub） | 0 或 1 |
+| `devenv test:auth:integration [旗标]` | 认证入口真实集成测试（默认只读；写操作需显式旗标） | 0 或 1 或 2 |
+| `devenv test:devenv` | 命令面离线测试（mock docker/gh，不触真实引擎） | 0 或 1 |
+| `devenv branch-protection` | Git 保护配置漂移核对（保存配置 ↔ GitHub 实时；漂移或无法核查即非零） | 0 或 1（漂移）或 3（无法核查） |
+| `devenv branch-protection --require-bypass-actors` | 管理员强校验绕过名单（须 BP_GITHUB_TOKEN，否则用法错误） | 0 或 1 或 2 或 3 |
+| `devenv branch-cleanup <branch> [--apply]` | PR 合入后清理本地分支与其 worktree（默认 dry-run，--apply 才删除） | 0 或 2（用法）或 3（无法判定）或 4（拒绝）或 6（活跃锁/租约） |
+| `devenv test:branch-protection [阶段] [--pr N] [--evidence-dir PATH]` | 分支保护受控验收 harness（真实 GitHub；分阶段，需与指挥者 UI 操作交错） | 0 或 1 或 2 |
+| `devenv test:branch-cleanup [阶段] [--evidence-dir PATH]` | 分支清理与归档保护受控验收 harness（真实 GitHub；分阶段） | 0 或 1 或 2 |
+| `devenv diff-base` | GHA 事件 → 真实 diff 基线 commit SHA（fail-closed；本地 verify 默认不跑） | 0 或 2/4 |
+<!-- END 命令速查 -->
+
+## 命令表（Action | Command | 期望退出码 | 用途）
 
 ### 工程栈
 
-| Action | Command | 期望退出码 |
-|---|---|---|
-| 显示命令帮助（等价 `--help`；命令字段以本表为权威） | `devenv help` | 0 |
-| 一键体检（端点/引擎/矩阵/锁文件/worktree 身份与凭据状态/供应链门禁/CI workflow 静态门禁/镜像/快照状态/服务；退出码=可开工与否） | `devenv doctor` | 0 或 3 |
-| 预取镜像锁中的上游镜像（分阶段、有进度/超时、可中断续跑；机器级拉取锁） | `devenv prefetch` | 0 或 3/4/5/6 |
-| 固定快照构建工具镜像 + 安装依赖 + turbo build（幂等；构建前跑供应链静态门禁；记录快照哈希与不可变镜像标识） | `devenv build [--lockgen]` | 0 或 3/4/6 |
-| 启动 db/redis/rustfs → 迁移幂等应用 → api/worker，等待真实健康终态（幂等） | `devenv up` | 0 或 3/4/5/6 |
-| 停止（连带清掉不在 compose 文件中的本项目容器；--volumes 再清数据卷——**命名卷含全部 per-run 库，钉住 run 的取证数据环境随之消失**：有钉住（或登记册不可判定）时先 WARN 再拒绝，须显式 `--force`/`--ignore-pins`；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes] [--force\|--ignore-pins]` | 0 或 2/3/4/6 |
-| 重启 | `devenv restart [svc...]` | 0 或 3/6 |
-| 启动前端并发布宿主端口（零端口不变量的唯一例外；省略 --port 由引擎运行时分配空闲端口并回读实际端口进终值/status，--port N 显式固定发布；up 与 --down 路径均持栈排他锁） | `devenv web [--port N] [--down]` | 0 或 2/3/4/5/6 |
-| 容器状态（人读表含发布端口） | `devenv ps [-a]` | 0 或 3 |
-| 跟随日志（透传原始流） | `devenv logs [svc] [-f] [--tail N]` | 0 或 3 或子进程码 |
-| 容器内执行（默认 tools；透传原始流） | `devenv exec [svc] -- cmd...` | 0 或 2/3 或子进程码 |
-| 交互 shell（默认 tools；透传原始流） | `devenv shell [svc]` | 0 或 3 或子进程码 |
-| 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs；worker 由测试进程内独立上下文启动；运行期持共享栈使用租约） | `devenv test [pattern...]` | 0 或 3/4/6 |
-| 仅单元测试（零数据库基础设施；仍使用 tools 容器/项目网络，运行期持共享栈使用租约） | `devenv test:unit` | 0 或 3/4/6 |
-| ESLint（运行期持共享栈使用租约） | `devenv lint` | 0 或 3/4/6 |
-| tsc --noEmit（运行期持共享栈使用租约） | `devenv typecheck` | 0 或 3/4/6 |
-| 文档一致性 + 聚合质量门 + 生命周期防降级校验（#76/#116；本地与 CI **同一入口同一校验器**）：① 帮助与本表命令路径/选项、Action/逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema、入口指针字段级核对（漂移 → **4** + `categories=docs`）② lint + typecheck + test:unit（任一失败 → 4）③ 生命周期校验（索引一致性/注解纪律/编号唯一连续/门禁/状态；违规 → **7** + 类别输出 index/annotation/numbering/…）④ 可选 diff 级（`--diff-base <ref>`：删缺陷记录**无条件红**/删用例须伴随退役；本地默认不跑，CI 必须带基线参数；基线不可解析 → 2）。文档门先于快照/构建，失败不消费混合构建输入；运行期持共享栈使用租约；生命周期校验段另取 `e2e-lifecycle-<wt>` 写锁（注册表始终重建，漂移仅 WARN） | `devenv verify [--diff-base <git-ref>]` | 0 或 2/3/4/6/7 |
-| CI 同构复现轨道质量门（#112）：起隔离栈 → **只跑复现轨道**（`playwright.repro.config.ts`，探索轨道不进 CI）→ **失败签名逐条判定** → 拆栈。判定权收归判定引擎（`apps/e2e/src/judger/`，纯函数库；读结果 JSON 逐条比对入库 `graduation.failureSignature`——毕业 verify-run 经人确认的那份证据），**不依赖裸 expected-fail 语义**；`devenv ci` 与 GHA CI（#72 接线）同一判定器。判绿含「预期失败且签名匹配」（输出仍可见失败用例与其签名匹配）；基础设施错误→红、定位失败→红+「需要人判断是 UI 改版还是缺陷」、其他签名不符→红、预期失败却通过→红（触发 confirm-fix）、`errorClass=unknown` 永不判绿。**判红=任务失败 exit 4**（质量门未过，与 explore「发现=产出」语义区分）；运行期持共享栈租约，只读事实源不取生命周期写锁；启动调用 #113 机会式回收钩子（缺席则登记事件不阻塞） | `devenv ci [--run-id BASE]` | 0 或 2/3/4/5/6 |
-| 从当前工作树生成器生成新 workspace 包/应用、契约完整的 Nest 模块或自动注册页面：package/app 自动补 workspace.Dockerfile 两靶 manifest 并触发机器级 lockgen；nest-module `--http` 生成契约/schema/校验/集成测试并整行锚点登记 OpenAPI 清单，`--internal` 仅生成 module/service（不强制 HTTP 契约）；page 经 RTK Query + `validated` 消费既有 HTTP 契约并整行锚点注册到 `App.tsx`，表单使用 React `useId`（多 React 根带根级前缀）；来源路径+子树哈希+整集哈希可核；目标已存在/锚点已注入即拒绝，全有或全无；缺业务信息或契约 exit 2；非预期 lockfile diff 停止并保留现场 | `devenv gen <package\|app> <kebab-case 名>`、`devenv gen nest-module <kebab-case 名> --http\|--internal --spec <仓库相对路径>` 或 `devenv gen page <kebab-case 名> --spec <仓库相对路径> [--contract <契约名>]` | 0 或 2/3/4/6 |
-| 读取当前绑定 workspace 镜像内的 pnpm 下载证据（构建须 `DEVENV_PNPM_EVIDENCE=1`；证据缺失/流不完整 exit 4，不默认通过） | `devenv gen evidence` | 0 或 3/4 |
-| 应用全部 pending 迁移（prisma migrate deploy；与活跃租约互斥） | `devenv migrate` | 0 或 3/4/6 |
-| 生成空迁移待编辑（prisma migrate dev --create-only；与活跃租约互斥） | `devenv migrate:create --name N` | 0 或 2/3/4/6 |
-| 幂等种子数据（运行期持共享栈使用租约） | `devenv seed` | 0 或 3/4/6 |
-| 等待服务健康终态（默认 60s） | `devenv wait <db\|redis\|rustfs\|api\|worker\|web> [--timeout N]` | 0 或 2/3/5 |
-| 人读/机读总览（容器+锁+租约+镜像+web 实际端口；web 未运行如实报 none） | `devenv status` | 0 或 3 |
-| 查看镜像锁与生效 DB 镜像 / 校验运行态 digest 漂移 | `devenv images [--verify]` | 0 或 1/2/3 |
-| 保守回收无主的项目构建产物镜像（#75）：仅项目标签镜像在范围；核对全部 worktree 登记 + 容器引用（含已停止）；无法确定标待确认不删；默认 dry-run 只列不删，`--apply` 才执行（无 -f、不动容器/卷/网络，非默认 prune）；`--min-age N` 宽限期分钟数（默认 1440，0=关闭）；机器级 reclaim 锁互斥 | `devenv reclaim-images [--apply] [--min-age N]` | 0 或 2/3/4/6 |
-| 供应链门禁：catalog 精确 pin / allowBuilds 版本化 / 冷却期 / 锁文件漂移 / 镜像锁类型静态核对；`--container` 追加核对待审批构建脚本与包内 agent skills（默认拒绝） | `devenv supply-chain [--container]` | 0 或 2/3/4/6 |
-| 构建 e2e 执行器镜像（官方 Playwright 基座 + 项目运行时；Playwright npm 包与镜像 tag 严格同版本，版本不符即停止；幂等，命中复用） | `devenv e2e build` | 0 或 3/4/6 |
-| e2e 运行登记册（run id / status / live / 数据库 / bucket / 队列；只读） | `devenv e2e runs` | 0 或 3/4 |
-| 缺陷记录查询（事实源 `apps/e2e/defects/<ID>.json`，经 stdin tar 只读进容器由纯决策引擎解析；show 输出摘要 + 证据 URI，list 输出清单；`--json` 终值含 `defect`/`defects`；未知 ID 或记录 schema 不符 exit 10，零落盘） | `devenv e2e defect show <DEF-NNNN>`、`devenv e2e defect list` | 0 或 2/3/4/10 |
-| DEF-NNNN 取号（本地 max+1，不填洞；`--remote` 经 `devenv gh` 叠读远端 `defects/` 已有编号取 max(本地,远端)+1，best-effort：远端不可用只 WARN 并回退本地；`--remote-ref` 覆盖远端 ref，默认 `dev`，亦可用 `DEVENV_E2E_NUMBER_REMOTE_REF`） | `devenv e2e defect next-id [--remote] [--remote-ref REF]` | 0 或 2/3/4/10 |
-| 重建缺陷注册表（派生缓存 `apps/e2e/.registry.json`，不入库；**始终重建**，与事实源漂移仅 WARN 不硬门禁；持生命周期写锁 `e2e-lifecycle-<wt>`，写盘经 op 协议宿主侧原子应用） | `devenv e2e registry rebuild` | 0 或 2/3/4/6/10 |
-| 重放已登记缺陷（诊断与修复确认共用同一命令）：起隔离栈真跑记录内 `replayCommand`，复用 #70 per-run 机制（命名/准入/所有权锁/登记册/回收）+ #61 共享栈租约；**每轮 attempt 独立 run id → 独立库/bucket/队列键空间**（replay 写数据，同库重复 attempt 撞唯一约束会伪装成未复现）；`--attempts N` 多轮经失败签名比对判「同一断言处因同一原因失败」；**只读事实源**（门禁回填归 #109、修复确认归 #111）。0=复现、4=未复现（含「环境漂移或已修复？」语义反转提示）或多轮签名不一致、3=基础设施错误、10=缺陷不存在/非法记录/复现脚本缺失 | `devenv e2e replay <DEF-NNNN> [--attempts N] [--run-id BASE]` | 0 或 2/3/4/5/6/10 |
-| 观察 per-run 容器日志（透传原始流；api\|worker\|web，默认 api） | `devenv e2e logs --run-id ID [svc] [-f] [--tail N]` | 0 或 2/3 或子进程码 |
-| 登记探索发现为标准缺陷报告（**复现门禁由命令实测回填，非自查申报**）：起隔离栈跑发现载荷内 `replayCommand`，按**被测路径**分类——`kind=pure` 1 轮 / `kind=external-state` ≥3 轮，**每轮独立 run id → 独立库/bucket/队列键空间**且从明确前置状态开始（空库 DROP FORCE+CREATE → migrate deploy → 空桶/空队列）；逐轮失败签名经 #108 同一原语比对判「同一断言处因同一原因失败」。任一轮不符 / `errorClass=unknown`\|`infrastructure` / 未复现 → **门禁不过 exit 8、零登记**；过则缺陷 JSON（`status=reported`）+ 零依赖复现脚本经 op 协议**同一事务原子入库**，gate 证据（轮次/键空间/逐轮比对/前置状态声明）回填 `reproducibility.gate`，`defectId` 写回运行登记册；`issue` 回链位留空（写入归 #114）。`--from-results` 从 Playwright `results.json` 提取 #107 `property-finding` 附件；`--attempts` 只可上调不可低于路径下限；`--remote` 编号叠读 best-effort | `devenv e2e report --finding <file.json> [--from-results <results.json>] [--property NAME] [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]` | 0 或 2/3/4/5/6/8/10 |
-| 阶段 3 浏览器旅程（#180）：一次 run 跑完 `tests/journey` 两段。只有这次 run 的 `AUTH_ENTRY_MODE` 是 `static-internet`（经 `E2E_AUTH_ENTRY_MODE` 注入，不改默认入口）。失败是任务失败（exit 4），结束回收数据，不钉住。产物导出宿主 `.artifacts/e2e/<run-id>/`。运行期持共享栈使用租约 | `devenv journey [--run-id ID]` | 0 或 2/3/4/5/6 |
-| 探索轨道：共享基础设施容器 + 每 run 独立数据库/bucket/队列键空间；per-run API/worker 绑定本 run 资源；运行期持共享栈使用租约；产物导出宿主 `.artifacts/e2e/<run-id>/`；探索发现=产出（exit 4，不提示误修测试栈）。`--charter <issue#>` 绑定已认领探索任务书（#114）：五要素 + 认领态复核在任何 run 资源创建之前（不符 exit 8 零资源）；charter 标识入 run 登记册与 `run.json`，执行器注入 `E2E_CHARTER=#<n>`（#107 harness 预留位机械回填 finding.charter）；会话产出结构化 session sheet（`session-sheet.json`/`.md`，回答「被检验的规则是否被违反」）。**run 默认钉住**（#113）：数据环境+产物豁免保留窗口，run 结束停 per-run 计算容器但不删数据；**启动机会式回收**到期未钉住 run + **钉住门**（超期强制复核 / 达上限 → exit 6 + 待复核清单，零资源创建） | `devenv explore [--run-id ID] [--charter <issue#>]` | 0 或 2/3/4/5/6/8 |
-| 毕业（**两段式 + 确认令牌**，#111）：把 `reported` 缺陷转写为复现轨道用例。**第一段**（无 `--confirm`）预检→转写→verify 真跑→产**证据摘要 + 确认令牌**，**不落账**（记录保持 reported、无用例落盘）；机械引擎（fast-check/schemathesis）直通转写，非机械（agent 会话/monkey）→ `_drafts/` 草稿骨架（CI 不收集、无令牌、状态保持 reported，补完断言后重跑转正）。转写产 final（带预期失败行）/verify（去该行）两形态，**verify 形态在独立 verify 配置真跑一次**（per-run 隔离栈，testDir 在 repro/explore 树外）：未修必须失败、`--fixed`（fixImmediate）必须通过，**两方向都核对证据真实执行**（失败=预期断言失败 `errorClass=assertion` 非环境错误 + 执行回执证请求真发出；通过=断言真跑非空转）。判定不符 → **exit 9 零落盘**；前置健康检查失败按环境错误报（3/5）。起栈时 **docker inspect 实查**运行容器镜像 digest（api/worker/web `.Image` 一致=workspace 绑定）+ 执行器镜像 `.Id`（非 tag）+ **迁移表实查** `_prisma_migrations` 已应用校验和聚合 + 源码树哈希，连同证据内容哈希写入 run 登记册/run.json `runtime`/`evidenceHash` 扩展字段（树哈希→digest 对应）。**令牌绑定六元组**：verify-run 编号 + 证据内容哈希 + 源码树哈希 + 应用镜像 digest + 执行器镜像 digest + 迁移版本校验和（`grd1.<base64url>`）。**第二段** `--confirm <令牌>` 在 **per-worktree 生命周期写锁单一临界区**内重验令牌（树哈希/证据/无更新运行/登记册一致，**任一不符 exit 8 要求重跑**）并重转写+重判定后落账——**校验与写入之间无间隙**；确认记录（确认者/时间/证据快照/六元组）写入 `graduation.confirmation`，与 run 登记册互查（记录→登记册 via `verifiedRun.runId`；登记册→记录 via `defectId`/`graduatedDefectId`）。失败签名 rebased 到复现轨道身份写入 `graduation.failureSignature`（CI #112 比对同一份）；核对用例被复现配置收集。状态机 reported→graduated（fixImmediate 生来绿→fixed）；重复毕业/退役后毕业 8、未知 ID/非法记录 10、草稿不可转正 8。**任一步失败工作区全量还原**；**不改任何 CI 文件**；**不自动 commit**（用例+记录同一 commit 由人合入）。「确认者须为人类」是制度约定（PR review + 审计追责），CLI 不鉴别操作者身份；措辞口径：记录被测镜像及构建来源供**审计追溯**，不声称可证明构建内容。跨 worktree 并发由合入时校验兜底（#116） | `devenv e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO]`（第一段）；`devenv e2e graduate <DEF-NNNN> --confirm <令牌> [--by WHO]`（第二段） | 0 或 2/3/4/5/6/8/9/10 |
-| 修复确认闭环（#112，Spec-e2e §7）：`graduated`（预期失败在监控中）缺陷经**真跑验证**转入常绿回归。摘注解后的 verify 形态在独立 verify 配置真跑一次（`expect=pass`，复用 #110 同一判定器**核对断言真实执行**：真通过 `unexpected=0` + 执行回执在场，空转通过不算）→ **精确行匹配**摘除预期失败注解行 → 缺陷 `status=fixed` + `fix{at,by}`，用例进入常绿回归（此后 `devenv ci` 必须真绿）。判定不符 → **exit 9 零落盘**；仅 graduated 可确认（reported/fixed/retired → 8）、注解行数非 1 → 8、记录绑定哈希/真跑字节不符 → 8；未知 ID/用例缺失 → 10。**任一步失败工作区全量还原**；**不自动 commit**（用例+记录同一 commit 由人合入）；修复本体（应用代码+单测）不在本命令内 | `devenv e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]` | 0 或 2/3/4/5/6/8/9/10 |
-| 退役（#116；Spec-e2e §9）：缺陷生命周期的**合法出口**——`reason` 必填（误报/spec 债务/功能下线共用此出口），**同事务删用例**（正式 + 草稿）+ 记录 `status=retired` **永久留档**（graduation/fix 保留为历史）+ 派生缓存重建。**不设审批门**——PR review 即控制点。退役后毕业被拒（exit 8）；已退役不可重复（8）；缺 reason → 2；未知 ID → 10。写锁临界区（`e2e-lifecycle-<wt>`）内原子应用；**不自动 commit**（记录与用例删除同一 commit 由人合入） | `devenv e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]` | 0 或 2/3/4/6/8/10 |
-| 编号机械重排（#116；Spec-e2e §4「撞号由后合入方机械重排」）：按 `defects/` 文件名编号升序收敛为 `DEF-0001..n`（唯一 + 连续无洞）；连带 spec/draft/replay **改名改引用** + 记录 `id` 字段同步 + 派生缓存重建。多 agent 并发取号撞号后由**后合入方**执行；仅机械改名改引用（内容不变）；非法记录不可重排 → 10。写锁临界区原子应用；**不自动 commit** | `devenv e2e renumber` | 0 或 2/3/4/6/10 |
-| triage 衔接（#114；Spec-e2e §16）：**过门禁缺陷**（reported + gate 实测通过；**graduated 存量补登同路**——毕业先于回链的缺口经本命令补登，fixed/retired 豁免：修复/退役后无待裁决业务决策，DEF-0001 先例）→ 经 `devenv gh` 以 App 身份创建 `needs-triage` issue + 缺陷 JSON `issue` 字段回链（op 协议原子应用，生命周期写锁临界区内重核前置）；门禁未过/状态不符/已回链 → exit 8 零写入。**证据不全的发现**（`--needs-info`）→ `needs-info` issue（补证责任人 + 缺失证据明确，**零缺陷登记**）；缺 `--missing` → exit 2 | `devenv e2e triage <DEF-NNNN> [--by WHO]`、`devenv e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]` | 0 或 2/3/4/6/8/10/20–23 |
-| 钉住清单查询（#113；原因 + 时长 + 到期标记；只读；`--json` 终值含 `pins`/`cap`/`pinnedCount`/`dueCount`，人读表走 stderr） | `devenv e2e pins` | 0 或 2 |
-| 续钉 / 重新钉住（#113；超期复核出口之一，**记原因**；保留原始 since 计总时长，expires 顺延；已回收 run 拒绝 exit 8；与回收者串行化 `e2e-recycle-<wt>`，不触引擎） | `devenv e2e pin <rid> --reason R [--by WHO]` | 0 或 2/6/8 |
-| 解钉（#113）：默认核对**发现全部过门禁登记**（缺陷记录 evidence/gate 关联本 run 且 gate 实测达标；有发现未登记 → exit 8）；`--abandon --reason R` **显式放弃**（记原因，总是可用）；绿跑无发现可直接解钉；解钉后数据+产物转入保留窗口（非立即删除）；已解钉/已回收 → exit 8 | `devenv e2e unpin <rid> [--abandon --reason R] [--by WHO]` | 0 或 2/6/8 |
-| 显式机会式回收（#113；与 explore/ci 启动钩子**同一函数** `e2e_recycle_cleanup`）：清理到期且未钉住 run 的库/bucket/队列键空间+产物；删除双条件（e2e 前缀 AND 登记册记录，缺一 WARN 不删）；持栈共享租约 + `e2e-recycle-<wt>` + 每候选所有权锁 | `devenv e2e recycle` | 0 或 2/3/6 |
+| Action | Command | 期望退出码 | 用途 |
+|---|---|---|---|
+| 显示命令帮助（等价 `--help`；命令字段以本表为权威） | `devenv help` | 0 | 显示命令帮助（等价 --help） |
+| 一键体检（端点/引擎/矩阵/锁文件/worktree 身份与凭据状态/供应链门禁/CI workflow 静态门禁/镜像/快照状态/服务；退出码=可开工与否） | `devenv doctor` | 0 或 3 | 一键体检；退出码=可开工与否 |
+| 预取镜像锁中的上游镜像（分阶段、有进度/超时、可中断续跑；机器级拉取锁） | `devenv prefetch` | 0 或 3/4/5/6 | 预取镜像锁中的上游镜像（分阶段、可中断续跑） |
+| 固定快照构建工具镜像 + 安装依赖 + turbo build（幂等；构建前跑供应链静态门禁；记录快照哈希与不可变镜像标识） | `devenv build [--lockgen]` | 0 或 3/4/6 | 固定快照构建（tools + install + turbo build；幂等） |
+| 启动 db/redis/rustfs → 迁移幂等应用 → api/worker，等待真实健康终态（幂等） | `devenv up` | 0 或 3/4/5/6 | 启动 db/redis/rustfs/api/worker 并等待真实健康终态（幂等） |
+| 停止（连带清掉不在 compose 文件中的本项目容器；--volumes 再清数据卷——**命名卷含全部 per-run 库，钉住 run 的取证数据环境随之消失**：有钉住（或登记册不可判定）时先 WARN 再拒绝，须显式 `--force`/`--ignore-pins`；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes] [--force\|--ignore-pins]` | 0 或 2/3/4/6 | 停止本 worktree 栈（--volumes 清数据卷；钉住时须 --force/--ignore-pins；不含 web） |
+| 重启 | `devenv restart [svc...]` | 0 或 3/6 | 重启（默认全部） |
+| 启动前端并发布宿主端口（零端口不变量的唯一例外；省略 --port 由引擎运行时分配空闲端口并回读实际端口进终值/status，--port N 显式固定发布；up 与 --down 路径均持栈排他锁） | `devenv web [--port N] [--down]` | 0 或 2/3/4/5/6 | 启动前端并发布宿主端口（零端口不变量唯一例外；与栈命令互斥） |
+| 容器状态（人读表含发布端口） | `devenv ps [-a]` | 0 或 3 | 容器状态（含发布端口；--json 输出 JSONL） |
+| 跟随日志（透传原始流） | `devenv logs [svc] [-f] [--tail N]` | 0 或 3 或子进程码 | 跟随日志（透传原始流） |
+| 容器内执行（默认 tools；透传原始流） | `devenv exec [svc] -- cmd...` | 0 或 2/3 或子进程码 | 在容器内执行（默认 tools；透传原始流） |
+| 交互 shell（默认 tools；透传原始流） | `devenv shell [svc]` | 0 或 3 或子进程码 | 交互 shell（默认 tools；透传原始流） |
+| 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs；worker 由测试进程内独立上下文启动；运行期持共享栈使用租约） | `devenv test [pattern...]` | 0 或 3/4/6 | 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs） |
+| 仅单元测试（零数据库基础设施；仍使用 tools 容器/项目网络，运行期持共享栈使用租约） | `devenv test:unit` | 0 或 3/4/6 | 仅单元测试（零数据库基础设施） |
+| ESLint（运行期持共享栈使用租约） | `devenv lint` | 0 或 3/4/6 | ESLint |
+| tsc --noEmit（运行期持共享栈使用租约） | `devenv typecheck` | 0 或 3/4/6 | tsc --noEmit |
+| 文档一致性 + 聚合质量门 + 生命周期防降级校验（#76/#116；本地与 CI **同一入口同一校验器**）：① 帮助与本表命令路径/选项、Action/逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema、入口指针字段级核对（漂移 → **4** + `categories=docs`）② lint + typecheck + test:unit（任一失败 → 4）③ 生命周期校验（索引一致性/注解纪律/编号唯一连续/门禁/状态；违规 → **7** + 类别输出 index/annotation/numbering/…）④ 可选 diff 级（`--diff-base <ref>`：删缺陷记录**无条件红**/删用例须伴随退役；本地默认不跑，CI 必须带基线参数；基线不可解析 → 2）。文档门先于快照/构建，失败不消费混合构建输入；运行期持共享栈使用租约；生命周期校验段另取 `e2e-lifecycle-<wt>` 写锁（注册表始终重建，漂移仅 WARN） | `devenv verify [--diff-base <git-ref>]` | 0 或 2/3/4/6/7 | 文档一致性 + lint + typecheck + test:unit + 生命周期（可选 --diff-base） |
+| 文档一致性自检（#76）：只跑文档门禁与智能体界面静态门禁，不触引擎、不取栈租约；`--write` 按下方命令表重写「命令速查」生成区（速查区与命令表不同步时门禁报漂移） | `devenv docs [--write]` | 0 或 2/4 | 文档一致性自检（不触引擎）；--write 重写命令速查 |
+| CI 同构复现轨道质量门（#112）：起隔离栈 → **只跑复现轨道**（`playwright.repro.config.ts`，探索轨道不进 CI）→ **失败签名逐条判定** → 拆栈。判定权收归判定引擎（`apps/e2e/src/judger/`，纯函数库；读结果 JSON 逐条比对入库 `graduation.failureSignature`——毕业 verify-run 经人确认的那份证据），**不依赖裸 expected-fail 语义**；`devenv ci` 与 GHA CI（#72 接线）同一判定器。判绿含「预期失败且签名匹配」（输出仍可见失败用例与其签名匹配）；基础设施错误→红、定位失败→红+「需要人判断是 UI 改版还是缺陷」、其他签名不符→红、预期失败却通过→红（触发 confirm-fix）、`errorClass=unknown` 永不判绿。**判红=任务失败 exit 4**（质量门未过，与 explore「发现=产出」语义区分）；运行期持共享栈租约，只读事实源不取生命周期写锁；启动调用 #113 机会式回收钩子（缺席则登记事件不阻塞） | `devenv ci [--run-id BASE]` | 0 或 2/3/4/5/6 | CI 同构复现轨道质量门：起隔离栈 → 只跑复现轨道 → 失败签名逐条判定 → 拆栈 |
+| 从当前工作树生成器生成新 workspace 包/应用、契约完整的 Nest 模块或自动注册页面：package/app 自动补 workspace.Dockerfile 两靶 manifest 并触发机器级 lockgen；nest-module `--http` 生成契约/schema/校验/集成测试并整行锚点登记 OpenAPI 清单，`--internal` 仅生成 module/service（不强制 HTTP 契约）；page 经 RTK Query + `validated` 消费既有 HTTP 契约并整行锚点注册到 `App.tsx`，表单使用 React `useId`（多 React 根带根级前缀）；来源路径+子树哈希+整集哈希可核；目标已存在/锚点已注入即拒绝，全有或全无；缺业务信息或契约 exit 2；非预期 lockfile diff 停止并保留现场 | `devenv gen <package\|app> <kebab-case 名>`、`devenv gen nest-module <kebab-case 名> --http\|--internal --spec <仓库相对路径>` 或 `devenv gen page <kebab-case 名> --spec <仓库相对路径> [--contract <契约名>]` | 0 或 2/3/4/6 | 生成 workspace 包/应用、Nest 模块或自动注册页面（来源路径+树哈希可核） |
+| 读取当前绑定 workspace 镜像内的 pnpm 下载证据（构建须 `DEVENV_PNPM_EVIDENCE=1`；证据缺失/流不完整 exit 4，不默认通过） | `devenv gen evidence` | 0 或 3/4 | 读取绑定 workspace 镜像内的 pnpm 下载证据（需 DEVENV_PNPM_EVIDENCE=1） |
+| 应用全部 pending 迁移（prisma migrate deploy；与活跃租约互斥） | `devenv migrate` | 0 或 3/4/6 | 应用全部 pending 迁移到 dev 库 |
+| 生成空迁移待编辑（prisma migrate dev --create-only；与活跃租约互斥） | `devenv migrate:create --name N` | 0 或 2/3/4/6 | 生成空迁移待编辑（prisma migrate dev --create-only） |
+| 幂等种子数据（运行期持共享栈使用租约） | `devenv seed` | 0 或 3/4/6 | 幂等种子数据 |
+| 等待服务健康终态（默认 60s） | `devenv wait <db\|redis\|rustfs\|api\|worker\|web> [--timeout N]` | 0 或 2/3/5 | 等待服务健康终态（默认 60s） |
+| 人读/机读总览（容器+锁+租约+镜像+web 实际端口；web 未运行如实报 none） | `devenv status` | 0 或 3 | 人读总览（容器+锁+租约+镜像+web 实际端口） |
+| 查看镜像锁与生效 DB 镜像 / 校验运行态 digest 漂移 | `devenv images [--verify]` | 0 或 1/2/3 | 查看镜像锁与生效 DB 镜像 / 校验运行态 digest 漂移 |
+| 保守回收无主的项目构建产物镜像（#75）：仅项目标签镜像在范围；核对全部 worktree 登记 + 容器引用（含已停止）；无法确定标待确认不删；默认 dry-run 只列不删，`--apply` 才执行（无 -f、不动容器/卷/网络，非默认 prune）；`--min-age N` 宽限期分钟数（默认 1440，0=关闭）；机器级 reclaim 锁互斥 | `devenv reclaim-images [--apply] [--min-age N]` | 0 或 2/3/4/6 | 保守回收无主的项目构建产物镜像（默认 dry-run，--apply 才执行） |
+| 供应链门禁：catalog 精确 pin / allowBuilds 版本化 / 冷却期 / 锁文件漂移 / 镜像锁类型静态核对；`--container` 追加核对待审批构建脚本与包内 agent skills（默认拒绝） | `devenv supply-chain [--container]` | 0 或 2/3/4/6 | 供应链门禁：catalog/allowBuilds/冷却期/锁文件漂移静态核对（--container 加审包内脚本） |
+| 构建 e2e 执行器镜像（官方 Playwright 基座 + 项目运行时；Playwright npm 包与镜像 tag 严格同版本，版本不符即停止；幂等，命中复用） | `devenv e2e build` | 0 或 3/4/6 | 构建 e2e 执行器镜像（与 npm 包严格同版本） |
+| e2e 运行登记册（run id / status / live / 数据库 / bucket / 队列；只读） | `devenv e2e runs` | 0 或 3/4 | 运行登记册（run id / status / live / db/bucket/queue；只读） |
+| 缺陷记录查询（事实源 `apps/e2e/defects/<ID>.json`，经 stdin tar 只读进容器由纯决策引擎解析；show 输出摘要 + 证据 URI，list 输出清单；`--json` 终值含 `defect`/`defects`；未知 ID 或记录 schema 不符 exit 10，零落盘） | `devenv e2e defect show <DEF-NNNN>`、`devenv e2e defect list` | 0 或 2/3/4/10 | 缺陷记录查询（show 摘要 + 证据 URI / list 清单；只读） |
+| DEF-NNNN 取号（本地 max+1，不填洞；`--remote` 经 `devenv gh` 叠读远端 `defects/` 已有编号取 max(本地,远端)+1，best-effort：远端不可用只 WARN 并回退本地；`--remote-ref` 覆盖远端 ref，默认 `dev`，亦可用 `DEVENV_E2E_NUMBER_REMOTE_REF`） | `devenv e2e defect next-id [--remote] [--remote-ref REF]` | 0 或 2/3/4/10 | DEF-NNNN 取号（本地 max+1；--remote 叠读远端） |
+| 重建缺陷注册表（派生缓存 `apps/e2e/.registry.json`，不入库；**始终重建**，与事实源漂移仅 WARN 不硬门禁；持生命周期写锁 `e2e-lifecycle-<wt>`，写盘经 op 协议宿主侧原子应用） | `devenv e2e registry rebuild` | 0 或 2/3/4/6/10 | 重建缺陷注册表（派生缓存，不入库；始终重建） |
+| 重放已登记缺陷（诊断与修复确认共用同一命令）：起隔离栈真跑记录内 `replayCommand`，复用 #70 per-run 机制（命名/准入/所有权锁/登记册/回收）+ #61 共享栈租约；**每轮 attempt 独立 run id → 独立库/bucket/队列键空间**（replay 写数据，同库重复 attempt 撞唯一约束会伪装成未复现）；`--attempts N` 多轮经失败签名比对判「同一断言处因同一原因失败」；**只读事实源**（门禁回填归 #109、修复确认归 #111）。0=复现、4=未复现（含「环境漂移或已修复？」语义反转提示）或多轮签名不一致、3=基础设施错误、10=缺陷不存在/非法记录/复现脚本缺失 | `devenv e2e replay <DEF-NNNN> [--attempts N] [--run-id BASE]` | 0 或 2/3/4/5/6/10 | 重放已登记缺陷：起隔离栈真跑 replayCommand（0=复现、4=未复现） |
+| 观察 per-run 容器日志（透传原始流；api\|worker\|web，默认 api） | `devenv e2e logs --run-id ID [svc] [-f] [--tail N]` | 0 或 2/3 或子进程码 | 观察 per-run 容器日志（api\|worker\|web，默认 api） |
+| 登记探索发现为标准缺陷报告（**复现门禁由命令实测回填，非自查申报**）：起隔离栈跑发现载荷内 `replayCommand`，按**被测路径**分类——`kind=pure` 1 轮 / `kind=external-state` ≥3 轮，**每轮独立 run id → 独立库/bucket/队列键空间**且从明确前置状态开始（空库 DROP FORCE+CREATE → migrate deploy → 空桶/空队列）；逐轮失败签名经 #108 同一原语比对判「同一断言处因同一原因失败」。任一轮不符 / `errorClass=unknown`\|`infrastructure` / 未复现 → **门禁不过 exit 8、零登记**；过则缺陷 JSON（`status=reported`）+ 零依赖复现脚本经 op 协议**同一事务原子入库**，gate 证据（轮次/键空间/逐轮比对/前置状态声明）回填 `reproducibility.gate`，`defectId` 写回运行登记册；`issue` 回链位留空（写入归 #114）。`--from-results` 从 Playwright `results.json` 提取 #107 `property-finding` 附件；`--attempts` 只可上调不可低于路径下限；`--remote` 编号叠读 best-effort | `devenv e2e report --finding <file.json> [--from-results <results.json>] [--property NAME] [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]` | 0 或 2/3/4/5/6/8/10 | 登记探索发现：门禁由命令实测回填；不过 exit 8 零登记 |
+| 阶段 3 浏览器旅程（#180）：一次 run 跑完 `tests/journey` 两段。只有这次 run 的 `AUTH_ENTRY_MODE` 是 `static-internet`（经 `E2E_AUTH_ENTRY_MODE` 注入，不改默认入口）。失败是任务失败（exit 4），结束回收数据，不钉住。产物导出宿主 `.artifacts/e2e/<run-id>/`。运行期持共享栈使用租约 | `devenv journey [--run-id ID]` | 0 或 2/3/4/5/6 | 阶段 3 浏览器旅程：一次 run 跑完 tests/journey 两段 |
+| 探索轨道：共享基础设施容器 + 每 run 独立数据库/bucket/队列键空间；per-run API/worker 绑定本 run 资源；运行期持共享栈使用租约；产物导出宿主 `.artifacts/e2e/<run-id>/`；探索发现=产出（exit 4，不提示误修测试栈）。`--charter <issue#>` 绑定已认领探索任务书（#114）：五要素 + 认领态复核在任何 run 资源创建之前（不符 exit 8 零资源）；charter 标识入 run 登记册与 `run.json`，执行器注入 `E2E_CHARTER=#<n>`（#107 harness 预留位机械回填 finding.charter）；会话产出结构化 session sheet（`session-sheet.json`/`.md`，回答「被检验的规则是否被违反」）。**run 默认钉住**（#113）：数据环境+产物豁免保留窗口，run 结束停 per-run 计算容器但不删数据；**启动机会式回收**到期未钉住 run + **钉住门**（超期强制复核 / 达上限 → exit 6 + 待复核清单，零资源创建） | `devenv explore [--run-id ID] [--charter <issue#>]` | 0 或 2/3/4/5/6/8 | 探索轨道：每 run 独立库/bucket/队列键空间；发现失败=产出（exit 4） |
+| 毕业（**两段式 + 确认令牌**，#111）：把 `reported` 缺陷转写为复现轨道用例。**第一段**（无 `--confirm`）预检→转写→verify 真跑→产**证据摘要 + 确认令牌**，**不落账**（记录保持 reported、无用例落盘）；机械引擎（fast-check/schemathesis）直通转写，非机械（agent 会话/monkey）→ `_drafts/` 草稿骨架（CI 不收集、无令牌、状态保持 reported，补完断言后重跑转正）。转写产 final（带预期失败行）/verify（去该行）两形态，**verify 形态在独立 verify 配置真跑一次**（per-run 隔离栈，testDir 在 repro/explore 树外）：未修必须失败、`--fixed`（fixImmediate）必须通过，**两方向都核对证据真实执行**（失败=预期断言失败 `errorClass=assertion` 非环境错误 + 执行回执证请求真发出；通过=断言真跑非空转）。判定不符 → **exit 9 零落盘**；前置健康检查失败按环境错误报（3/5）。起栈时 **docker inspect 实查**运行容器镜像 digest（api/worker/web `.Image` 一致=workspace 绑定）+ 执行器镜像 `.Id`（非 tag）+ **迁移表实查** `_prisma_migrations` 已应用校验和聚合 + 源码树哈希，连同证据内容哈希写入 run 登记册/run.json `runtime`/`evidenceHash` 扩展字段（树哈希→digest 对应）。**令牌绑定六元组**：verify-run 编号 + 证据内容哈希 + 源码树哈希 + 应用镜像 digest + 执行器镜像 digest + 迁移版本校验和（`grd1.<base64url>`）。**第二段** `--confirm <令牌>` 在 **per-worktree 生命周期写锁单一临界区**内重验令牌（树哈希/证据/无更新运行/登记册一致，**任一不符 exit 8 要求重跑**）并重转写+重判定后落账——**校验与写入之间无间隙**；确认记录（确认者/时间/证据快照/六元组）写入 `graduation.confirmation`，与 run 登记册互查（记录→登记册 via `verifiedRun.runId`；登记册→记录 via `defectId`/`graduatedDefectId`）。失败签名 rebased 到复现轨道身份写入 `graduation.failureSignature`（CI #112 比对同一份）；核对用例被复现配置收集。状态机 reported→graduated（fixImmediate 生来绿→fixed）；重复毕业/退役后毕业 8、未知 ID/非法记录 10、草稿不可转正 8。**任一步失败工作区全量还原**；**不改任何 CI 文件**；**不自动 commit**（用例+记录同一 commit 由人合入）。「确认者须为人类」是制度约定（PR review + 审计追责），CLI 不鉴别操作者身份；措辞口径：记录被测镜像及构建来源供**审计追溯**，不声称可证明构建内容。跨 worktree 并发由合入时校验兜底（#116） | `devenv e2e graduate <DEF-NNNN> [--fixed] [--run-id BASE] [--by WHO]`（第一段）；`devenv e2e graduate <DEF-NNNN> --confirm <令牌> [--by WHO]`（第二段） | 0 或 2/3/4/5/6/8/9/10 | 毕业（两段式）：预检→转写→真跑→确认令牌；第二段 --confirm 落账 |
+| 修复确认闭环（#112，Spec-e2e §7）：`graduated`（预期失败在监控中）缺陷经**真跑验证**转入常绿回归。摘注解后的 verify 形态在独立 verify 配置真跑一次（`expect=pass`，复用 #110 同一判定器**核对断言真实执行**：真通过 `unexpected=0` + 执行回执在场，空转通过不算）→ **精确行匹配**摘除预期失败注解行 → 缺陷 `status=fixed` + `fix{at,by}`，用例进入常绿回归（此后 `devenv ci` 必须真绿）。判定不符 → **exit 9 零落盘**；仅 graduated 可确认（reported/fixed/retired → 8）、注解行数非 1 → 8、记录绑定哈希/真跑字节不符 → 8；未知 ID/用例缺失 → 10。**任一步失败工作区全量还原**；**不自动 commit**（用例+记录同一 commit 由人合入）；修复本体（应用代码+单测）不在本命令内 | `devenv e2e confirm-fix <DEF-NNNN> [--run-id BASE] [--by WHO]` | 0 或 2/3/4/5/6/8/9/10 | 修复确认闭环：graduated 缺陷经真跑验证转入常绿回归 |
+| 退役（#116；Spec-e2e §9）：缺陷生命周期的**合法出口**——`reason` 必填（误报/spec 债务/功能下线共用此出口），**同事务删用例**（正式 + 草稿）+ 记录 `status=retired` **永久留档**（graduation/fix 保留为历史）+ 派生缓存重建。**不设审批门**——PR review 即控制点。退役后毕业被拒（exit 8）；已退役不可重复（8）；缺 reason → 2；未知 ID → 10。写锁临界区（`e2e-lifecycle-<wt>`）内原子应用；**不自动 commit**（记录与用例删除同一 commit 由人合入） | `devenv e2e retire <DEF-NNNN> --reason <r> [--by WHO] [--issue N]` | 0 或 2/3/4/6/8/10 | 退役：reason 必填；同事务删用例 + 记录永久留档 |
+| 编号机械重排（#116；Spec-e2e §4「撞号由后合入方机械重排」）：按 `defects/` 文件名编号升序收敛为 `DEF-0001..n`（唯一 + 连续无洞）；连带 spec/draft/replay **改名改引用** + 记录 `id` 字段同步 + 派生缓存重建。多 agent 并发取号撞号后由**后合入方**执行；仅机械改名改引用（内容不变）；非法记录不可重排 → 10。写锁临界区原子应用；**不自动 commit** | `devenv e2e renumber` | 0 或 2/3/4/6/10 | 编号机械重排：撞号/断号收敛为 DEF-0001..n |
+| triage 衔接（#114；Spec-e2e §16）：**过门禁缺陷**（reported + gate 实测通过；**graduated 存量补登同路**——毕业先于回链的缺口经本命令补登，fixed/retired 豁免：修复/退役后无待裁决业务决策，DEF-0001 先例）→ 经 `devenv gh` 以 App 身份创建 `needs-triage` issue + 缺陷 JSON `issue` 字段回链（op 协议原子应用，生命周期写锁临界区内重核前置）；门禁未过/状态不符/已回链 → exit 8 零写入。**证据不全的发现**（`--needs-info`）→ `needs-info` issue（补证责任人 + 缺失证据明确，**零缺陷登记**）；缺 `--missing` → exit 2 | `devenv e2e triage <DEF-NNNN> [--by WHO]`、`devenv e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]` | 0 或 2/3/4/6/8/10/20–23 | triage 衔接：过门禁缺陷 → needs-triage issue；证据不全 → needs-info |
+| 钉住清单查询（#113；原因 + 时长 + 到期标记；只读；`--json` 终值含 `pins`/`cap`/`pinnedCount`/`dueCount`，人读表走 stderr） | `devenv e2e pins` | 0 或 2 | 钉住清单查询（原因 + 时长 + 到期标记；只读） |
+| 续钉 / 重新钉住（#113；超期复核出口之一，**记原因**；保留原始 since 计总时长，expires 顺延；已回收 run 拒绝 exit 8；与回收者串行化 `e2e-recycle-<wt>`，不触引擎） | `devenv e2e pin <rid> --reason R [--by WHO]` | 0 或 2/6/8 | 续钉 / 重新钉住（记原因） |
+| 解钉（#113）：默认核对**发现全部过门禁登记**（缺陷记录 evidence/gate 关联本 run 且 gate 实测达标；有发现未登记 → exit 8）；`--abandon --reason R` **显式放弃**（记原因，总是可用）；绿跑无发现可直接解钉；解钉后数据+产物转入保留窗口（非立即删除）；已解钉/已回收 → exit 8 | `devenv e2e unpin <rid> [--abandon --reason R] [--by WHO]` | 0 或 2/6/8 | 解钉：默认核对发现全部过门禁登记；--abandon 显式放弃 |
+| 显式机会式回收（#113；与 explore/ci 启动钩子**同一函数** `e2e_recycle_cleanup`）：清理到期且未钉住 run 的库/bucket/队列键空间+产物；删除双条件（e2e 前缀 AND 登记册记录，缺一 WARN 不删）；持栈共享租约 + `e2e-recycle-<wt>` + 每候选所有权锁 | `devenv e2e recycle` | 0 或 2/3/6 | 显式机会式回收（到期未钉住 run 的资源 + 产物） |
 
 ### GitHub App 认证入口（不触引擎；身份模型、退出码与安全边界见本节与 `devenv help gh`）
 
-| Action | Command | 期望退出码 |
-|---|---|---|
-| 以 App 身份执行 gh（拒绝 `gh auth`；拒绝 `-R` 指向未授权仓库） | `devenv gh <args...>` | 0 或 2/20/21/22/23 或 gh 自身退出码 |
-| 以 App 身份 HTTPS 推送 | `devenv git-push <remote> <refspec...>` | 0 或 2/20/21/22/23 或 git 自身退出码 |
-| 探索任务书五要素校验（#114；业务场景/操作角色/被检验的规则/高风险边界/预期结论，缺一 exit 8 并**逐项点名**；tracker 操作，bash 解析 + gh 读取，不触引擎/容器/栈） | `devenv charter validate <issue#>` | 0 或 2/4/8/20–23 |
-| 认领探索任务书（#114；五要素 + OPEN + 未认领复核 → **评论留痕 + `charter:claimed` 标签**代替指派——App installation token 不能 assign issue 的平台偏差；重复认领/缺要素/已关闭 exit 8 **零 gh 写入**） | `devenv charter claim <issue#> [--by WHO]` | 0 或 2/4/8/20–23 |
-| 认证入口离线测试（不访问 GitHub） | `devenv test:auth` | 0 或 1 |
-| 认证入口真实集成测试（默认只读；写操作需显式旗标） | `devenv test:auth:integration [旗标]` | 0 或 1 或 2 |
-| 命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/e2e 生命周期决策引擎/e2e charter 认领与 triage 衔接/e2e ci 判定编排与 confirm-fix 闭环/文档一致性/宿主残留检查，mock docker/gh） | `devenv test:devenv` | 0 或 1 |
+| Action | Command | 期望退出码 | 用途 |
+|---|---|---|---|
+| 以 App 身份执行 gh（拒绝 `gh auth`；拒绝 `-R` 指向未授权仓库） | `devenv gh <args...>` | 0 或 2/20/21/22/23 或 gh 自身退出码 | 以 App 身份执行 gh（拒绝 gh auth；拒绝 -R 指向未授权仓库） |
+| 以 App 身份 HTTPS 推送 | `devenv git-push <remote> <refspec...>` | 0 或 2/20/21/22/23 或 git 自身退出码 | 以 App 身份经 HTTPS 推送（只接受已配置 remote 名；目标必须授权） |
+| 探索任务书五要素校验（#114；业务场景/操作角色/被检验的规则/高风险边界/预期结论，缺一 exit 8 并**逐项点名**；tracker 操作，bash 解析 + gh 读取，不触引擎/容器/栈） | `devenv charter validate <issue#>` | 0 或 2/4/8/20–23 | 探索任务书五要素校验（缺一 exit 8 并点名缺哪项） |
+| 认领探索任务书（#114；五要素 + OPEN + 未认领复核 → **评论留痕 + `charter:claimed` 标签**代替指派——App installation token 不能 assign issue 的平台偏差；重复认领/缺要素/已关闭 exit 8 **零 gh 写入**） | `devenv charter claim <issue#> [--by WHO]` | 0 或 2/4/8/20–23 | 认领探索任务书：五要素校验 + 评论留痕 + charter:claimed 标签 |
+| 认证入口离线测试（不访问 GitHub） | `devenv test:auth` | 0 或 1 | 认证入口离线测试（不访问 GitHub） |
+| 认证入口真实集成测试（默认只读；写操作需显式旗标） | `devenv test:auth:integration [旗标]` | 0 或 1 或 2 | 认证入口真实集成测试（默认只读；写操作需显式旗标） |
+| 命令面离线测试（引擎解析/锁与栈使用租约/输出协议/快照与不可变绑定/per-worktree 隔离/供应链门禁/CI workflow 静态门禁/分支保护漂移核对/分支清理与归档/脚手架生成/e2e 隔离编排/e2e 生命周期决策引擎/e2e charter 认领与 triage 衔接/e2e ci 判定编排与 confirm-fix 闭环/文档一致性/宿主残留检查，mock docker/gh） | `devenv test:devenv` | 0 或 1 | 命令面离线测试（mock docker/gh，不触真实引擎） |
 
 ### 分支保护与清理（#73/#74；不触引擎；保存配置 `devenv/rulesets/*.json`，漂移核对 `devenv branch-protection`）
 
-| Action | Command | 期望退出码 |
-|---|---|---|
-| Git 保护配置漂移核对（dev 两层规则集 + archive 标签规则集 + 合入后自动删除设置；保存配置 `devenv/rulesets/` ↔ GitHub 实时，逐字段；匿名只读，`BP_GITHUB_TOKEN`/`GITHUB_TOKEN` 存在时优先；覆盖公开可见面，`bypass_actors`/`delete_branch_on_merge` 不可见时跳过并 NOTE；额外 tag 规则集覆盖 archive/* 判漂移；漂移/无法核查 fail closed；CI quality-gate 常驻步骤） | `devenv branch-protection` | 0 或 1（漂移）或 3（无法核查） |
-| 同上但管理员强校验绕过名单（响应缺失 `bypass_actors`/`delete_branch_on_merge` 即判漂移；须 `BP_GITHUB_TOKEN=<管理员令牌>`，否则用法错误） | `devenv branch-protection --require-bypass-actors` | 0 或 1 或 2 或 3 |
-| PR 合入后清理本地分支与其 worktree（窄用途，非通用 worktree 管理器；双重判断 = PR 已 squash 合入 且 本地无未保存内容；未提交文件/未推送提交/合入后本地新增提交分别拒绝并列出原因；prototype/* 豁免、dev/main/当前检出恒拒；目标 worktree 持活跃栈锁/租约即拒（绝不强拆）；无强制删除路径；默认 dry-run，`--apply` 才删除（原子 compare-and-delete，判定后并发改动即拒）；PR 查询失败 fail closed） | `devenv branch-cleanup <branch> [--apply]` | 0 或 2（用法）或 3（无法判定）或 4（拒绝）或 6（活跃锁/租约） |
-| 分支保护受控验收 harness（真实 GitHub，App 身份，分阶段与指挥者 UI 操作交错；阶段：status/prepare/verify-config/negatives/negatives-dev/g/probe-audit/cleanup-test/summary；证据 `.artifacts/73-branch-protection/`） | `devenv test:branch-protection [阶段] [--pr N] [--evidence-dir PATH]` | 0 或 1 或 2 |
-| 分支清理与归档保护受控验收 harness（真实 GitHub，App 身份，分阶段与指挥者 UI 操作交错；阶段：status/prepare/verify-config/negatives/cleanup-positive/cleanup-test/summary；记录提交哈希；archive 反例前置断言保护 active；证据 `.artifacts/74-branch-cleanup/`） | `devenv test:branch-cleanup [阶段] [--evidence-dir PATH]` | 0 或 1 或 2 |
+| Action | Command | 期望退出码 | 用途 |
+|---|---|---|---|
+| Git 保护配置漂移核对（dev 两层规则集 + archive 标签规则集 + 合入后自动删除设置；保存配置 `devenv/rulesets/` ↔ GitHub 实时，逐字段；匿名只读，`BP_GITHUB_TOKEN`/`GITHUB_TOKEN` 存在时优先；覆盖公开可见面，`bypass_actors`/`delete_branch_on_merge` 不可见时跳过并 NOTE；额外 tag 规则集覆盖 archive/* 判漂移；漂移/无法核查 fail closed；CI quality-gate 常驻步骤） | `devenv branch-protection` | 0 或 1（漂移）或 3（无法核查） | Git 保护配置漂移核对（保存配置 ↔ GitHub 实时；漂移或无法核查即非零） |
+| 同上但管理员强校验绕过名单（响应缺失 `bypass_actors`/`delete_branch_on_merge` 即判漂移；须 `BP_GITHUB_TOKEN=<管理员令牌>`，否则用法错误） | `devenv branch-protection --require-bypass-actors` | 0 或 1 或 2 或 3 | 管理员强校验绕过名单（须 BP_GITHUB_TOKEN，否则用法错误） |
+| PR 合入后清理本地分支与其 worktree（窄用途，非通用 worktree 管理器；双重判断 = PR 已 squash 合入 且 本地无未保存内容；未提交文件/未推送提交/合入后本地新增提交分别拒绝并列出原因；prototype/* 豁免、dev/main/当前检出恒拒；目标 worktree 持活跃栈锁/租约即拒（绝不强拆）；无强制删除路径；默认 dry-run，`--apply` 才删除（原子 compare-and-delete，判定后并发改动即拒）；PR 查询失败 fail closed） | `devenv branch-cleanup <branch> [--apply]` | 0 或 2（用法）或 3（无法判定）或 4（拒绝）或 6（活跃锁/租约） | PR 合入后清理本地分支与其 worktree（默认 dry-run，--apply 才删除） |
+| 分支保护受控验收 harness（真实 GitHub，App 身份，分阶段与指挥者 UI 操作交错；阶段：status/prepare/verify-config/negatives/negatives-dev/g/probe-audit/cleanup-test/summary；证据 `.artifacts/73-branch-protection/`） | `devenv test:branch-protection [阶段] [--pr N] [--evidence-dir PATH]` | 0 或 1 或 2 | 分支保护受控验收 harness（真实 GitHub；分阶段，需与指挥者 UI 操作交错） |
+| 分支清理与归档保护受控验收 harness（真实 GitHub，App 身份，分阶段与指挥者 UI 操作交错；阶段：status/prepare/verify-config/negatives/cleanup-positive/cleanup-test/summary；记录提交哈希；archive 反例前置断言保护 active；证据 `.artifacts/74-branch-cleanup/`） | `devenv test:branch-cleanup [阶段] [--evidence-dir PATH]` | 0 或 1 或 2 | 分支清理与归档保护受控验收 harness（真实 GitHub；分阶段） |
 
 #### 分支清理双重判断与归档保护（#74，Spec-工程基座 §7 / 验收清单项 11）
 
@@ -116,9 +191,9 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 
 ### CI diff 基线解析（#72；不触引擎；Spec-e2e §8/§13，详见「CI 同构质量门」节）
 
-| Action | Command | 期望退出码 |
-|---|---|---|
-| GHA 事件 → 真实 diff 基线 commit SHA（stdout 单行；`--json` 终值 `base`/`event` 字段）：pull_request = `GITHUB_BASE_REF` 显式 fetch 后 `origin/<base>` tip / push = 事件载荷 `.before` 真实前一提交 / workflow_dispatch = 载荷 `repository.default_branch` 同 PR 路径解析。初始推送/force-push 边缘、缺载荷/缺输入、非 GHA 上下文、未知事件一律显式失败（fail-closed，**绝不静默跳过防降级**）；`git fetch` 失败 = 任务失败。quality-gate 的 verify 步消费（见「CI 同构质量门」节）；本地 `devenv verify` 默认不变（不跑 diff 级）。纯 git 只读，不取锁不触引擎 | `devenv diff-base` | 0 或 2/4 |
+| Action | Command | 期望退出码 | 用途 |
+|---|---|---|---|
+| GHA 事件 → 真实 diff 基线 commit SHA（stdout 单行；`--json` 终值 `base`/`event` 字段）：pull_request = `GITHUB_BASE_REF` 显式 fetch 后 `origin/<base>` tip / push = 事件载荷 `.before` 真实前一提交 / workflow_dispatch = 载荷 `repository.default_branch` 同 PR 路径解析。初始推送/force-push 边缘、缺载荷/缺输入、非 GHA 上下文、未知事件一律显式失败（fail-closed，**绝不静默跳过防降级**）；`git fetch` 失败 = 任务失败。quality-gate 的 verify 步消费（见「CI 同构质量门」节）；本地 `devenv verify` 默认不变（不跑 diff 级）。纯 git 只读，不取锁不触引擎 | `devenv diff-base` | 0 或 2/4 | GHA 事件 → 真实 diff 基线 commit SHA（fail-closed；本地 verify 默认不跑） |
 
 ## 退出码枚举（总表归 Spec-工程基座；7–10 e2e 专用码段由 Spec-e2e 登记：9/10 已登记（#106）、8 已登记（#109/#114）、8/9 毕业场景扩展（#110）、8 确认令牌场景扩展（#111）、8/9/10 修复确认场景扩展 + ci 判红归 4（#112）、7 生命周期校验 + 8 退役场景（#116））
 
@@ -177,10 +252,11 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 
 ## 文档一致性门禁（#76）
 
-`devenv verify` 的第①段独立解析本手册与 `devenv --help`，核对命令路径、选项集合、
-Action 与逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema 章节，以及
-AGENTS 入口指针与 worktree/会话文档。
-本手册是唯一权威；门禁只读比较，不生成第二份命令表。漂移时 exit 4、终值
+`devenv verify` 的第①段与 `devenv docs` 独立解析本手册与 `devenv --help`，核对命令路径、
+选项集合、Action 与逐命令期望退出码同源字段、全局退出码、输出协议/JSON schema 章节、
+「命令速查」生成区与命令表的同源，以及 AGENTS 入口指针与 worktree/会话文档。
+本手册是唯一权威；门禁只读比较。唯一的生成物是「命令速查」视图（`devenv docs --write`
+重写；不同步即判漂移）。漂移时 exit 4、终值
 `categories=docs`，stderr 逐条给出 `[docs]` 字段差异；文档门先于源码快照/构建，避免
 用混合输入继续执行。worktree 配置三分类见
 [`.worktreeinclude`](../.worktreeinclude)。
