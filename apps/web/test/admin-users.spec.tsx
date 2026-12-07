@@ -72,7 +72,7 @@ function adminFetch(options: {
                 categories: [],
               },
             ],
-            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
           },
         ],
       })

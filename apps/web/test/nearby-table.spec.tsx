@@ -34,7 +34,7 @@ describe('NearbyTable（纯展示组件）', () => {
       scopeId: 'scope-1',
       dataScope: 'all',
       roles: [{ id: 'role-1', code: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
-      orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+      orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
     })
     const { rerender } = render(
       <NearbyTable points={POINTS} loading={false} scope={scope(['point:read', 'mark:assign'], 'routine')} />,

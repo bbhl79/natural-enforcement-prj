@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 import { SafetyOutlined } from '@ant-design/icons'
 import type { Portal } from '@ne/contracts'
 import { PageHeader } from './PageHeader.js'
+import { SYSTEM_NAME } from './system-name.js'
 
 export interface ShellMenuItem {
   key: string
@@ -70,7 +71,7 @@ export function AppShell({
           <span className="ne-shell__mark" aria-hidden="true">
             <SafetyOutlined />
           </span>
-          <span className="ne-shell__title">自然执法协同系统</span>
+          <span className="ne-shell__title">{SYSTEM_NAME}</span>
           <span className="ne-shell__tag">{portal === 'admin' ? '管理端' : '业务端'}</span>
         </div>
         <div className="ne-shell__header-right">

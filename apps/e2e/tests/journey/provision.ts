@@ -8,6 +8,8 @@ import {
   ADMIN_STEP_UP_ROUTES,
   ADMIN_USER_ROUTES,
   ORGANIZATION_ROUTES,
+  type DataScope,
+  type PermissionId,
 } from '@ne/contracts'
 import { totp } from '@ne/auth-testkit'
 import { API_BASE, RUN_ID } from '../common.js'
@@ -25,25 +27,41 @@ export interface ProvisionedPerson {
   readonly roleCode: string
 }
 
+export interface ProvisionOptions {
+  /** 临时角色的权限；缺省只给进入业务端。 */
+  readonly permissions?: readonly PermissionId[]
+  /** 归属建在根组织上并给全部数据范围；缺省建在本次新建的组织上、仅本人。 */
+  readonly onRoot?: boolean
+}
+
 export async function provisionFieldUser(
   request: APIRequestContext,
   userSequence: number,
+  options: ProvisionOptions = {},
 ): Promise<ProvisionedPerson> {
   const sysadmin = await signInSeedAdmin(request, 'sysadmin')
-  const organizationName = `${RUN_ID}-${randomUUID().slice(0, 8)}`
-  const rootId = await rootOrganizationId(request, sysadmin.accessToken)
-  const organizationId = await createOrganization(request, sysadmin.accessToken, rootId, organizationName)
+  const root = await rootOrganization(request, sysadmin.accessToken)
+  const organizationName = options.onRoot ? root.displayName : `${RUN_ID}-${randomUUID().slice(0, 8)}`
+  const organizationId = options.onRoot
+    ? root.id
+    : await createOrganization(request, sysadmin.accessToken, root.id, organizationName)
   const loginName = await unusedLogin(request, sysadmin.accessToken, userSequence)
   const userId = await createUser(request, sysadmin.accessToken, loginName, `${RUN_ID}u${userSequence}`)
   const secadmin = await signInSeedAdmin(request, 'secadmin')
   const roleCode = `j${userSequence}${RUN_ID.replace(/[^a-z0-9]/g, '').slice(0, 20)}`
-  await createCustomRole(request, secadmin.accessToken, roleCode, `${RUN_ID}r${userSequence}`)
+  await createCustomRole(
+    request,
+    secadmin.accessToken,
+    roleCode,
+    `${RUN_ID}r${userSequence}`,
+    options.permissions ?? ['business:enter'],
+  )
   const affiliationId = await createAffiliation(
     request,
     secadmin.accessToken,
     userId,
     organizationId,
-    'self',
+    options.onRoot ? 'all' : 'self',
     [],
   )
   await openStepUp(request, secadmin.accessToken, secadmin.secret)
@@ -93,15 +111,20 @@ async function signInSeedAdmin(
   throw new Error(`${persona} 没有建立会话`)
 }
 
-async function rootOrganizationId(request: APIRequestContext, accessToken: string): Promise<string> {
+async function rootOrganization(
+  request: APIRequestContext,
+  accessToken: string,
+): Promise<{ id: string; displayName: string }> {
   const listed = await request.get(`${API_BASE}${ORGANIZATION_ROUTES.base}`, {
     headers: { authorization: `Bearer ${accessToken}` },
   })
   if (listed.status() !== 200) throw new Error(`组织列表失败：HTTP ${listed.status()}`)
-  const body = (await listed.json()) as { organizations?: { id?: string; isRoot?: boolean }[] }
+  const body = (await listed.json()) as {
+    organizations?: { id?: string; displayName?: string; isRoot?: boolean }[]
+  }
   const root = body.organizations?.find((item) => item.isRoot)
-  if (!root?.id) throw new Error('根组织不在列表里')
-  return root.id
+  if (!root?.id || !root.displayName) throw new Error('根组织不在列表里')
+  return { id: root.id, displayName: root.displayName }
 }
 
 async function createOrganization(
@@ -162,13 +185,14 @@ async function createCustomRole(
   accessToken: string,
   code: string,
   displayName: string,
+  permissions: readonly PermissionId[],
 ): Promise<void> {
   const created = await request.post(`${API_BASE}${ADMIN_ROLE_ROUTES.base}`, {
     headers: { authorization: `Bearer ${accessToken}` },
     data: {
       code,
       displayName,
-      permissions: ['business:enter'],
+      permissions,
       clearance: 'routine',
       categories: [],
     },
@@ -183,7 +207,7 @@ async function createAffiliation(
   accessToken: string,
   userId: string,
   organizationId: string,
-  dataScope: 'self',
+  dataScope: DataScope,
   roleCodes: string[],
 ): Promise<string> {
   const created = await request.post(`${API_BASE}${ADMIN_AFFILIATION_ROUTES.create}`, {

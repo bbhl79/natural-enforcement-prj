@@ -42,6 +42,23 @@ const POINTS = [
   { name: '天河体育中心执法点', lat: 23.135, lng: 113.322 },
 ]
 
+// 根组织下按真实机构名预置的直属组织。界面上的组织树和组织选择器只有名字才有业务含义，
+// 所以开发与 e2e 栈不靠运行期手工建组织。幂等：同名直属组织已存在就跳过。
+const CHILD_ORGANIZATIONS = [
+  '执法监督处',
+  '越秀分局',
+  '海珠分局',
+  '荔湾分局',
+  '天河分局',
+  '白云分局',
+  '黄埔分局',
+  '番禺分局',
+  '花都分局',
+  '南沙分局',
+  '从化分局',
+  '增城分局',
+] as const
+
 type AccountSpec = {
   loginEnv: string
   passwordEnv: string
@@ -166,6 +183,19 @@ async function insertPoints(tx: SeedTx): Promise<void> {
   }
 }
 
+async function ensureChildOrganizations(tx: SeedTx): Promise<void> {
+  for (const displayName of CHILD_ORGANIZATIONS) {
+    await tx.$executeRaw`
+      INSERT INTO "Organization" ("id", "displayName", "parentId", "enabled", "isRoot")
+      SELECT gen_random_uuid()::text, ${displayName}, root."id", true, false
+      FROM (SELECT "id" FROM "Organization" WHERE "isRoot") AS root
+      WHERE NOT EXISTS (
+        SELECT 1 FROM "Organization" AS child
+        WHERE child."parentId" = root."id" AND child."displayName" = ${displayName}
+      )`
+  }
+}
+
 async function ensurePresetPermissions(tx: SeedTx): Promise<void> {
   const roles = await tx.role.findMany({
     where: { code: { in: Object.keys(PRESET_PERMISSIONS) }, preset: true },
@@ -260,6 +290,7 @@ async function runSeed(
       }
       const root = await tx.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
       if (!root) throw new SeedRefused('根组织不存在')
+      await ensureChildOrganizations(tx)
       for (const rename of renames) {
         await tx.user.update({ where: { id: rename.id }, data: { loginName: rename.login } })
       }

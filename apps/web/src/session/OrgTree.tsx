@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   ORGANIZATION_ROUTES,
   OrganizationListSchema,
@@ -143,7 +143,7 @@ function OrgNode({
       className={`ne-org__node${org.enabled ? '' : ' ne-org__node--disabled'}`}
       data-testid="org-node"
       data-org-id={org.id}
-      style={{ marginLeft: depth * 20 }}
+      style={{ '--ne-org-depth': depth } as CSSProperties}
     >
       <div className="ne-org__main">
         <span className="ne-org__name" data-testid="org-display-name">

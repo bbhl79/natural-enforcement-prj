@@ -29,7 +29,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await signInAdmin(page, sysadminLogin, sysadminPassword, sysadminSecret)
   await expect(page.getByTestId('org-tree')).toBeVisible()
   const root = page.locator('[data-testid="org-node"]').filter({
-    has: page.getByTestId('org-display-name').getByText('根组织', { exact: true }),
+    has: page.getByTestId('org-display-name').getByText('广州市规划和自然资源局', { exact: true }),
   })
   await root.getByTestId('org-create').click()
   await root.getByTestId('org-create-name').fill(organizationName)
@@ -100,7 +100,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   const rootId = orgBody.organizations?.find((item) => item.isRoot)?.id
   expect(organizationId).toBeTruthy()
   expect(rootId).toBeTruthy()
-  await page.getByTestId('affiliation-organization').fill(rootId ?? '')
+  await page.getByTestId('affiliation-organization').selectOption(rootId ?? '')
   await page.getByTestId('affiliation-scope').selectOption('self')
   await page.getByTestId('affiliation-role').fill('')
   const createdAffiliation = page.waitForResponse(

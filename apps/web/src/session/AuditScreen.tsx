@@ -170,7 +170,7 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
                 data-testid="audit-row"
                 data-event-type={row.eventType}
               >
-                <div className="ne-table__primary">{row.eventType}</div>
+                <div className="ne-table__primary" data-label="事件类型">{row.eventType}</div>
                 <div />
                 <div />
                 <div />

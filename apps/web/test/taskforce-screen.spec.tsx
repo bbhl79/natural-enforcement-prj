@@ -1,7 +1,7 @@
 // 专班屏幕（#178，规格 §22）。列表一进来就在，哪怕响应不是列表。
 // 收到 STEP_UP_REQUIRED 时停在 /admin/taskforces。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -27,6 +27,32 @@ const TASKFORCE = {
   status: 'active',
   organizations: [],
   members: [],
+}
+
+const ROOT_ORG = {
+  id: '33333333-3333-4333-8333-333333333333',
+  displayName: '广州市规划和自然资源局',
+  parentId: null,
+  enabled: true,
+  isRoot: true,
+  disabledReason: null,
+}
+
+const CHILD_ORG = {
+  id: '55555555-5555-4555-8555-555555555555',
+  displayName: '执法监督处',
+  parentId: ROOT_ORG.id,
+  enabled: true,
+  isRoot: false,
+  disabledReason: null,
+}
+
+const USER = {
+  id: '11111111-1111-4111-8111-111111111111',
+  loginName: '13900001111',
+  displayName: '一线用户',
+  enabled: true,
+  presetAdminRole: null,
 }
 
 function renderAt(fetchImpl: typeof fetch): void {
@@ -72,7 +98,7 @@ function screenFetch(options: {
                 categories: [],
               },
             ],
-            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
           },
         ],
       })
@@ -80,6 +106,10 @@ function screenFetch(options: {
     if (path === '/api/admin/taskforces' && request.method === 'GET') {
       return json(options.taskforces ?? { taskforces: [TASKFORCE] })
     }
+    if (path === '/api/admin/orgs' && request.method === 'GET') {
+      return json({ organizations: [ROOT_ORG, CHILD_ORG] })
+    }
+    if (path === '/api/admin/users' && request.method === 'GET') return json({ users: [USER] })
     if (path.startsWith('/api/admin/taskforces') && request.method !== 'GET') {
       return options.onWrite?.(path, request.method) ?? json({})
     }
@@ -107,5 +137,20 @@ describe('专班屏幕', () => {
     fireEvent.click(screen.getByTestId('taskforce-archive'))
     expect(await screen.findByTestId('taskforce-step-up-required')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/taskforces')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('牵头组织与成员按名称选择，不要求填标识', async () => {
+    renderAt(screenFetch({}))
+    const lead = await screen.findByTestId('taskforce-lead')
+    await waitFor(() => {
+      expect(within(lead).getByRole('option', { name: /执法监督处/ })).toBeInTheDocument()
+    })
+    expect(within(lead).queryByRole('option', { name: new RegExp(CHILD_ORG.id) })).toBeNull()
+
+    const member = screen.getByTestId('taskforce-user')
+    await waitFor(() => {
+      expect(within(member).getByRole('option', { name: /一线用户（13900001111）/ })).toBeInTheDocument()
+    })
+    expect(within(member).queryByRole('option', { name: new RegExp(USER.id) })).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 })

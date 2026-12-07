@@ -37,7 +37,7 @@ export function openApiPath(path: string): string {
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
     .setTitle('natural-enforcement API')
-    .setDescription('自然执法系统 API（zod 契约唯一事实源派生）')
+    .setDescription('广州市规划和自然资源局监督监管与执法协同系统 API（zod 契约唯一事实源派生）')
     .setVersion('0.1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'bearer')
     .build()

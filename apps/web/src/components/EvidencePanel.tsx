@@ -20,7 +20,9 @@ import { neApi, resolveApiBaseUrl, useUploadEvidenceMutation } from '../api.js'
 import { useAppDispatch } from '../store.js'
 import { formatBytes, shortSha } from '../lib/format.js'
 import { canAssignMark } from '../lib/mark-visibility.js'
+import { scopeLabel } from '../lib/scope-label.js'
 import { accessToken } from '../session/memory.js'
+import { FormField } from '../ui/FormField.js'
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
   pending: { color: 'processing', label: 'pending（后台处理中）' },
@@ -198,50 +200,59 @@ export default function EvidencePanel({
   return (
     <Card size="small" title="证据文件（原始字节 → 后台 worker → sha256 回写；下载同源）">
       {evidenceScopes.length > 0 && (
-        <form data-testid="evidence-create-form">
-          <select
-            className="ne-input ne-input--auto"
-            data-testid="evidence-scope"
-            value={scopeId}
-            onChange={(event) => {
-              setChosen(true)
-              setScopeId(event.target.value)
-            }}
-          >
-            <option value="" />
-            {evidenceScopes.map((scope) => (
-              <option key={scope.scopeId} value={scope.scopeId}>
-                {scope.scopeId}
-              </option>
-            ))}
-          </select>
-          <select
-            className="ne-input ne-input--auto"
-            data-testid="evidence-org"
-            value={orgId}
-            onChange={(event) => setOrgByScope((current) => ({ ...current, [scopeId]: event.target.value }))}
-          >
-            <option value="" />
-            {orgs.map((org) => (
-              <option key={org.orgId} value={org.orgId}>
-                {org.displayName}
-              </option>
-            ))}
-          </select>
-          {canMark && (
+        <form className="ne-form ne-form--narrow" data-testid="evidence-create-form">
+          <FormField label="作用域" htmlFor="evidence-scope">
             <select
+              id="evidence-scope"
               className="ne-input ne-input--auto"
-              data-testid="evidence-create-mark"
-              value={markClearance}
-              onChange={(event) =>
-                setMarkClearance(event.target.value as '' | 'routine' | 'restricted' | 'controlled')
-              }
+              data-testid="evidence-scope"
+              value={scopeId}
+              onChange={(event) => {
+                setChosen(true)
+                setScopeId(event.target.value)
+              }}
             >
               <option value="" />
-              <option value="routine">routine</option>
-              <option value="restricted">restricted</option>
-              <option value="controlled">controlled</option>
+              {evidenceScopes.map((scope) => (
+                <option key={scope.scopeId} value={scope.scopeId}>
+                  {scopeLabel(scope)}
+                </option>
+              ))}
             </select>
+          </FormField>
+          <FormField label="所属组织" htmlFor="evidence-org">
+            <select
+              id="evidence-org"
+              className="ne-input ne-input--auto"
+              data-testid="evidence-org"
+              value={orgId}
+              onChange={(event) => setOrgByScope((current) => ({ ...current, [scopeId]: event.target.value }))}
+            >
+              <option value="" />
+              {orgs.map((org) => (
+                <option key={org.orgId} value={org.orgId}>
+                  {org.displayName}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          {canMark && (
+            <FormField label="标记密级" htmlFor="evidence-create-mark">
+              <select
+                id="evidence-create-mark"
+                className="ne-input ne-input--auto"
+                data-testid="evidence-create-mark"
+                value={markClearance}
+                onChange={(event) =>
+                  setMarkClearance(event.target.value as '' | 'routine' | 'restricted' | 'controlled')
+                }
+              >
+                <option value="" />
+                <option value="routine">routine</option>
+                <option value="restricted">restricted</option>
+                <option value="controlled">controlled</option>
+              </select>
+            </FormField>
           )}
         </form>
       )}
@@ -261,7 +272,7 @@ export default function EvidencePanel({
         <p>点击或拖入文件（任意类型/unicode 文件名，原始字节上传）</p>
       </Upload.Dragger>
 
-      <div className="mt-4 flex items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <InputNumber
           placeholder="关联点位 ID（可选）"
           min={1}

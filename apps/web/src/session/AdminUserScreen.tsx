@@ -131,19 +131,19 @@ export function AdminUserScreen({
               data-enabled={user.enabled ? 'true' : 'false'}
               data-preset-role={user.presetAdminRole ?? ''}
             >
-              <div>
+              <div data-label="登录名 / 显示名">
                 <div className="ne-table__primary">{user.loginName}</div>
                 <div className="ne-table__secondary">{user.displayName}</div>
               </div>
-              <div>
+              <div data-label="状态">
                 <StatusTag tone={user.enabled ? 'success' : 'danger'}>
                   {user.enabled ? '启用' : '停用'}
                 </StatusTag>
               </div>
-              <div>
+              <div data-label="角色">
                 <StatusTag tone="brand">{user.presetAdminRole ?? '自定义'}</StatusTag>
               </div>
-              <div className="ne-table__cell--actions">
+              <div className="ne-table__cell--actions" data-label="操作">
                 <Button
                   data-testid={`user-select-${user.id}`}
                   htmlType="button"

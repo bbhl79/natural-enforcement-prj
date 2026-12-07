@@ -31,7 +31,7 @@ function scope(
   }
 }
 
-const ROOT = { orgId: 'org-root', displayName: '根组织' }
+const ROOT = { orgId: 'org-root', displayName: '广州市规划和自然资源局' }
 const BRANCH = { orgId: 'org-branch', displayName: '越秀分局' }
 
 function openEvidence(): void {

@@ -204,7 +204,7 @@ describe('生产引导', () => {
         expect(user.passwordHistory.map((row) => row.passwordHash)).toEqual([user.passwordHash])
         expect(user.affiliations).toHaveLength(1)
         expect(user.affiliations[0]?.organization.isRoot).toBe(true)
-        expect(user.affiliations[0]?.organization.displayName).toBe('根组织')
+        expect(user.affiliations[0]?.organization.displayName).toBe('广州市规划和自然资源局')
         expect(user.affiliations[0]?.dataScope).toBe('all')
         expect(user.affiliations[0]?.grants.map((grant) => grant.role.code)).toEqual([want.role])
       }
@@ -376,7 +376,7 @@ describe('生产引导', () => {
     expect(await counts(url)).toEqual({ users: 0, affiliations: 0, grants: 0, audits: 0 })
     const db = openPrisma(url)
     try {
-      expect(await db.organization.count({ where: { isRoot: true, displayName: '根组织' } })).toBe(1)
+      expect(await db.organization.count({ where: { isRoot: true, displayName: '广州市规划和自然资源局' } })).toBe(1)
       const roles = await db.role.findMany({ where: { preset: true }, select: { code: true } })
       expect(roles.map((role) => role.code).sort()).toEqual([...ROLES].sort())
     } finally {

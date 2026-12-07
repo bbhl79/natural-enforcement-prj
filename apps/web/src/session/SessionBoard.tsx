@@ -90,18 +90,18 @@ export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }
                 className="ne-table__row"
                 data-testid={`session-person-${person.loginName}`}
               >
-                <div>
+                <div data-label="用户">
                   <div className="ne-table__primary">{person.loginName}</div>
                   <div className="ne-table__secondary">{person.displayName}</div>
                 </div>
-                <div>
+                <div data-label="锁定">
                   {person.lockedUntil === null ? (
                     <StatusTag tone="success">正常</StatusTag>
                   ) : (
                     <StatusTag tone="warning">锁定至 {person.lockedUntil}</StatusTag>
                   )}
                 </div>
-                <div className="ne-session-list">
+                <div className="ne-session-list" data-label="在线会话">
                   {person.sessions.length === 0 ? (
                     <span className="ne-muted">无在线会话</span>
                   ) : (
@@ -112,7 +112,7 @@ export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }
                     ))
                   )}
                 </div>
-                <div className="ne-table__cell--actions">
+                <div className="ne-table__cell--actions" data-label="操作">
                   {person.loginName === mine ? (
                     <span className="ne-muted">当前账号</span>
                   ) : (

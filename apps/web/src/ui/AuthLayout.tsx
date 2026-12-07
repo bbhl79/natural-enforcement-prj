@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons'
 import type { Portal } from '@ne/contracts'
 import { authTheme } from '../theme/antd.js'
+import { SYSTEM_NAME } from './system-name.js'
 
 export interface AuthLayoutProps {
   portal: Portal
@@ -32,6 +33,12 @@ export function AuthLayout({ portal, title, subtitle, children, footer, notice }
   return (
     <ConfigProvider theme={authTheme}>
       <div className="ne-auth">
+        <div className="ne-auth__mobile">
+          <span className="ne-auth__mark" aria-hidden="true">
+            <SafetyCertificateFilled />
+          </span>
+          <p className="ne-auth__mobile-system">{SYSTEM_NAME}</p>
+        </div>
         <aside className="ne-auth__brand">
           <span className="ne-auth__decor ne-auth__decor--ring" aria-hidden="true" />
           <span className="ne-auth__decor ne-auth__decor--ring-small" aria-hidden="true" />
@@ -40,7 +47,7 @@ export function AuthLayout({ portal, title, subtitle, children, footer, notice }
             <span className="ne-auth__mark" aria-hidden="true">
               <SafetyCertificateFilled />
             </span>
-            <h1 className="ne-auth__system">自然执法协同系统</h1>
+            <h1 className="ne-auth__system">{SYSTEM_NAME}</h1>
             <p className="ne-auth__system-sub">自然资源行政执法 · 监督监管与执法协同</p>
             <ul className="ne-auth__bullets">
               {VALUES.map((item) => (

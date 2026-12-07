@@ -253,7 +253,7 @@ describe('调用者自己的作用域', () => {
     const scope = body.scopes[0]
     expect(scope?.scopeKind).toBe('orgAffiliation')
     expect(scope?.dataScope).toBe('all')
-    expect(scope?.orgs.some((org) => org.displayName === '根组织')).toBe(true)
+    expect(scope?.orgs.some((org) => org.displayName === '广州市规划和自然资源局')).toBe(true)
     expect(scope?.roles.map((role) => role.permissions)).toEqual([
       ['business:enter', 'point:create', 'point:read', 'evidence:create', 'evidence:read'],
     ])
@@ -269,7 +269,7 @@ describe('调用者自己的作用域', () => {
       roles: [{ id: role?.id, code: role?.code, clearance: 'routine', categories: [] }],
     })
     expect(scope?.orgs).toEqual(
-      expect.arrayContaining([{ orgId: affiliation?.organizationId, displayName: '根组织' }]),
+      expect.arrayContaining([{ orgId: affiliation?.organizationId, displayName: '广州市规划和自然资源局' }]),
     )
   })
 })

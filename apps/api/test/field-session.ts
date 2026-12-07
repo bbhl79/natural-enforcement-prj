@@ -31,7 +31,7 @@ export async function fieldScope(baseUrl: string): Promise<FieldScope> {
     }[]
   }
   const scope = body.scopes?.find((item) => item.scopeKind === 'orgAffiliation' && item.dataScope === 'all')
-  const org = scope?.orgs?.find((item) => item.displayName === '根组织') ?? scope?.orgs?.[0]
+  const org = scope?.orgs?.find((item) => item.displayName === '广州市规划和自然资源局') ?? scope?.orgs?.[0]
   if (!scope?.scopeId || !org?.orgId) throw new Error('种子一线用户没有可用的组织归属')
   return {
     token: session.accessToken,

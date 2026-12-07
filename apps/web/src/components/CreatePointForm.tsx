@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Button, Card, Form, Input, InputNumber, App as AntApp } from 'antd'
 import type { CallerScope } from '@ne/contracts'
 import { useCreatePointMutation } from '../api.js'
+import { scopeLabel } from '../lib/scope-label.js'
 
 type FormValues = {
   name: string
@@ -106,7 +107,7 @@ export default function CreatePointForm({
                 <option value="" />
                 {choices.map((scope) => (
                   <option key={scope.scopeId} value={scope.scopeId}>
-                    {scope.scopeId}
+                    {scopeLabel(scope)}
                   </option>
                 ))}
               </select>

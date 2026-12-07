@@ -2,6 +2,7 @@
 // 视觉返工（#152）之后，新增屏幕或临时改样式若绕过设计系统，这里会先红。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 // vitest 的 jsdom 环境里 import.meta.url 不是 file: 协议，按包目录定位源码。
@@ -68,6 +69,38 @@ function importsShell(file: string, shell: 'AuthLayout' | 'AppShell'): boolean {
   return read(join(sessionRoot, file)).includes(`from '../ui/${shell}.js'`)
 }
 
+function attribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttribute | undefined {
+  return node.attributes.properties.find(
+    (property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText() === name,
+  )
+}
+
+/** 列表行里没有标签的非空单元格：窄屏表头隐藏后，这些列会失去说明或整列消失。 */
+function unlabeledTableCells(file: string): string[] {
+  const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const offenders: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxElement(node)) {
+      const className = attribute(node.openingElement, 'className')?.initializer?.getText() ?? ''
+      if (/\bne-table__row\b/.test(className)) {
+        for (const child of node.children) {
+          if (!ts.isJsxElement(child) || child.openingElement.tagName.getText() !== 'div') continue
+          const labeled = attribute(child.openingElement, 'data-label') !== undefined
+          const empty = child.children.every(
+            (item) =>
+              (ts.isJsxText(item) && item.text.trim() === '') ||
+              (ts.isJsxExpression(item) && item.expression === undefined),
+          )
+          if (!labeled && !empty) offenders.push(`${relative(srcRoot, file)}: ${child.getText().slice(0, 120)}`)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return offenders
+}
+
 describe('设计系统门禁', () => {
   it('色值只存在于 theme/tokens.ts，业务代码不写十六进制或 rgb/hsl', () => {
     const offenders = sourceFiles(srcRoot, /\.(ts|tsx)$/)
@@ -130,5 +163,26 @@ describe('设计系统门禁', () => {
       ...EMBEDDED_ADMIN_SCREENS,
     ]
     expect(screens.filter((name) => !classified.includes(name))).toEqual([])
+  })
+
+  it('系统全称只在 ui/system-name.ts 定义，页面标题与之一致', () => {
+    const definition = read(join(srcRoot, 'ui', 'system-name.ts'))
+    const name = /export const SYSTEM_NAME = '([^']+)'/.exec(definition)?.[1] ?? ''
+    expect(name).not.toBe('')
+    const offenders = sourceFiles(srcRoot, /\.(ts|tsx)$/)
+      .filter((file) => !file.endsWith(join('ui', 'system-name.ts')))
+      .filter((file) => read(file).includes(name))
+      .map((file) => relative(srcRoot, file))
+    expect(offenders).toEqual([])
+    expect(read(join(webRoot, 'index.html'))).toContain(`<title>${name}</title>`)
+  })
+
+  it('移动端不裁切：侧栏不得隐藏，列表行的非空单元格必须带 data-label', () => {
+    const css = stripComments(read(join(srcRoot, 'index.css')))
+    expect(/\.ne-shell__sider\s*\{[^}]*display:\s*none/.test(css)).toBe(false)
+    const offenders = sourceFiles(sessionRoot, /\.tsx$/)
+      .filter((file) => !/\.(spec|test)\./.test(file))
+      .flatMap(unlabeledTableCells)
+    expect(offenders).toEqual([])
   })
 })

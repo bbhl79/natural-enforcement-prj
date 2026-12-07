@@ -12,7 +12,7 @@ const SECADMIN = ['admin:enter', 'org:read', 'user:read']
 
 const root = {
   id: 'org-root',
-  displayName: '根组织',
+  displayName: '广州市规划和自然资源局',
   parentId: null,
   enabled: true,
   isRoot: true,
@@ -77,7 +77,7 @@ function orgFetch(options: {
             scopeId: 'aff-sys',
             dataScope: 'all',
             roles: [{ id: 'role-sys', code: 'sysadmin', permissions: options.permissions, clearance: 'routine', categories: [] }],
-            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
           },
         ],
       })
@@ -119,7 +119,7 @@ describe('组织屏', () => {
     )
     expect(await screen.findByTestId('org-tree')).toBeInTheDocument()
     await screen.findAllByTestId('org-node')
-    expect(node('org-root').querySelector('[data-testid="org-display-name"]')).toHaveTextContent('根组织')
+    expect(node('org-root').querySelector('[data-testid="org-display-name"]')).toHaveTextContent('广州市规划和自然资源局')
     expect(node('org-root').querySelector('[data-testid="org-enabled"]')).toHaveTextContent('启用')
     expect(node('org-root').querySelector('[data-testid="org-disable"]')).toBeNull()
     expect(node('org-root').querySelector('[data-testid="org-create"]')).toHaveAccessibleName('建立')

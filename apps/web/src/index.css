@@ -171,6 +171,30 @@ textarea {
   padding: 48px 24px;
 }
 
+/* 窄屏没有左侧品牌栏，系统全称改由这条顶部品牌条承载。 */
+.ne-auth__mobile {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  color: var(--ne-color-on-brand);
+  background: linear-gradient(160deg, var(--ne-color-brand) 0%, var(--ne-color-brand-strong) 100%);
+}
+
+.ne-auth__mobile .ne-auth__mark {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 0;
+  font-size: 20px;
+}
+
+.ne-auth__mobile-system {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
 .ne-auth__card {
   width: 100%;
   max-width: 480px;
@@ -612,6 +636,11 @@ textarea {
   gap: 14px;
 }
 
+/* 选择器类表单：字段不跟着卡片拉满 */
+.ne-form--narrow .ne-field {
+  max-width: 420px;
+}
+
 .ne-form--inline {
   flex-direction: row;
   flex-wrap: wrap;
@@ -746,6 +775,19 @@ textarea {
   color: var(--ne-color-text-muted);
 }
 
+/* Leaflet 内部层级从 400 起，不隔离会盖住吸顶的菜单条；地图容器自成一个层叠上下文。 */
+.leaflet-container {
+  isolation: isolate;
+}
+
+/* 窄屏点位表的排序提示：宽屏有完整表头，不需要 */
+.ne-business__sort-hint {
+  display: none;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ne-color-text-muted);
+}
+
 .ne-business__grid {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
@@ -779,6 +821,7 @@ select.ne-input {
 .ne-input--auto {
   width: auto;
   min-width: 150px;
+  max-width: 100%;
 }
 
 .ne-checks {
@@ -806,6 +849,7 @@ select.ne-input {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-left: calc(var(--ne-org-depth, 0) * 20px);
   padding: 10px 12px;
   background: var(--ne-color-surface);
   border: 1px solid var(--ne-color-border);
@@ -1155,8 +1199,12 @@ select.ne-input {
     display: none;
   }
 
+  .ne-auth__mobile {
+    display: flex;
+  }
+
   .ne-auth__main {
-    padding: 32px 20px;
+    padding: 24px 16px 32px;
   }
 
   .ne-auth__card {
@@ -1165,6 +1213,7 @@ select.ne-input {
   }
 }
 
+/* 移动端不做桌面版的裁切：导航全部可达，列表每列都在，表单与动作按单列重排。 */
 @media (max-width: 760px) {
   .ne-gallery {
     padding: 20px 16px 32px;
@@ -1174,19 +1223,108 @@ select.ne-input {
     flex-direction: column;
   }
 
+  .ne-gallery__split {
+    grid-template-columns: 1fr;
+  }
+
+  /* 顶栏不再吸顶，把吸顶位让给菜单条 */
   .ne-shell__header {
-    flex-wrap: wrap;
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
     height: auto;
-    min-height: 60px;
-    padding: 10px 14px;
+    padding: 12px 14px;
+  }
+
+  .ne-shell__brand {
+    align-items: flex-start;
+  }
+
+  .ne-shell__title {
+    font-size: 15px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .ne-shell__tag {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  .ne-shell__header-right {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .ne-shell__user {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  /* 菜单条：横向滚动，全部菜单可达 */
+  .ne-shell__body {
+    flex-direction: column;
   }
 
   .ne-shell__sider {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    width: auto;
+    padding: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--ne-color-border);
+  }
+
+  .ne-shell__nav {
+    position: static;
+    flex-direction: row;
+    gap: 6px;
+    padding: 8px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ne-shell__nav::-webkit-scrollbar {
     display: none;
   }
 
+  .ne-shell__nav-group {
+    display: none;
+  }
+
+  .ne-shell__nav-item {
+    flex: none;
+    width: auto;
+    min-height: 40px;
+    padding: 8px 12px;
+    white-space: nowrap;
+    border: 1px solid var(--ne-color-border);
+  }
+
+  .ne-shell__nav-item--active {
+    border-color: var(--ne-color-brand);
+    box-shadow: none;
+  }
+
   .ne-shell__content {
-    padding: 20px 14px 32px;
+    padding: 16px 12px 32px;
+  }
+
+  .ne-page-head {
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .ne-card__head {
+    flex-direction: column;
+    padding: 14px 14px 0;
+  }
+
+  .ne-card__body {
+    padding: 14px;
   }
 
   .ne-grid-2,
@@ -1195,8 +1333,60 @@ select.ne-input {
     grid-template-columns: 1fr;
   }
 
-  .ne-page-head {
+  .ne-stack {
+    gap: 12px;
+  }
+
+  .ne-toolbar,
+  /* 选择器类表单：字段不跟着卡片拉满 */
+.ne-form--narrow .ne-field {
+  max-width: 420px;
+}
+
+.ne-form--inline {
     flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ne-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ne-form {
+    gap: 12px;
+  }
+
+  /* 提交按钮独占一行；动作组里的按钮等分换行 */
+  .ne-form > .ant-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .ne-row > .ant-btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+
+  .ne-input,
+  .ne-org__input,
+  .ne-session__input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .ne-input--auto {
+    width: 100%;
+  }
+
+  /* 列表：每行一张带标签的卡片，表头隐藏后列不丢 */
+  .ne-table {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
   }
 
   .ne-table__head {
@@ -1204,7 +1394,172 @@ select.ne-input {
   }
 
   .ne-table__row {
-    grid-template-columns: 1fr auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--ne-color-border);
+    border-radius: var(--ne-radius-md);
+  }
+
+  .ne-table__row + .ne-table__row {
+    border-top: 1px solid var(--ne-color-border);
+  }
+
+  .ne-table__row > * {
+    min-width: 0;
+  }
+
+  .ne-table__row > :empty {
+    display: none;
+  }
+
+  .ne-table__row > [data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ne-table__row > [data-label]::before {
+    content: attr(data-label);
+    font-size: 11px;
+    color: var(--ne-color-text-muted);
+  }
+
+  /* 标签按内容宽度显示，不跟着单元格拉满 */
+  .ne-table__row > [data-label] > .ne-tag {
+    align-self: flex-start;
+  }
+
+  .ne-table__row > .ne-table__cell--actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .ne-table__row > .ne-table__cell--actions::before {
+    flex-basis: 100%;
+  }
+
+  .ne-org__node {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-left: calc(var(--ne-org-depth, 0) * 10px);
+  }
+
+  .ne-org__form {
+    flex: 1 1 100%;
+  }
+
+  .ne-org__input {
+    flex: 1;
+    width: auto;
+  }
+
+  .ne-org__action {
+    min-height: 36px;
+    padding: 8px 12px;
+  }
+
+  .ne-role__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ne-session .ant-btn {
+    min-height: 36px;
+  }
+
+  .ne-session__form {
+    flex: 1 1 100%;
+  }
+
+  .ne-session__input {
+    flex: 1;
+    width: auto;
+  }
+
+  .ne-empty {
+    padding: 24px 12px;
+  }
+
+  /* 业务端：内联表单的定宽控件改成整行 */
+  .ne-business .ant-card-body {
+    padding: 12px;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item {
+    width: 100%;
+    margin-inline-end: 0;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item-control-input-content > * {
+    width: 100% !important;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item-control-input-content > .ant-btn {
+    width: 100%;
+    min-height: 40px;
+  }
+
+  /* 业务端点位表：数据行改成带标签的卡片，表头只留可排序的一列当排序条 */
+  .ne-business__sort-hint {
+    display: block;
+  }
+
+  .ne-business .ant-table-content {
+    overflow: visible !important;
+  }
+
+  .ne-business .ant-table-content > table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .ne-business .ant-table-thead > tr > th:not(.ant-table-column-has-sorters) {
+    display: none;
+  }
+
+  .ne-business .ant-table-thead > tr > th.ant-table-column-has-sorters {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    padding: 6px 10px;
+    background: none;
+  }
+
+  .ne-business .ant-table-tbody > tr {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--ne-color-border);
+  }
+
+  .ne-business .ant-table-tbody > tr > td {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0;
+    background: transparent;
+    border: 0;
+  }
+
+  .ne-business .ant-table-tbody > tr > td > [data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ne-business .ant-table-tbody > tr > td > [data-label]::before {
+    content: attr(data-label);
+    font-size: 11px;
+    color: var(--ne-color-text-muted);
+  }
+
+  .ne-business .ant-table-tbody > tr > td:has(> [data-label]:empty) {
+    display: none;
   }
 }
 

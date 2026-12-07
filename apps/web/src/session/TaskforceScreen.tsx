@@ -2,16 +2,29 @@
 // 收到 STEP_UP_REQUIRED 时停在 /admin/taskforces，不把人带去别处。
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
-import { ADMIN_TASKFORCE_ROUTES, TaskforceListSchema, type TaskforceList } from '@ne/contracts'
+import {
+  ADMIN_TASKFORCE_ROUTES,
+  ADMIN_USER_ROUTES,
+  AdminUserListSchema,
+  ORGANIZATION_ROUTES,
+  OrganizationListSchema,
+  TaskforceListSchema,
+  type AdminUserList,
+  type OrganizationNode,
+  type TaskforceList,
+} from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
 import { accessToken } from './memory.js'
+import { orgOptions } from './org-options.js'
 
 export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const [taskforces, setTaskforces] = useState<TaskforceList['taskforces']>([])
+  const [organizations, setOrganizations] = useState<readonly OrganizationNode[]>([])
+  const [users, setUsers] = useState<AdminUserList['users']>([])
   const [displayName, setDisplayName] = useState('')
   const [leadOrganizationId, setLeadOrganizationId] = useState('')
   const [userId, setUserId] = useState('')
@@ -31,8 +44,28 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
       .catch(() => undefined)
   }
 
+  const loadOptions = (): void => {
+    const token = accessToken()
+    const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
+    void fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), { headers })
+      .then(async (response) => {
+        if (!response.ok) return
+        const parsed = OrganizationListSchema.safeParse(await response.json())
+        if (parsed.success) setOrganizations(parsed.data.organizations)
+      })
+      .catch(() => undefined)
+    void fetchImpl(new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl()), { headers })
+      .then(async (response) => {
+        if (!response.ok) return
+        const parsed = AdminUserListSchema.safeParse(await response.json())
+        if (parsed.success) setUsers(parsed.data.users)
+      })
+      .catch(() => undefined)
+  }
+
   useEffect(() => {
     load()
+    loadOptions()
   }, [fetchImpl])
 
   const send = async (path: string, method: string, body: unknown): Promise<boolean> => {
@@ -87,15 +120,21 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </FormField>
-            <FormField label="牵头组织标识" htmlFor="taskforce-lead">
-              <input
+            <FormField label="牵头组织" htmlFor="taskforce-lead">
+              <select
                 id="taskforce-lead"
                 className="ne-input"
                 data-testid="taskforce-lead"
-                placeholder="组织标识"
                 value={leadOrganizationId}
                 onChange={(event) => setLeadOrganizationId(event.target.value)}
-              />
+              >
+                <option value="">选择牵头组织</option>
+                {orgOptions(organizations).map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </FormField>
             <Button data-testid="taskforce-create" htmlType="submit" type="primary" autoInsertSpace={false}>
               建立
@@ -108,15 +147,21 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
           description={first ? `当前专班：${first.displayName}` : '列表中还没有专班。'}
         >
           <div className="ne-form">
-            <FormField label="用户标识" htmlFor="taskforce-user" help="编入成员按用户标识添加。">
-              <input
+            <FormField label="成员" htmlFor="taskforce-user" help="按显示名与登录名选择要编入的成员。">
+              <select
                 id="taskforce-user"
                 className="ne-input"
                 data-testid="taskforce-user"
-                placeholder="用户标识"
                 value={userId}
                 onChange={(event) => setUserId(event.target.value)}
-              />
+              >
+                <option value="">选择成员</option>
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.displayName}（{user.loginName}）
+                  </option>
+                ))}
+              </select>
             </FormField>
             <div className="ne-row">
               <Button
@@ -159,18 +204,36 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
             <div className="ne-table__head">
               <span>专班</span>
               <span>状态</span>
-              <span />
+              <span>成员</span>
               <span />
             </div>
             {taskforces.map((taskforce) => (
               <div key={taskforce.id} className="ne-table__row" data-testid={`taskforce-row-${taskforce.id}`}>
-                <div className="ne-table__primary">{taskforce.displayName}</div>
-                <div>
+                <div data-label="专班">
+                  <div className="ne-table__primary">{taskforce.displayName}</div>
+                  <div className="ne-table__secondary">
+                    {taskforce.organizations.length === 0
+                      ? '未指定组织'
+                      : taskforce.organizations
+                          .map((org) => `${org.lead ? '牵头' : '协作'}：${org.displayName}`)
+                          .join('　')}
+                  </div>
+                </div>
+                <div data-label="状态">
                   <StatusTag tone={taskforce.status === 'active' ? 'success' : 'neutral'}>
-                    <span data-testid={`taskforce-status-${taskforce.id}`}>{taskforce.status}</span>
+                    <span data-testid={`taskforce-status-${taskforce.id}`} data-status={taskforce.status}>
+                      {taskforce.status === 'active' ? '进行中' : '已归档'}
+                    </span>
                   </StatusTag>
                 </div>
-                <div />
+                <div data-label="成员">
+                  <div className="ne-table__primary">{taskforce.members.length} 人</div>
+                  {taskforce.members.length > 0 ? (
+                    <div className="ne-table__secondary">
+                      {taskforce.members.map((member) => member.displayName).join('、')}
+                    </div>
+                  ) : null}
+                </div>
                 <div />
               </div>
             ))}

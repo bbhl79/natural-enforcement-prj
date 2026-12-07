@@ -59,7 +59,7 @@ describe('组织列表要管理会话', () => {
       expect(roots).toEqual([
         {
           id: roots[0]?.id,
-          displayName: '根组织',
+          displayName: '广州市规划和自然资源局',
           parentId: null,
           enabled: true,
           isRoot: true,

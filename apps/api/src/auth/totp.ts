@@ -7,7 +7,7 @@ const DIGITS = 6
 const WINDOW = 1
 const SECRET_BYTES = 20
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-const ISSUER = '自然执法'
+const ISSUER = '广州市规划和自然资源局监督监管与执法协同系统'
 
 export function totpStep(epochMs: number): number {
   return Math.floor(epochMs / STEP_MS)

@@ -1,7 +1,7 @@
 // 授权屏幕（#174，规格 §22）。只替换 grant-board。
 // 挡路关系列出来，界面不自己删。窗口未开时停在 /admin/grants。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -35,6 +35,24 @@ const AFFILIATION = {
   organizationId: '33333333-3333-4333-8333-333333333333',
   dataScope: 'org',
   roles: [{ code: 'field-view', preset: false }],
+}
+
+const ROOT_ORG = {
+  id: AFFILIATION.organizationId,
+  displayName: '广州市规划和自然资源局',
+  parentId: null,
+  enabled: true,
+  isRoot: true,
+  disabledReason: null,
+}
+
+const CHILD_ORG = {
+  id: '44444444-4444-4444-8444-444444444444',
+  displayName: '越秀分局',
+  parentId: ROOT_ORG.id,
+  enabled: true,
+  isRoot: false,
+  disabledReason: null,
 }
 
 function renderAt(fetchImpl: typeof fetch): void {
@@ -81,12 +99,15 @@ function boardFetch(options: {
                 categories: [],
               },
             ],
-            orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+            orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
           },
         ],
       })
     }
     if (path === '/api/admin/users' && request.method === 'GET') return json({ users: options.users ?? [USER] })
+    if (path === '/api/admin/orgs' && request.method === 'GET') {
+      return json({ organizations: [ROOT_ORG, CHILD_ORG] })
+    }
     if (path === '/api/admin/affiliations' && request.method === 'GET') {
       return json({ affiliations: options.affiliations ?? [AFFILIATION] })
     }
@@ -217,5 +238,21 @@ describe('授权屏幕', () => {
     renderAt(boardFetch({ users: {}, affiliations: {} }))
     expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
     expect(screen.getByTestId('grant-user')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('组织按名称选择，归属行显示组织名而不是标识', async () => {
+    renderAt(boardFetch({}))
+    const picker = await screen.findByTestId('affiliation-organization')
+    await waitFor(() => {
+      expect(within(picker).getByRole('option', { name: /越秀分局/ })).toBeInTheDocument()
+    })
+    expect(within(picker).getByRole('option', { name: /广州市规划和自然资源局/ })).toBeInTheDocument()
+    expect(within(picker).queryByRole('option', { name: new RegExp(CHILD_ORG.id) })).toBeNull()
+
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    const row = await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)
+    expect(row).toHaveTextContent('广州市规划和自然资源局')
+    expect(row).not.toHaveTextContent(AFFILIATION.id)
+    expect(row).not.toHaveTextContent(AFFILIATION.organizationId)
   }, SLOW_QEMU_TIMEOUT_MS)
 })

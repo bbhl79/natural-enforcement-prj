@@ -9,17 +9,22 @@ import {
   AdminUserListSchema,
   AffiliationListSchema,
   DATA_SCOPES,
+  ORGANIZATION_ROUTES,
+  OrganizationListSchema,
   TaskforceListSchema,
   type AdminUserList,
   type AffiliationList,
   type DataScope,
+  type OrganizationNode,
 } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { dataScopeLabel } from '../lib/scope-label.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
 import { accessToken } from './memory.js'
+import { orgName, orgOptions } from './org-options.js'
 
 type Blocker = { kind: string; loginName: string; organizationName?: string }
 
@@ -27,6 +32,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
   const [users, setUsers] = useState<AdminUserList['users']>([])
   const [userId, setUserId] = useState('')
   const [affiliations, setAffiliations] = useState<AffiliationList['affiliations']>([])
+  const [organizations, setOrganizations] = useState<readonly OrganizationNode[]>([])
   const [organizationId, setOrganizationId] = useState('')
   const [dataScope, setDataScope] = useState<DataScope>('org')
   const [roleCode, setRoleCode] = useState('')
@@ -44,6 +50,20 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
         const parsed = AdminUserListSchema.safeParse(await response.json())
         if (!parsed.success) return
         setUsers(parsed.data.users)
+      })
+      .catch(() => undefined)
+  }, [fetchImpl])
+
+  useEffect(() => {
+    const token = accessToken()
+    void fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    })
+      .then(async (response) => {
+        if (!response.ok) return
+        const parsed = OrganizationListSchema.safeParse(await response.json())
+        if (!parsed.success) return
+        setOrganizations(parsed.data.organizations)
       })
       .catch(() => undefined)
   }, [fetchImpl])
@@ -129,15 +149,21 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
       <div className="ne-grid-2">
         <ContentCard title="建立组织归属" description="归属把用户、组织、数据范围与角色绑在一起。">
           <form className="ne-form" onSubmit={create}>
-            <FormField label="组织标识" htmlFor="affiliation-organization">
-              <input
+            <FormField label="组织" htmlFor="affiliation-organization">
+              <select
                 id="affiliation-organization"
                 className="ne-input"
                 data-testid="affiliation-organization"
-                placeholder="组织标识"
                 value={organizationId}
                 onChange={(event) => setOrganizationId(event.target.value)}
-              />
+              >
+                <option value="">选择组织</option>
+                {orgOptions(organizations).map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </FormField>
             <FormField label="数据范围" htmlFor="affiliation-scope">
               <select
@@ -149,7 +175,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
               >
                 {DATA_SCOPES.map((scope) => (
                   <option key={scope} value={scope}>
-                    {scope}
+                    {dataScopeLabel(scope)}
                   </option>
                 ))}
               </select>
@@ -172,7 +198,11 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
 
         <ContentCard
           title="范围与角色动作"
-          description={selected ? `当前归属：${selected.id}` : '选择用户后，作用于第一条归属。'}
+          description={
+            selected
+              ? `当前归属：${orgName(organizations, selected.organizationId)}`
+              : '选择用户后，作用于第一条归属。'
+          }
         >
           <div className="ne-row">
             <Button
@@ -252,23 +282,33 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
         ) : (
           <div className="ne-table">
             <div className="ne-table__head">
-              <span>归属</span>
+              <span>组织</span>
               <span>数据范围</span>
               <span>角色</span>
-              <span />
+              <span>操作</span>
             </div>
             {affiliations.map((affiliation) => (
               <div key={affiliation.id} className="ne-table__row" data-testid={`affiliation-row-${affiliation.id}`}>
-                <div className="ne-table__primary">{affiliation.id}</div>
-                <div>
+                <div data-label="组织">
+                  <div className="ne-table__primary">
+                    {orgName(organizations, affiliation.organizationId)}
+                  </div>
+                </div>
+                <div data-label="数据范围">
                   <StatusTag tone="brand">
-                    <span data-testid={`affiliation-scope-${affiliation.id}`}>{affiliation.dataScope}</span>
+                    <span data-testid={`affiliation-scope-${affiliation.id}`}>
+                      {dataScopeLabel(affiliation.dataScope)}
+                    </span>
                   </StatusTag>
                 </div>
-                <div className="ne-table__secondary" data-testid={`affiliation-roles-${affiliation.id}`}>
+                <div
+                  className="ne-table__secondary"
+                  data-label="角色"
+                  data-testid={`affiliation-roles-${affiliation.id}`}
+                >
                   {affiliation.roles.map((role) => role.code).join(' ')}
                 </div>
-                <div className="ne-table__cell--actions">
+                <div className="ne-table__cell--actions" data-label="操作">
                   {selected?.id === affiliation.id ? <StatusTag tone="success">当前</StatusTag> : null}
                 </div>
               </div>

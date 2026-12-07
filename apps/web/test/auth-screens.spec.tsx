@@ -213,7 +213,7 @@ describe('强制改密屏', () => {
               scopeId: 'aff-admin',
               dataScope: 'all',
               roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -271,7 +271,7 @@ describe('强制改密屏', () => {
               scopeId: `aff-${code}`,
               dataScope: 'all',
               roles: [{ id: `role-${code}`, code, permissions: [...permissions], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -312,7 +312,7 @@ describe('强制改密屏', () => {
               scopeId: 'aff-other',
               dataScope: 'all',
               roles: [{ id: 'role-other', code: 'custom-admin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -482,7 +482,7 @@ describe('自愿改密', () => {
               scopeId: 'aff-admin',
               dataScope: 'all',
               roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -560,7 +560,7 @@ describe('绑定与一次性恢复码', () => {
               scopeId: 'aff-admin',
               dataScope: 'all',
               roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -655,7 +655,7 @@ describe('重新生成恢复码', () => {
               scopeId: 'aff-admin',
               dataScope: 'all',
               roles: [{ id: 'role-sys', code: 'sysadmin', permissions: ['admin:enter'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
@@ -712,7 +712,7 @@ describe('尚未实现的步骤与已有会话', () => {
               scopeId: 'aff-sec',
               dataScope: 'all',
               roles: [{ id: 'role-sec', code: 'secadmin', permissions: ['admin:enter', 'user:read'], clearance: 'routine', categories: [] }],
-              orgs: [{ orgId: 'org-root', displayName: '根组织' }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
             },
           ],
         })
