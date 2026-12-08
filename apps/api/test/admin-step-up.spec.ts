@@ -10,6 +10,7 @@ import { AUDIT_FAILURE, CountingAuditFailure, NoAuditFailure } from '../src/auth
 import { CLOCK, MutableClock } from '../src/auth/clock.js'
 import { SessionService } from '../src/auth/session.service.js'
 import { StepUpGuard } from '../src/auth/step-up.guard.js'
+import { STEP_UP_OPERATIONS } from '../src/auth/step-up.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
@@ -20,24 +21,27 @@ const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 const STEP_UP_MS = 5 * 60 * 1000
 const ADMIN_IDLE_MS = 15 * 60 * 1000
 const ADMIN_ABSOLUTE_MS = 12 * 60 * 60 * 1000
+// 守卫先查权限点，再查窗口：缺权限点的 403 不带 STEP_UP_REQUIRED（规格 §2、#169）。
+// 所以每一项都由持有它权限点的预置角色来打；清单与 src/auth/step-up.ts 逐项对齐。
 const LISTED = [
-  'role.grant',
-  'admin-role.revoke',
-  'data-scope.widen',
-  'custom-role.permissions',
-  'custom-role.disable',
-  'user.enable',
-  'organization.enable',
-  'password.reset',
-  'mfa.unbind',
-  'lock.clear',
-  'user.disable',
-  'organization.disable',
-  'session.revoke-all',
-  'taskforce.archive',
-  'audit.export',
-  'taskforce.org-add',
+  { operation: 'role.grant', persona: 'secadmin' },
+  { operation: 'admin-role.revoke', persona: 'secadmin' },
+  { operation: 'data-scope.widen', persona: 'secadmin' },
+  { operation: 'custom-role.permissions', persona: 'secadmin' },
+  { operation: 'custom-role.disable', persona: 'secadmin' },
+  { operation: 'user.enable', persona: 'sysadmin' },
+  { operation: 'organization.enable', persona: 'sysadmin' },
+  { operation: 'password.reset', persona: 'sysadmin' },
+  { operation: 'mfa.unbind', persona: 'secadmin' },
+  { operation: 'lock.clear', persona: 'secadmin' },
+  { operation: 'user.disable', persona: 'sysadmin' },
+  { operation: 'organization.disable', persona: 'sysadmin' },
+  { operation: 'session.revoke-all', persona: 'secadmin' },
+  { operation: 'taskforce.archive', persona: 'secadmin' },
+  { operation: 'audit.export', persona: 'auditadmin' },
+  { operation: 'taskforce.org-add', persona: 'secadmin' },
 ] as const
+type Persona = (typeof LISTED)[number]['persona']
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
@@ -136,17 +140,33 @@ describe('清单内操作要过窗口', () => {
       const baseUrl = await app.getUrl()
       await probe.listen(0)
       const probeUrl = await probe.getUrl()
-      const user = await temporaryAdmin(app, issuedAt, 'secadmin')
-      const session = await adminLogin(app, baseUrl, user, issuedAt)
-      const marker = `t169-${user.loginName}`
+      expect(LISTED.map((item) => item.operation)).toEqual(STEP_UP_OPERATIONS.map((item) => item.id))
+      type Caller = {
+        user: Awaited<ReturnType<typeof temporaryAdmin>>
+        session: Awaited<ReturnType<typeof adminLogin>>
+      }
+      const callers = new Map<Persona, Caller>()
+      for (const persona of ['secadmin', 'sysadmin', 'auditadmin'] as const) {
+        const user = await temporaryAdmin(app, issuedAt, persona)
+        const session = await adminLogin(app, baseUrl, user, issuedAt)
+        expect(session.status, persona).toBe(200)
+        callers.set(persona, { user, session })
+      }
 
-      for (const operation of LISTED) {
-        const closed = await callListed(probeUrl, session.accessToken, operation, marker)
+      for (const { operation, persona } of LISTED) {
+        const caller = callers.get(persona)
+        if (!caller) throw new Error(`没有 ${persona} 的会话`)
+        const callerMarker = `t169-${caller.user.loginName}`
+        const closed = await callListed(probeUrl, caller.session.accessToken, operation, callerMarker)
         const body = await closed.json()
         expect(closed.status, `${operation} ${JSON.stringify(body)}`).toBe(403)
         expect(body, operation).toMatchObject({ statusCode: 403, code: 'STEP_UP_REQUIRED' })
+        expect(probeState(probe, callerMarker)).toEqual([])
       }
-      expect(probeState(probe, marker)).toEqual([])
+      const secadminCaller = callers.get('secadmin')
+      if (!secadminCaller) throw new Error('没有安全管理员会话')
+      const { user, session } = secadminCaller
+      const marker = `t169-${user.loginName}`
       const failurePrefix = process.env.AUTH_REDIS_PREFIX
       if (!failurePrefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
       await redis.del(`${failurePrefix}:auth:login-failures:${user.loginName}`)
@@ -188,9 +208,27 @@ describe('清单内操作要过窗口', () => {
       if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
       await redis.set(`${prefix}:auth:step-up:${session.sessionId}`, 'still-here')
 
+      // 访问令牌和窗口都是五分钟，同一刻到期。拨到窗口到期之前先刷新一次拿新令牌，否则第三笔
+      // 拿到的是令牌过期的 401，而不是窗口关着的 403。刷新只恢复剩余时间，不把窗口往后推。
+      clock.set({ epochMs: issuedAt + 4 * 60 * 1000 })
+      probeClock.set({ epochMs: issuedAt + 4 * 60 * 1000 })
+      const refreshed = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `ne_refresh=${session.refreshToken}` },
+        body: JSON.stringify({ portal: 'admin' }),
+      })
+      expect(refreshed.status).toBe(200)
+      const renewed = ((await refreshed.json()) as { accessToken: string }).accessToken
+      expect(renewed).not.toBe(session.accessToken)
+      const afterRefresh = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { id: session.sessionId },
+        select: { stepUpExpiresAt: true },
+      })
+      expect(afterRefresh.stepUpExpiresAt?.toISOString()).toBe(body.stepUpExpiresAt)
+
       clock.set({ epochMs: expiresAt })
       probeClock.set({ epochMs: expiresAt })
-      const third = await callListed(probeUrl, session.accessToken, 'data-scope.widen', marker)
+      const third = await callListed(probeUrl, renewed, 'data-scope.widen', marker)
       expect(third.status).toBe(403)
       expect(await third.json()).toMatchObject({ code: 'STEP_UP_REQUIRED' })
       expect(probeState(probe, marker)).toEqual(['role.grant', 'admin-role.revoke'])
@@ -205,7 +243,7 @@ describe('清单内操作要过窗口', () => {
     }
   })
 
-  it('没有权限点的 403 不带 STEP_UP_REQUIRED', async () => {
+  it('没有权限点的 403 不带 STEP_UP_REQUIRED，窗口开没开都一样', async () => {
     const issuedAt = 1_700_200_300_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
@@ -217,6 +255,14 @@ describe('清单内操作要过窗口', () => {
       await probe.listen(0)
       const user = await temporaryAdmin(app, issuedAt, 'auditadmin')
       const session = await adminLogin(app, baseUrl, user, issuedAt)
+      const deniedClosed = await callListed(
+        await probe.getUrl(),
+        session.accessToken,
+        'user.disable',
+        `t169-${user.loginName}`,
+      )
+      expect(deniedClosed.status).toBe(403)
+      expect(((await deniedClosed.json()) as { code?: string }).code).not.toBe('STEP_UP_REQUIRED')
       await postStepUp(baseUrl, session.accessToken, totpCode(user.secret, totpStep(issuedAt) + 1))
       const denied = await callListed(await probe.getUrl(), session.accessToken, 'user.disable', `t169-${user.loginName}`)
       expect(denied.status).toBe(403)
@@ -335,13 +381,13 @@ async function adminLogin(
   baseUrl: string,
   user: { id: string; loginName: string; password: string; secret: Uint8Array },
   nowMs: number,
-): Promise<{ status: number; accessToken: string; sessionId: string }> {
+): Promise<{ status: number; accessToken: string; sessionId: string; refreshToken: string }> {
   const login = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
   })
-  if (login.status !== 200) return { status: login.status, accessToken: '', sessionId: '' }
+  if (login.status !== 200) return { status: login.status, accessToken: '', sessionId: '', refreshToken: '' }
   const step = (await login.json()) as { stepToken?: string }
   const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
     method: 'POST',
@@ -349,12 +395,18 @@ async function adminLogin(
     body: JSON.stringify({ stepToken: step.stepToken, totp: totpCode(user.secret, totpStep(nowMs)) }),
   })
   const body = (await submitted.json()) as { accessToken?: string }
+  const refresh = submitted.headers.getSetCookie().find((line) => line.startsWith('ne_refresh='))
   const row = await app.get(PrismaService).session.findFirst({
     where: { userId: user.id, revokedAt: null },
     orderBy: { createdAt: 'desc' },
     select: { id: true },
   })
-  return { status: submitted.status, accessToken: body.accessToken ?? '', sessionId: row?.id ?? '' }
+  return {
+    status: submitted.status,
+    accessToken: body.accessToken ?? '',
+    sessionId: row?.id ?? '',
+    refreshToken: refresh?.slice('ne_refresh='.length).split(';')[0] ?? '',
+  }
 }
 
 function probeState(_app: INestApplication, marker: string): string[] {

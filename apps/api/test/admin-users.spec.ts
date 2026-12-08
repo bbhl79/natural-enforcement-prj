@@ -11,6 +11,13 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import {
+  PRESET_ADMIN_ROLE_CODES,
+  createSeededTempDatabase,
+  seedAdminUser,
+  temporaryManager,
+  withDatabaseUrl,
+} from './seed-harness.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 
@@ -283,12 +290,21 @@ describe('停用用户', () => {
     const issuedAt = 1_700_300_400_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
-    const app = await createApp({ logger: false, clock })
+    // 名额按全库计数。共享开发库里有其他文件留下的持有者，停用他们会互相打断；种子用户又不能动。
+    // 这一条在临时库里跑：迁移后按当前种子变量播种，每个三员角色只有一名种子持有者。
+    const database = await createSeededTempDatabase()
+    const app = await withDatabaseUrl(database.url, () => createApp({ logger: false, clock })).catch(
+      async (error: unknown) => {
+        await database.drop()
+        throw error
+      },
+    )
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
       const db = app.get(PrismaService)
-      const actor = await temporaryAdmin(app, issuedAt, 'sysadmin')
+      // 操作者只持有自定义角色，不占任何三员名额。
+      const actor = await temporaryManager(db, issuedAt, ['user:manage'])
       const actorSession = await adminLogin(app, baseUrl, actor, issuedAt)
       await openWindow(baseUrl, actorSession.accessToken, actor.secret, issuedAt)
 
@@ -296,38 +312,19 @@ describe('停用用户', () => {
       expect(self.ok).toBe(false)
       expect(await enabledOf(db, actor.id)).toBe(true)
 
-      const seeds = seedLoginNames()
-      for (const code of ['sysadmin', 'secadmin', 'auditadmin'] as const) {
-        const protector = await temporaryAdmin(app, issuedAt, code)
-        const restoreGrant = await holdManageWithoutPreset(db, actor.id, code)
-        const parked = await db.user.findMany({
-          where: {
-            enabled: true,
-            id: { not: protector.id },
-            loginName: { notIn: seeds },
-            affiliations: { some: { grants: { some: { role: { code, preset: true } } } } },
-          },
-          select: { id: true },
-        })
-        for (const other of parked) {
-          await db.user.update({ where: { id: other.id }, data: { enabled: false } })
-        }
-        try {
-          expect(await enabledPresetHolders(db, code), code).toEqual([protector.id])
-          const rejected = await postJson(
-            baseUrl,
-            `/api/admin/users/${protector.id}/disable`,
-            actorSession.accessToken,
-            {},
-          )
-          expect(rejected.ok, code).toBe(false)
-          expect(await enabledOf(db, protector.id), code).toBe(true)
-        } finally {
-          for (const other of parked) {
-            await db.user.update({ where: { id: other.id }, data: { enabled: true } })
-          }
-          await restoreGrant()
-        }
+      for (const code of PRESET_ADMIN_ROLE_CODES) {
+        const seed = await seedAdminUser(db, code)
+        expect(await enabledPresetHolders(db, code), code).toEqual([seed.id])
+        const rejected = await postJson(baseUrl, `/api/admin/users/${seed.id}/disable`, actorSession.accessToken, {})
+        expect(rejected.status, code).toBe(409)
+        expect(await enabledOf(db, seed.id), code).toBe(true)
+
+        // 另有一名启用持有者时，临时持有者可以停。
+        const other = await temporaryAdmin(app, issuedAt, code)
+        const allowed = await postJson(baseUrl, `/api/admin/users/${other.id}/disable`, actorSession.accessToken, {})
+        expect(allowed.status, code).toBe(200)
+        expect(await enabledOf(db, other.id), code).toBe(false)
+        expect(await enabledPresetHolders(db, code), code).toEqual([seed.id])
       }
 
       const target = await temporaryAdmin(app, issuedAt, 'sysadmin')
@@ -358,8 +355,9 @@ describe('停用用户', () => {
     } finally {
       clock.set({ epochMs: null })
       await app.close()
+      await database.drop()
     }
-  })
+  }, 180_000)
 })
 
 describe('安全管理员只读，审计管理员不能改', () => {
@@ -505,42 +503,6 @@ function postJson(baseUrl: string, path: string, accessToken: string, body: unkn
     },
     body: JSON.stringify(body),
   })
-}
-
-/** 操作者暂时不持有这个预置角色，但仍有 user:manage。用完把原来的授予放回去。 */
-async function holdManageWithoutPreset(db: PrismaService, userId: string, code: string): Promise<() => Promise<void>> {
-  const grant = await db.roleGrant.findFirst({
-    where: { affiliation: { userId }, role: { code, preset: true } },
-    select: { id: true, affiliationId: true, roleId: true },
-  })
-  if (!grant) return async () => {}
-  const role = await db.role.create({
-    data: {
-      code: `t172m-${randomInt(0, 1_000_000_000)}`,
-      displayName: '临时管理',
-      preset: false,
-      clearance: 'routine',
-      categories: [],
-      enabled: true,
-      permissions: { create: [{ permissionId: 'user:manage' }] },
-    },
-  })
-  await db.roleGrant.create({ data: { affiliationId: grant.affiliationId, roleId: role.id } })
-  await db.roleGrant.delete({ where: { id: grant.id } })
-  return async () => {
-    await db.roleGrant.create({ data: { affiliationId: grant.affiliationId, roleId: grant.roleId } })
-  }
-}
-
-function seedLoginNames(): string[] {
-  const names = [
-    process.env.NE_SEED_FIELD_LOGIN,
-    process.env.NE_SEED_SYSADMIN_LOGIN,
-    process.env.NE_SEED_SECADMIN_LOGIN,
-    process.env.NE_SEED_AUDITADMIN_LOGIN,
-  ]
-  if (names.some((name) => !name)) throw new Error('缺少 NE_SEED_*_LOGIN')
-  return names.filter((name): name is string => Boolean(name))
 }
 
 async function enabledPresetHolders(db: PrismaService, code: string): Promise<string[]> {

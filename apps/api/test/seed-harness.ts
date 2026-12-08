@@ -1,8 +1,11 @@
 // 种子进程与临时库。拒绝、改名不碰共享开发库，用完即删。
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../src/generated/client/client.js'
+import { createPasswordHasher } from '../src/identity/password-hasher.js'
+import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
+import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const WORKSPACE = '/workspace'
 
@@ -106,4 +109,115 @@ export async function wipeSeedUsers(url: string): Promise<void> {
   } finally {
     await db.$disconnect()
   }
+}
+
+/**
+ * 临时库：迁移后按当前进程里的种子变量播种一次，用完由调用方 drop。
+ * 库里的每个三员角色只有一名种子持有者，没有其他文件留下的数据。
+ */
+export async function createSeededTempDatabase(): Promise<{ url: string; drop: () => Promise<void> }> {
+  const created = await createTempDatabase()
+  try {
+    const migrated = await migrateDatabase(created.url)
+    if (migrated.code !== 0) throw new Error(migrated.stderr || migrated.stdout)
+    const seeded = await invokeSeed({ ...process.env, DATABASE_URL: created.url })
+    if (seeded.code !== 0) throw new Error(seeded.stderr || seeded.stdout)
+    return created
+  } catch (error) {
+    await created.drop()
+    throw error
+  }
+}
+
+/**
+ * 只在 run 期间把 DATABASE_URL 指向临时库。PrismaService 在构造时读它，所以 createApp
+ * 返回后恢复原值，同一进程里已经启动的应用不受影响。
+ */
+export async function withDatabaseUrl<T>(url: string, run: () => Promise<T>): Promise<T> {
+  const previous = process.env.DATABASE_URL
+  process.env.DATABASE_URL = url
+  try {
+    return await run()
+  } finally {
+    if (previous === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = previous
+  }
+}
+
+export const PRESET_ADMIN_ROLE_CODES = ['sysadmin', 'secadmin', 'auditadmin'] as const
+export type PresetAdminRoleCode = (typeof PRESET_ADMIN_ROLE_CODES)[number]
+
+const SEED_LOGIN_ENV: Record<PresetAdminRoleCode, string> = {
+  sysadmin: 'NE_SEED_SYSADMIN_LOGIN',
+  secadmin: 'NE_SEED_SECADMIN_LOGIN',
+  auditadmin: 'NE_SEED_AUDITADMIN_LOGIN',
+}
+
+/** 临时库里按当前种子变量播出来的三员用户。登录名只从 NE_SEED_* 读。 */
+export async function seedAdminUser(
+  db: PrismaService,
+  code: PresetAdminRoleCode,
+): Promise<{ id: string; loginName: string }> {
+  const loginName = process.env[SEED_LOGIN_ENV[code]]
+  if (!loginName) throw new Error(`缺少 ${SEED_LOGIN_ENV[code]}`)
+  return db.user.findUniqueOrThrow({ where: { loginName }, select: { id: true, loginName: true } })
+}
+
+const MANAGER_PASSWORD = 'Temp-Manager-Pass1!'
+
+/**
+ * 只持有自定义角色的临时管理员，权限点由调用方给，不持有任何预置角色。
+ * 三员名额按预置角色全库计数，操作者自己不能算进被保护的名额里。
+ */
+export async function temporaryManager(
+  db: PrismaService,
+  nowMs: number,
+  permissions: readonly string[],
+): Promise<{ id: string; loginName: string; password: string; secret: Uint8Array }> {
+  const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const secret = new TextEncoder().encode(`secret-${loginName}`)
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(MANAGER_PASSWORD),
+      mustChangePassword: false,
+      passwordChangedAt: new Date(nowMs),
+      passwordMeetsAdminTier: true,
+      totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), id),
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: {
+            create: {
+              role: {
+                create: {
+                  code: `tmgr-${loginName}`,
+                  displayName: `临时管理${loginName}`,
+                  preset: false,
+                  clearance: 'routine',
+                  categories: [],
+                  enabled: true,
+                  permissions: {
+                    create: [
+                      { permissionId: 'admin:enter' },
+                      ...permissions.map((permissionId) => ({ permissionId })),
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  return { id, loginName, password: MANAGER_PASSWORD, secret }
 }

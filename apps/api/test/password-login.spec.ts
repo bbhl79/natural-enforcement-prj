@@ -217,15 +217,20 @@ describe('POST /auth/login 内网口令直接建会话', () => {
 })
 
 describe('当前用户与登出', () => {
-  it('临时用户拿到业务会话后能读到登录名、显示名和端', async () => {
+  it('临时用户拿到业务会话后能读到登录名、显示名、端，以及阶段 3 增加的绑定、窗口和权限点', async () => {
     const user = await temporaryUser(ctx.app!, { permission: 'business:enter' })
     const session = await loginSession(user)
     const me = await jfetch('/auth/me', { headers: { authorization: `Bearer ${session.accessToken}` } })
     expect(me.status).toBe(200)
+    // 规格 §2：阶段 1 是三项，阶段 3 起再带 mfaBound、stepUpExpiresAt 和本端权限点。
+    // 业务会话没有免问窗口，临时用户没有绑定动态口令。
     expect(await me.json()).toEqual({
       loginName: user.loginName,
       displayName: `临时${user.loginName}`,
       portal: 'business',
+      mfaBound: false,
+      stepUpExpiresAt: null,
+      permissions: ['business:enter'],
     })
   })
 

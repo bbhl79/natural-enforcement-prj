@@ -1,7 +1,9 @@
 // 跨角色越权矩阵（#180，验收 28）。
 // 系统管理员的令牌不能授角色、解绑、提前解锁、查询审计。
 // 审计管理员的令牌不能改用户、组织或角色。
-// 缺权限的 403 不带 STEP_UP_REQUIRED，目标不变。操作者只用种子三员登录，目标是临时用户和临时组织。
+// 缺权限的 403 不带 STEP_UP_REQUIRED，目标不变。操作者是持有真实预置三员角色的临时用户，
+// 目标是另一批临时用户和临时组织。不用种子三员：多个文件同时用同一个种子账号登录会互相
+// 顶掉步骤凭证、撞上同一时间步的动态口令，结果是随机的 401。
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -14,6 +16,7 @@ import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const FIELD_PASSWORD = 'Field-Pass1!'
+const ADMIN_PASSWORD = 'Temp-Admin-Pass1!'
 
 describe('源码不写死种子号码或保留登录名', () => {
   it('没有四枚种子手机号，也没有登录名 field', () => {
@@ -32,8 +35,9 @@ describe('系统管理员不能完成授角色、解绑、提前解锁和查询�
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
-      const session = await seedAdmin(app, baseUrl, 'sysadmin', clock)
       const issuedAt = clock.now()
+      const admin = await temporaryAdmin(app, issuedAt, 'sysadmin')
+      const session = await adminLogin(baseUrl, admin, issuedAt)
       const target = await temporaryPerson(app, issuedAt, { locked: true, bound: true })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -80,8 +84,9 @@ describe('审计管理员不能改用户、组织或角色', () => {
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
-      const session = await seedAdmin(app, baseUrl, 'auditadmin', clock)
       const issuedAt = clock.now()
+      const admin = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const session = await adminLogin(baseUrl, admin, issuedAt)
       const target = await temporaryPerson(app, issuedAt, { locked: false, bound: false })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -115,44 +120,59 @@ describe('审计管理员不能改用户、组织或角色', () => {
   })
 })
 
-const SEED_ENV = {
-  sysadmin: {
-    login: 'NE_SEED_SYSADMIN_LOGIN',
-    password: 'NE_SEED_SYSADMIN_PASSWORD',
-  },
-  auditadmin: {
-    login: 'NE_SEED_AUDITADMIN_LOGIN',
-    password: 'NE_SEED_AUDITADMIN_PASSWORD',
-  },
-} as const
+type AdminRoleCode = 'sysadmin' | 'auditadmin'
 
 /**
- * 登录名和口令只从 NE_SEED_* 读。动态口令按库里解出的字节计算：
- * 种子把 Base32 原文当 UTF-8 加密，decodeBase32 算出来的码对不上。
- * 只提交一次。不改口令、绑定或角色。
+ * 持有真实预置三员角色的临时用户。角色行是库里那三行，权限点与种子用户拿到的完全相同。
  */
-async function seedAdmin(
+async function temporaryAdmin(
   app: INestApplication,
-  baseUrl: string,
-  persona: keyof typeof SEED_ENV,
-  clock: MutableClock,
-): Promise<{ accessToken: string; loginName: string }> {
-  const env = SEED_ENV[persona]
-  const loginName = process.env[env.login]
-  const password = process.env[env.password]
-  const rawKey = process.env.TOTP_ENCRYPTION_KEY
-  if (!loginName || !password || !rawKey) throw new Error(`缺少 ${env.login}`)
-  const user = await app.get(PrismaService).user.findUnique({
-    where: { loginName },
-    select: { id: true, totpSecret: true },
+  nowMs: number,
+  roleCode: AdminRoleCode,
+): Promise<{ id: string; loginName: string; password: string; secret: Uint8Array }> {
+  const db = app.get(PrismaService)
+  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
+  if (!root) throw new Error('根组织不存在')
+  const role = await db.role.findUnique({ where: { code: roleCode }, select: { id: true } })
+  if (!role) throw new Error(`${roleCode} 角色不存在`)
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const secret = new TextEncoder().encode(`secret-${loginName}`)
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(ADMIN_PASSWORD),
+      mustChangePassword: false,
+      passwordChangedAt: new Date(nowMs),
+      passwordMeetsAdminTier: true,
+      totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), id),
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: { create: { roleId: role.id } },
+        },
+      },
+    },
   })
-  if (!user?.totpSecret) throw new Error('种子用户没有动态口令绑定')
-  const secret = createTotpSecretCipher(Buffer.from(rawKey, 'hex')).decrypt(user.totpSecret, user.id)
-  const epochMs = clock.now()
+  return { id, loginName, password: ADMIN_PASSWORD, secret }
+}
+
+/** 口令加当前时间步的动态口令，建立管理会话。不开免问窗口。 */
+async function adminLogin(
+  baseUrl: string,
+  user: { loginName: string; password: string; secret: Uint8Array },
+  nowMs: number,
+): Promise<{ accessToken: string; loginName: string }> {
   const login = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ loginName, password, portal: 'admin' }),
+    body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
   })
   expect(login.status).toBe(200)
   const step = (await login.json()) as { stepToken?: string; step?: string }
@@ -162,14 +182,13 @@ async function seedAdmin(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       stepToken: step.stepToken,
-      totp: totpCode(secret, totpStep(epochMs)),
+      totp: totpCode(user.secret, totpStep(nowMs)),
     }),
   })
   expect(submitted.status).toBe(200)
   const body = (await submitted.json()) as { accessToken?: string }
   expect(body.accessToken).toBeTruthy()
-  clock.set({ epochMs: epochMs + 60_000 })
-  return { accessToken: body.accessToken ?? '', loginName }
+  return { accessToken: body.accessToken ?? '', loginName: user.loginName }
 }
 
 function send(

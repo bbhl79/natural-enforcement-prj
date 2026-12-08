@@ -12,6 +12,14 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import {
+  PRESET_ADMIN_ROLE_CODES,
+  createSeededTempDatabase,
+  seedAdminUser,
+  temporaryManager,
+  withDatabaseUrl,
+  type PresetAdminRoleCode,
+} from './seed-harness.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 const FIELD_PASSWORD = 'FieldPass1!'
@@ -601,164 +609,148 @@ describe('不能改自己的三员授予', () => {
 })
 
 describe('三员至少留一名启用用户', () => {
-  it('解除最后一名启用持有者被拒绝，种子用户的授予也还在', async () => {
+  // 名额按全库计数。共享开发库里有其他文件留下的持有者，停用或解除他们会互相打断；种子用户又不能动。
+  // 这三条在临时库里跑：迁移后按当前种子变量播种，每个三员角色只有一名种子持有者。
+  const temp: { url?: string; drop?: () => Promise<void> } = {}
+
+  beforeAll(async () => {
+    const created = await createSeededTempDatabase()
+    temp.url = created.url
+    temp.drop = created.drop
+  }, 180_000)
+
+  afterAll(async () => {
+    await temp.drop?.()
+  }, 60_000)
+
+  it('解除最后一名启用持有者被拒绝，种子用户的授予也还在；另有一名启用持有者时可以解除', async () => {
     const issuedAt = 1_700_400_700_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
-    const app = await createApp({ logger: false, clock })
+    if (!temp.url) throw new Error('临时库没有建好')
+    const app = await withDatabaseUrl(temp.url, () => createApp({ logger: false, clock }))
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
-      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
-      const extra = await temporaryAdmin(app, issuedAt, 'secadmin')
-      const session = await adminLogin(app, baseUrl, extra, issuedAt)
+      const db = app.get(PrismaService)
+      // 操作者只持有自定义角色，不占任何三员名额。
+      const caller = await temporaryManager(db, issuedAt, ['grant:manage'])
+      const session = await adminLogin(app, baseUrl, caller, issuedAt)
       expect(session.status).toBe(200)
       await openWindow(app, session.sessionId, issuedAt)
-      await holdGrantManageWithoutPreset(app, extra.id)
-      const parked = await parkOtherPresetHolders(app, 'secadmin', [actor.id])
-      try {
+      for (const code of PRESET_ADMIN_ROLE_CODES) {
+        const seed = await seedAdminUser(db, code)
         const rejected = await sendJson(
           baseUrl,
           'DELETE',
-          `/api/admin/affiliations/${await rootAffiliationId(app, actor.id)}/grants/secadmin`,
+          `/api/admin/affiliations/${await rootAffiliationId(app, seed.id)}/grants/${code}`,
           session.accessToken,
           null,
         )
-        expect(rejected.status).toBe(409)
-        const error = (await rejected.json()) as { code?: string }
-        expect(error.code).not.toBe('STEP_UP_REQUIRED')
-        expect((await grantsOf(app, actor.id))[0]?.roles).toContain('secadmin')
-      } finally {
-        await parked()
-      }
+        expect(rejected.status, code).toBe(409)
+        expect(((await rejected.json()) as { code?: string }).code, code).not.toBe('STEP_UP_REQUIRED')
+        expect((await grantsOf(app, seed.id))[0]?.roles, code).toContain(code)
 
-      const seedLogin = process.env.NE_SEED_SECADMIN_LOGIN
-      if (!seedLogin) throw new Error('缺少 NE_SEED_SECADMIN_LOGIN')
-      const seed = await app.get(PrismaService).user.findUniqueOrThrow({
-        where: { loginName: seedLogin },
-        select: { id: true },
-      })
-      const caller = await temporaryAdmin(app, issuedAt + 30_000, 'secadmin')
-      await holdGrantManageWithoutPreset(app, caller.id)
-      const seedSession = await adminLogin(app, baseUrl, caller, issuedAt + 30_000)
-      expect(seedSession.status).toBe(200)
-      await openWindow(app, seedSession.sessionId, issuedAt + 30_000)
-      const seedParked = await parkOtherPresetHolders(app, 'secadmin', [seed.id])
-      try {
-        const seedRejected = await sendJson(
+        // 另有一名启用持有者时，临时持有者的授予可以解除。
+        const other = await temporaryPlain(app, FIELD_PASSWORD)
+        await grantPresetRole(app, other.id, code)
+        const allowed = await sendJson(
           baseUrl,
           'DELETE',
-          `/api/admin/affiliations/${await rootAffiliationId(app, seed.id)}/grants/secadmin`,
-          seedSession.accessToken,
+          `/api/admin/affiliations/${await rootAffiliationId(app, other.id)}/grants/${code}`,
+          session.accessToken,
           null,
         )
-        expect(seedRejected.status).toBe(409)
-        expect(((await seedRejected.json()) as { code?: string }).code).not.toBe('STEP_UP_REQUIRED')
-        expect((await grantsOf(app, seed.id))[0]?.roles).toContain('secadmin')
-      } finally {
-        await seedParked()
+        expect(allowed.status, code).toBe(200)
+        expect((await grantsOf(app, other.id))[0]?.roles, code).not.toContain(code)
+        expect((await grantsOf(app, seed.id))[0]?.roles, code).toContain(code)
       }
     } finally {
       clock.set({ epochMs: null })
       await app.close()
     }
-  })
+  }, 120_000)
 
-  it('解除归属会拆掉三员最后一名启用持有者时被拒绝，授予还在；停用组织上的启用持有者也算', async () => {
+  it('解除归属会拆掉最后一名启用持有者时被拒绝，授予还在；另有一名启用持有者时可以解除', async () => {
     const issuedAt = 1_700_400_750_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
-    const app = await createApp({ logger: false, clock })
+    if (!temp.url) throw new Error('临时库没有建好')
+    const app = await withDatabaseUrl(temp.url, () => createApp({ logger: false, clock }))
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
-      const holder = await temporaryAdmin(app, issuedAt, 'auditadmin')
-      const caller = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const db = app.get(PrismaService)
+      const caller = await temporaryManager(db, issuedAt, ['grant:manage'])
       const session = await adminLogin(app, baseUrl, caller, issuedAt)
       expect(session.status).toBe(200)
-      const parked = await parkOtherPresetHolders(app, 'auditadmin', [holder.id])
-      try {
+      for (const code of PRESET_ADMIN_ROLE_CODES) {
+        const seed = await seedAdminUser(db, code)
         const rejected = await sendJson(
           baseUrl,
           'DELETE',
-          `/api/admin/affiliations/${await rootAffiliationId(app, holder.id)}`,
+          `/api/admin/affiliations/${await rootAffiliationId(app, seed.id)}`,
           session.accessToken,
           null,
         )
-        expect(rejected.status).toBe(409)
-        expect(((await rejected.json()) as { code?: string }).code).not.toBe('STEP_UP_REQUIRED')
-        expect((await grantsOf(app, holder.id))[0]?.roles).toContain('auditadmin')
-      } finally {
-        await parked()
+        expect(rejected.status, code).toBe(409)
+        expect(((await rejected.json()) as { code?: string }).code, code).not.toBe('STEP_UP_REQUIRED')
+        expect((await grantsOf(app, seed.id))[0]?.roles, code).toContain(code)
+
+        // 另有一名启用持有者时，临时持有者的归属可以解除。
+        const other = await temporaryPlain(app, FIELD_PASSWORD)
+        await grantPresetRole(app, other.id, code)
+        const allowed = await sendJson(
+          baseUrl,
+          'DELETE',
+          `/api/admin/affiliations/${await rootAffiliationId(app, other.id)}`,
+          session.accessToken,
+          null,
+        )
+        expect(allowed.status, code).toBe(200)
+        expect(await grantsOf(app, other.id), code).toEqual([])
       }
     } finally {
       clock.set({ epochMs: null })
       await app.close()
     }
-  })
+  }, 120_000)
 
   it('停用组织上的启用持有者仍算在三员名额里，解除另一条归属不能拆掉最后一名', async () => {
     const issuedAt = 1_700_400_760_000
     const clock = new MutableClock()
     clock.set({ epochMs: issuedAt })
-    const app = await createApp({ logger: false, clock })
+    if (!temp.url) throw new Error('临时库没有建好')
+    const app = await withDatabaseUrl(temp.url, () => createApp({ logger: false, clock }))
     try {
       await app.listen(0)
       const baseUrl = await app.getUrl()
-      const holder = await temporaryAdmin(app, issuedAt, 'auditadmin')
-      const caller = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const db = app.get(PrismaService)
+      const caller = await temporaryManager(db, issuedAt, ['grant:manage'])
       const session = await adminLogin(app, baseUrl, caller, issuedAt)
       expect(session.status).toBe(200)
-      const disabledOrg = await childOrg(app, `停用仍算${holder.loginName.slice(-6)}`, false)
-      const parkedAgain = await parkOtherPresetHolders(app, 'auditadmin', [holder.id])
-      try {
-        const root = await app.get(PrismaService).organization.findFirstOrThrow({
-          where: { isRoot: true },
-          select: { id: true },
-        })
-        const role = await app.get(PrismaService).role.findUniqueOrThrow({
-          where: { code: 'auditadmin' },
-          select: { id: true },
-        })
-        const rootAffiliation = await rootAffiliationId(app, holder.id)
-        await app.get(PrismaService).roleGrant.deleteMany({ where: { affiliationId: rootAffiliation } })
-        await app.get(PrismaService).organizationAffiliation.delete({ where: { id: rootAffiliation } })
-        await app.get(PrismaService).organizationAffiliation.create({
-          data: {
-            userId: holder.id,
-            organizationId: disabledOrg.id,
-            dataScope: 'org',
-            grants: { create: { roleId: role.id } },
-          },
-        })
-        await app.get(PrismaService).organizationAffiliation.create({
-          data: {
-            userId: holder.id,
-            organizationId: root.id,
-            dataScope: 'all',
-            grants: { create: { roleId: role.id } },
-          },
-        })
-
+      const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
+      for (const code of PRESET_ADMIN_ROLE_CODES) {
+        const seed = await seedAdminUser(db, code)
+        const disabledOrg = await childOrg(app, `停用仍算${seed.loginName.slice(-6)}`, false)
+        await grantPresetRole(app, seed.id, code, disabledOrg.id, 'org')
         const stillLast = await sendJson(
           baseUrl,
           'DELETE',
-          `/api/admin/affiliations/${await rootAffiliationId(app, holder.id)}`,
+          `/api/admin/affiliations/${await rootAffiliationId(app, seed.id)}`,
           session.accessToken,
           null,
         )
-        expect(stillLast.status).toBe(409)
-        const remaining = await grantsOf(app, holder.id)
-        expect(remaining.find((item) => item.organizationId === root.id)?.roles).toContain('auditadmin')
-        expect(remaining.find((item) => item.organizationId === disabledOrg.id)?.roles).toContain('auditadmin')
-      } finally {
-        await parkedAgain()
+        expect(stillLast.status, code).toBe(409)
+        const remaining = await grantsOf(app, seed.id)
+        expect(remaining.find((item) => item.organizationId === root.id)?.roles, code).toContain(code)
+        expect(remaining.find((item) => item.organizationId === disabledOrg.id)?.roles, code).toContain(code)
       }
     } finally {
       clock.set({ epochMs: null })
       await app.close()
     }
-  })
+  }, 120_000)
 })
 
 describe('系统管理员不能授角色', () => {
@@ -1025,50 +1017,30 @@ async function rootAffiliationId(app: INestApplication, userId: string): Promise
   return row.id
 }
 
-async function holdGrantManageWithoutPreset(app: INestApplication, userId: string): Promise<void> {
-  const db = app.get(PrismaService)
-  const grant = await db.roleGrant.findFirstOrThrow({
-    where: { affiliation: { userId }, role: { code: 'secadmin', preset: true } },
-    select: { id: true, affiliationId: true },
-  })
-  const role = await db.role.create({
-    data: {
-      code: `t174m-${randomInt(0, 1_000_000_000)}`,
-      displayName: '临时授权',
-      preset: false,
-      clearance: 'routine',
-      categories: [],
-      enabled: true,
-      permissions: { create: [{ permissionId: 'grant:manage' }, { permissionId: 'admin:enter' }] },
-    },
-    select: { id: true },
-  })
-  await db.roleGrant.create({ data: { affiliationId: grant.affiliationId, roleId: role.id } })
-  await db.roleGrant.delete({ where: { id: grant.id } })
-}
-
-async function parkOtherPresetHolders(
+/** 把真实的预置三员角色授到用户在指定组织（缺省是根组织）上的归属；没有归属就一并建立。 */
+async function grantPresetRole(
   app: INestApplication,
-  code: string,
-  keep: string[],
-): Promise<() => Promise<void>> {
+  userId: string,
+  code: PresetAdminRoleCode,
+  organizationId?: string,
+  dataScope: 'all' | 'org' = 'all',
+): Promise<void> {
   const db = app.get(PrismaService)
-  const parked = await db.user.findMany({
-    where: {
-      enabled: true,
-      id: { notIn: keep },
-      affiliations: { some: { grants: { some: { role: { code, preset: true } } } } },
-    },
+  const organization =
+    organizationId ??
+    (await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })).id
+  const role = await db.role.findUniqueOrThrow({ where: { code }, select: { id: true } })
+  const affiliation = await db.organizationAffiliation.findFirst({
+    where: { userId, organizationId: organization },
     select: { id: true },
   })
-  for (const user of parked) {
-    await db.user.update({ where: { id: user.id }, data: { enabled: false } })
+  if (affiliation) {
+    await db.roleGrant.create({ data: { affiliationId: affiliation.id, roleId: role.id } })
+    return
   }
-  return async () => {
-    for (const user of parked) {
-      await db.user.update({ where: { id: user.id }, data: { enabled: true } })
-    }
-  }
+  await db.organizationAffiliation.create({
+    data: { userId, organizationId: organization, dataScope, grants: { create: { roleId: role.id } } },
+  })
 }
 
 async function grantsOf(
