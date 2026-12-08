@@ -1,47 +1,20 @@
 // 种子进程与临时库。拒绝、改名不碰共享开发库，用完即删。
-import { spawn } from 'node:child_process'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { expect } from 'vitest'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures, openPrisma } from './fixture-ledger.js'
+import { openPrisma, runCommand, withDatabase, type CommandResult } from './fixture-db.js'
 
-export { openPrisma }
-
-const WORKSPACE = '/workspace'
-
-export type CommandResult = { code: number; stdout: string; stderr: string }
-
-export function runCommand(
-  command: string,
-  args: string[],
-  env: NodeJS.ProcessEnv,
-): Promise<CommandResult> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: WORKSPACE, env })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk
-    })
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk
-    })
-    child.on('error', reject)
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }))
-  })
-}
+export { openPrisma, runCommand, type CommandResult }
 
 export function invokeSeed(env: NodeJS.ProcessEnv): Promise<CommandResult> {
-  return runCommand('pnpm', ['--filter', '@ne/api', 'run', 'seed'], env)
+  return runCommand('pnpm', ['run', 'seed'], env)
 }
 
 export function migrateDatabase(url: string): Promise<CommandResult> {
-  return runCommand('pnpm', ['--filter', '@ne/api', 'exec', 'prisma', 'migrate', 'deploy'], {
+  return runCommand('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
     ...process.env,
     DATABASE_URL: url,
   })
@@ -61,15 +34,6 @@ export function seedEnv(
     else env[key] = value
   }
   return env
-}
-
-function withDatabase(base: string, name: string): string {
-  const queryAt = base.indexOf('?')
-  const query = queryAt === -1 ? '' : base.slice(queryAt)
-  const withoutQuery = queryAt === -1 ? base : base.slice(0, queryAt)
-  const slash = withoutQuery.lastIndexOf('/')
-  if (slash < 'postgresql://'.length) throw new Error('DATABASE_URL 缺少库名')
-  return `${withoutQuery.slice(0, slash + 1)}${name}${query}`
 }
 
 export async function createTempDatabase(): Promise<{ url: string; drop: () => Promise<void> }> {
@@ -217,8 +181,6 @@ export async function temporaryManager(
       },
     },
   })
-  fixtures.user(id, loginName)
-  await fixtures.roleByCode(db, `tmgr-${loginName}`)
   return { id, loginName, password: MANAGER_PASSWORD, secret }
 }
 
@@ -258,7 +220,6 @@ export async function temporaryAdmin(
       },
     },
   })
-  fixtures.user(id, loginName)
   return { id, loginName, password: ADMIN_PASSWORD, secret }
 }
 

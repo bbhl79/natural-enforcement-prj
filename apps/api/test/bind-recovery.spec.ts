@@ -9,7 +9,6 @@ import { MutableClock } from '../src/auth/clock.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Bind-Pass1!'
 
@@ -22,8 +21,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
-  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -66,7 +63,7 @@ describe('恢复码代替一次动态口令', () => {
     expect(completed.status).toBe(200)
     const codes = ((await completed.json()) as { recoveryCodes: string[] }).recoveryCodes
     const step = await loginSecond(ctx.baseUrl!, user)
-    const address = fixtures.address(`198.51.100.${randomInt(1, 250)}`)
+    const address = `198.51.100.${randomInt(1, 250)}`
     const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
     const previous = process.env.TRUSTED_PROXIES
     process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
@@ -299,7 +296,7 @@ describe('POST /auth/recovery-codes/regenerate', () => {
     clock.set({ epochMs: issuedAt })
     const app = await createApp({ logger: false, clock, entryMode: 'static-internet' })
     const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
-    const address = fixtures.address(`198.51.100.${randomInt(1, 250)}`)
+    const address = `198.51.100.${randomInt(1, 250)}`
     const previous = process.env.TRUSTED_PROXIES
     process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
     try {
@@ -554,8 +551,6 @@ async function temporaryAdmin(
       },
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t175a-${loginName}`)
   return { id, loginName, password: ADMIN_PASSWORD }
 }
 
@@ -602,8 +597,6 @@ async function temporaryField(
       },
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t175-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 

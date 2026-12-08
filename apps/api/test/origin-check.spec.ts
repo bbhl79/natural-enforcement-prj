@@ -7,7 +7,6 @@ import { Redis } from 'ioredis'
 import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures } from './fixture-ledger.js'
 
 const ALLOWED = 'http://localhost:4173'
 const FOREIGN = 'http://evil.example'
@@ -23,8 +22,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
-  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -32,7 +29,7 @@ describe('安全反例 13：外来源被拒', () => {
   it('POST /auth/login 带了不在合法源里的 Origin，返回 403，不增加登录失败计数，也不记入地址退避', async () => {
     const user = await temporaryUser(ctx.app!)
     const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
-    const address = fixtures.address('198.51.100.162')
+    const address = '198.51.100.162'
     const previous = process.env.TRUSTED_PROXIES
     process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
     try {
@@ -288,8 +285,6 @@ async function temporaryUser(
       },
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t162-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 

@@ -20,7 +20,6 @@ import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures, forgetTotpSteps } from './fixture-ledger.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
@@ -45,11 +44,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
-  await fixtures.cleanup()
-  // 种子系统管理员不删，但这里用过的远期动态口令时间步不会再用。
-  const seedLogin = process.env.NE_SEED_SYSADMIN_LOGIN
-  if (seedLogin) await forgetTotpSteps(seedLogin)
   await ctx.app?.close()
 })
 
@@ -494,7 +488,6 @@ async function temporaryAdmin(
       },
     },
   })
-  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -537,8 +530,6 @@ async function temporaryBusiness(
       },
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t158-${loginName}`)
   return { loginName, password: TEMP_PASSWORD }
 }
 

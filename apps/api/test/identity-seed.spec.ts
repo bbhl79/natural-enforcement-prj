@@ -9,7 +9,6 @@ import {
   seedEnv,
   wipeSeedUsers,
 } from './seed-harness.js'
-import { fixtures } from './fixture-ledger.js'
 
 const TOTP_KEY = 'ab'.repeat(32)
 const POINT_NAMES = [
@@ -66,11 +65,6 @@ function decodePhc(value: string): Buffer {
   const pad = value.length % 4 === 0 ? '' : '='.repeat(4 - (value.length % 4))
   return Buffer.from(value + pad, 'base64')
 }
-
-// 本文件的数据都造在临时库里，开发库里没有可删的夹具；账本空时 cleanup 直接返回。
-afterAll(async () => {
-  await fixtures.cleanup()
-})
 
 describe('身份种子', () => {
   const ctx: { url?: string; drop?: () => Promise<void> } = {}

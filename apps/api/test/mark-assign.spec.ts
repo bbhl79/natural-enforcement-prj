@@ -15,7 +15,6 @@ import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures } from './fixture-ledger.js'
 
 const audit = new CountingAuditFailure(0)
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
@@ -50,8 +49,6 @@ afterAll(async () => {
       .catch(() => undefined)
     await db.$executeRaw`DELETE FROM "EnforcementPoint" WHERE starts_with(name, ${PREFIX})`.catch(() => undefined)
   }
-  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
-  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -113,8 +110,6 @@ async function caller(spec: CallerSpec = {}): Promise<Caller> {
   })
   const affiliation = user.affiliations[0]
   if (!affiliation) throw new Error('临时用户没有归属')
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t177-${loginName}`)
   const login = await fetch(`${ctx.baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -268,7 +263,6 @@ describe('改点位标记', () => {
       data: { displayName: `${PREFIX}paused`, parentId: holder.orgId, enabled: false },
       select: { id: true },
     })
-    fixtures.organization(paused.id)
     const created = await db.$queryRaw<{ id: number }[]>`
       INSERT INTO "EnforcementPoint"
         ("name", "location", "organizationId", "createdById", "clearance", "categories")
@@ -341,7 +335,6 @@ describe('改点位标记', () => {
       data: { displayName: `${PREFIX}other`, parentId: holder.orgId, enabled: true },
       select: { id: true },
     })
-    fixtures.organization(other.id)
     const narrow = await caller({
       organizationId: other.id,
       dataScope: 'org',
@@ -425,7 +418,6 @@ describe('改证据标记', () => {
       data: { displayName: `${PREFIX}evidence-paused`, parentId: holder.orgId, enabled: false },
       select: { id: true },
     })
-    fixtures.organization(paused.id)
     await db.evidenceRecord.update({ where: { id }, data: { organizationId: paused.id } })
     const readable = await fetch(`${ctx.baseUrl}/evidence/${id}`, {
       headers: { authorization: `Bearer ${holder.token}` },

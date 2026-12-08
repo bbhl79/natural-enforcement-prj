@@ -6,22 +6,16 @@
 // 顶掉步骤凭证、撞上同一时间步的动态口令，结果是随机的 401。
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
 import { MutableClock } from '../src/auth/clock.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures } from './fixture-ledger.js'
 import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 
 const FIELD_PASSWORD = 'Field-Pass1!'
-
-// 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
-afterAll(async () => {
-  await fixtures.cleanup()
-})
 
 describe('源码不写死种子号码或保留登录名', () => {
   it('没有四枚种子手机号，也没有登录名 field', () => {
@@ -233,8 +227,6 @@ async function temporaryPerson(
         : {}),
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t180-${loginName.slice(-8)}`)
   return { id, loginName, displayName }
 }
 
@@ -246,18 +238,16 @@ async function temporaryOrganization(
   const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
   if (!root) throw new Error('根组织不存在')
   const displayName = `t180-org-${nowMs}-${randomInt(0, 1_000_000_000)}`
-  const organization = await db.organization.create({
+  return db.organization.create({
     data: { displayName, parentId: root.id, enabled: true, isRoot: false },
     select: { id: true, displayName: true },
   })
-  fixtures.organization(organization.id)
-  return organization
 }
 
 async function temporaryRole(app: INestApplication): Promise<{ id: string; code: string; displayName: string }> {
   const code = `t180r${randomInt(0, 1_000_000_000).toString(36)}`
   const displayName = `临时角色${code}`
-  const role = await app.get(PrismaService).role.create({
+  return app.get(PrismaService).role.create({
     data: {
       code,
       displayName,
@@ -269,6 +259,4 @@ async function temporaryRole(app: INestApplication): Promise<{ id: string; code:
     },
     select: { id: true, code: true, displayName: true },
   })
-  fixtures.role(role.id)
-  return role
 }

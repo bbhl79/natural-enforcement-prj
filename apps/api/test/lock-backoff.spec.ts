@@ -15,7 +15,6 @@ import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
-import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Passw0rd!'
 const LOCK_MS = 15 * 60 * 1000
@@ -29,8 +28,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
-  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -45,7 +42,7 @@ describe('登录失败对外同一句', () => {
       const baseUrl = await app.getUrl()
       const user = await temporaryUser(app, { mustChangePassword: false })
       const wrong = await postLogin(baseUrl, user.loginName, 'wrong-password')
-      const unknownLogin = fixtures.loginName(`139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`)
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
       const unknown = await postLogin(baseUrl, unknownLogin, user.password)
       for (let attempt = 0; attempt < 4; attempt += 1) {
         expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
@@ -114,8 +111,8 @@ describe('失败计数要等全部分鉴别通过才清零', () => {
 })
 
 describe('同一地址的鉴别退避', () => {
-  const client = fixtures.address('198.51.100.61')
-  const elsewhere = fixtures.address('198.51.100.62')
+  const client = '198.51.100.61'
+  const elsewhere = '198.51.100.62'
 
   it('越过 60 次的那一次返回 429，不锁被点名的用户，也不增加该用户的失败计数', async () => {
     const previous = process.env.TRUSTED_PROXIES
@@ -134,7 +131,7 @@ describe('同一地址的鉴别退避', () => {
       }
       expect(await failureCount(redis, user.loginName)).toBe(4)
 
-      const unknownLogin = fixtures.loginName(`139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`)
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
       for (let attempt = 0; attempt < 59; attempt += 1) {
         const failed = await postLogin(baseUrl, unknownLogin, user.password, client)
         expect(failed.status).toBe(401)
@@ -181,7 +178,7 @@ describe('同一地址的鉴别退避', () => {
       const prefix = process.env.AUTH_REDIS_PREFIX
       if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
       // 地址窗口按 IP 存在共享 Redis 里。固定地址会和并行文件写进同一份名单。
-      const address = fixtures.address(`198.51.100.${randomInt(64, 250)}`)
+      const address = `198.51.100.${randomInt(64, 250)}`
       await redis.del(`${prefix}:auth:address-failures:${address}`, `${prefix}:auth:address-backoff:${address}`)
       const user = await temporaryBoundUser(app)
       const session = await loginAt(baseUrl, user, address)
@@ -189,7 +186,7 @@ describe('同一地址的鉴别退避', () => {
       expect(session.step).toBe('secondFactor')
 
       expect((await postLogin(baseUrl, user.loginName, 'wrong-password', address)).status).toBe(401)
-      const unknownLogin = fixtures.loginName(`139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`)
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
       expect((await postLogin(baseUrl, unknownLogin, user.password, address)).status).toBe(401)
       const badTotp = await fetch(`${baseUrl}/auth/login/second-factor`, {
         method: 'POST',
@@ -459,8 +456,6 @@ async function temporaryUser(
       },
     },
   })
-  fixtures.user(id)
-  await fixtures.roleByCode(db, `t161-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 
