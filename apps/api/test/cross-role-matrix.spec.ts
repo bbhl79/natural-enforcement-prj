@@ -10,13 +10,12 @@ import { describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
 import { MutableClock } from '../src/auth/clock.js'
-import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 
 const FIELD_PASSWORD = 'Field-Pass1!'
-const ADMIN_PASSWORD = 'Temp-Admin-Pass1!'
 
 describe('源码不写死种子号码或保留登录名', () => {
   it('没有四枚种子手机号，也没有登录名 field', () => {
@@ -36,8 +35,8 @@ describe('系统管理员不能完成授角色、解绑、提前解锁和查询�
       await app.listen(0)
       const baseUrl = await app.getUrl()
       const issuedAt = clock.now()
-      const admin = await temporaryAdmin(app, issuedAt, 'sysadmin')
-      const session = await adminLogin(baseUrl, admin, issuedAt)
+      const admin = await temporaryAdmin(app.get(PrismaService), issuedAt, 'sysadmin')
+      const session = await temporaryAdminLogin(baseUrl, admin, issuedAt)
       const target = await temporaryPerson(app, issuedAt, { locked: true, bound: true })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -85,8 +84,8 @@ describe('审计管理员不能改用户、组织或角色', () => {
       await app.listen(0)
       const baseUrl = await app.getUrl()
       const issuedAt = clock.now()
-      const admin = await temporaryAdmin(app, issuedAt, 'auditadmin')
-      const session = await adminLogin(baseUrl, admin, issuedAt)
+      const admin = await temporaryAdmin(app.get(PrismaService), issuedAt, 'auditadmin')
+      const session = await temporaryAdminLogin(baseUrl, admin, issuedAt)
       const target = await temporaryPerson(app, issuedAt, { locked: false, bound: false })
       const organization = await temporaryOrganization(app, issuedAt)
       const role = await temporaryRole(app)
@@ -119,77 +118,6 @@ describe('审计管理员不能改用户、组织或角色', () => {
     }
   })
 })
-
-type AdminRoleCode = 'sysadmin' | 'auditadmin'
-
-/**
- * 持有真实预置三员角色的临时用户。角色行是库里那三行，权限点与种子用户拿到的完全相同。
- */
-async function temporaryAdmin(
-  app: INestApplication,
-  nowMs: number,
-  roleCode: AdminRoleCode,
-): Promise<{ id: string; loginName: string; password: string; secret: Uint8Array }> {
-  const db = app.get(PrismaService)
-  const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
-  if (!root) throw new Error('根组织不存在')
-  const role = await db.role.findUnique({ where: { code: roleCode }, select: { id: true } })
-  if (!role) throw new Error(`${roleCode} 角色不存在`)
-  const raw = process.env.TOTP_ENCRYPTION_KEY
-  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
-  const id = randomUUID()
-  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
-  const secret = new TextEncoder().encode(`secret-${loginName}`)
-  await db.user.create({
-    data: {
-      id,
-      loginName,
-      displayName: `临时${loginName}`,
-      enabled: true,
-      passwordHash: await createPasswordHasher().hash(ADMIN_PASSWORD),
-      mustChangePassword: false,
-      passwordChangedAt: new Date(nowMs),
-      passwordMeetsAdminTier: true,
-      totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), id),
-      affiliations: {
-        create: {
-          organizationId: root.id,
-          dataScope: 'all',
-          grants: { create: { roleId: role.id } },
-        },
-      },
-    },
-  })
-  return { id, loginName, password: ADMIN_PASSWORD, secret }
-}
-
-/** 口令加当前时间步的动态口令，建立管理会话。不开免问窗口。 */
-async function adminLogin(
-  baseUrl: string,
-  user: { loginName: string; password: string; secret: Uint8Array },
-  nowMs: number,
-): Promise<{ accessToken: string; loginName: string }> {
-  const login = await fetch(`${baseUrl}/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
-  })
-  expect(login.status).toBe(200)
-  const step = (await login.json()) as { stepToken?: string; step?: string }
-  expect(step.step).toBe('secondFactor')
-  const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      stepToken: step.stepToken,
-      totp: totpCode(user.secret, totpStep(nowMs)),
-    }),
-  })
-  expect(submitted.status).toBe(200)
-  const body = (await submitted.json()) as { accessToken?: string }
-  expect(body.accessToken).toBeTruthy()
-  return { accessToken: body.accessToken ?? '', loginName: user.loginName }
-}
 
 function send(
   baseUrl: string,

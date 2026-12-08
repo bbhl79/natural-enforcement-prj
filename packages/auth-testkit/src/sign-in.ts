@@ -89,11 +89,36 @@ interface StoredSession {
 
 const STEP_MS = 30_000
 
+/** 访问令牌离到期不足一分钟就算过期：再复用下去，调用方拿到手时它已经过期。 */
+const REUSE_MARGIN_MS = 60_000
+
+/**
+ * 缓存里的访问令牌还能不能用。只看 `exp`，不验签：复用前不向服务端发请求。
+ * 读不出 `exp` 的令牌（不是 JWT，或测试里的假令牌）按未过期处理。
+ */
+function reusable(token: string, now: number): boolean {
+  const expiresAt = readExpiry(token)
+  return expiresAt === null || expiresAt - now > REUSE_MARGIN_MS
+}
+
+function readExpiry(token: string): number | null {
+  const payload = token.split('.')[1]
+  if (!payload) return null
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (parsed === null || typeof parsed !== 'object') return null
+    const exp = (parsed as { exp?: unknown }).exp
+    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
 export async function signInField(options: SignInOptions): Promise<SeedSession> {
   const loginName = readSeed('NE_SEED_FIELD_LOGIN')
   const password = readSeed('NE_SEED_FIELD_PASSWORD')
   return useSession(options, loginName, 'business', async (current) => {
-    if (current) return current
+    if (current && reusable(current.accessToken, options.clock.now())) return current
     const response = await options.fetch(endpoint(options.baseUrl, '/auth/login'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -124,7 +149,7 @@ export async function signInAdmin(
   const password = readSeed(env.password)
   const secret = decodeBase32(readSeed(env.totp))
   return useSession(options, loginName, 'admin', async (current) => {
-    let stored = current
+    let stored = current && reusable(current.accessToken, options.clock.now()) ? current : null
     if (!stored) {
       const submitted = await submitTotp(secret, options, [])
       const loginResponse = await options.fetch(endpoint(options.baseUrl, '/auth/login'), {

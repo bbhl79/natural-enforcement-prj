@@ -3,11 +3,11 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { EnforcementPointDtoSchema, NearbyResultSchema } from '@ne/contracts'
-import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 const runId = randomUUID().slice(0, 8)
@@ -87,40 +87,6 @@ async function caller(
   const body = (await login.json()) as { accessToken?: string }
   expect(typeof body.accessToken).toBe('string')
   return { id, loginName, scopeId: affiliation.id, orgId: affiliation.organizationId, token: body.accessToken! }
-}
-
-async function adminAccessToken(
-  baseUrl: string,
-  clock: { now(): number; advance(ms: number): void },
-): Promise<string> {
-  const loginName = process.env.NE_SEED_SYSADMIN_LOGIN
-  const password = process.env.NE_SEED_SYSADMIN_PASSWORD
-  const secret = process.env.NE_SEED_SYSADMIN_TOTP
-  if (!loginName || !password || !secret) throw new Error('缺少种子系统管理员登录环境变量')
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const login = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName, password, portal: 'admin' }),
-    })
-    expect(login.status).toBe(200)
-    const step = (await login.json()) as { stepToken?: string }
-    const second = await fetch(`${baseUrl}/auth/login/second-factor`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        stepToken: step.stepToken,
-        totp: totpCode(Buffer.from(secret, 'utf8'), totpStep(clock.now())),
-      }),
-    })
-    if (second.status === 200) {
-      const body = (await second.json()) as { accessToken?: string }
-      expect(typeof body.accessToken).toBe('string')
-      return body.accessToken!
-    }
-    clock.advance(30_000)
-  }
-  throw new Error('管理会话没有建立')
 }
 
 describe('创建点位记下当前用户', () => {
@@ -254,8 +220,9 @@ describe('调用者自己的作用域', () => {
     expect(scope?.scopeKind).toBe('orgAffiliation')
     expect(scope?.dataScope).toBe('all')
     expect(scope?.orgs.some((org) => org.displayName === '广州市规划和自然资源局')).toBe(true)
-    expect(scope?.roles.map((role) => role.permissions)).toEqual([
-      ['business:enter', 'point:create', 'point:read', 'evidence:create', 'evidence:read'],
+    // 规格只要求权限点按角色分开，没有规定顺序；接口按库里的行序返回，这里不比顺序。
+    expect(scope?.roles.map((role) => [...role.permissions].sort())).toEqual([
+      ['business:enter', 'evidence:create', 'evidence:read', 'point:create', 'point:read'],
     ])
     const db = ctx.app!.get(PrismaService)
     const user = await db.user.findUnique({
@@ -429,7 +396,9 @@ describe('点位路由不接受别的凭证', () => {
     try {
       await clocked.listen(0)
       const adminBase = await clocked.getUrl()
-      const adminSession = await adminAccessToken(adminBase, clock)
+      // 不用种子三员：多个文件同时用同一个种子账号登录会互相顶掉步骤凭证、撞上同一时间步的动态口令。
+      const admin = await temporaryAdmin(clocked.get(PrismaService), clock.now(), 'sysadmin')
+      const adminSession = (await temporaryAdminLogin(adminBase, admin, clock.now())).accessToken
       const asAdmin = await fetch(`${adminBase}/enforcement-points/1`, {
         headers: { authorization: `Bearer ${adminSession}` },
       })

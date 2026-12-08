@@ -1,8 +1,10 @@
 // 种子进程与临时库。拒绝、改名不碰共享开发库，用完即删。
 import { spawn } from 'node:child_process'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { expect } from 'vitest'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../src/generated/client/client.js'
+import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
@@ -164,7 +166,6 @@ export async function seedAdminUser(
 }
 
 const MANAGER_PASSWORD = 'Temp-Manager-Pass1!'
-
 /**
  * 只持有自定义角色的临时管理员，权限点由调用方给，不持有任何预置角色。
  * 三员名额按预置角色全库计数，操作者自己不能算进被保护的名额里。
@@ -220,4 +221,71 @@ export async function temporaryManager(
     },
   })
   return { id, loginName, password: MANAGER_PASSWORD, secret }
+}
+
+const ADMIN_PASSWORD = 'Temp-Admin-Pass1!'
+
+/** 持有真实预置三员角色的临时用户。角色行是库里那三行，权限点与种子用户拿到的完全相同。 */
+export async function temporaryAdmin(
+  db: PrismaService,
+  nowMs: number,
+  roleCode: PresetAdminRoleCode,
+): Promise<{ id: string; loginName: string; password: string; secret: Uint8Array }> {
+  const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
+  const role = await db.role.findUnique({ where: { code: roleCode }, select: { id: true } })
+  if (!role) throw new Error(`${roleCode} 角色不存在`)
+  const raw = process.env.TOTP_ENCRYPTION_KEY
+  if (!raw) throw new Error('缺少 TOTP_ENCRYPTION_KEY')
+  const id = randomUUID()
+  const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const secret = new TextEncoder().encode(`secret-${loginName}`)
+  await db.user.create({
+    data: {
+      id,
+      loginName,
+      displayName: `临时${loginName}`,
+      enabled: true,
+      passwordHash: await createPasswordHasher().hash(ADMIN_PASSWORD),
+      mustChangePassword: false,
+      passwordChangedAt: new Date(nowMs),
+      passwordMeetsAdminTier: true,
+      totpSecret: createTotpSecretCipher(Buffer.from(raw, 'hex')).encrypt(Buffer.from(secret), id),
+      affiliations: {
+        create: {
+          organizationId: root.id,
+          dataScope: 'all',
+          grants: { create: { roleId: role.id } },
+        },
+      },
+    },
+  })
+  return { id, loginName, password: ADMIN_PASSWORD, secret }
+}
+
+/** 口令加当前时间步的动态口令，建立管理会话。不开免问窗口。 */
+export async function temporaryAdminLogin(
+  baseUrl: string,
+  user: { loginName: string; password: string; secret: Uint8Array },
+  nowMs: number,
+): Promise<{ accessToken: string; loginName: string }> {
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'admin' }),
+  })
+  expect(login.status).toBe(200)
+  const step = (await login.json()) as { stepToken?: string; step?: string }
+  expect(step.step).toBe('secondFactor')
+  const submitted = await fetch(`${baseUrl}/auth/login/second-factor`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      stepToken: step.stepToken,
+      totp: totpCode(user.secret, totpStep(nowMs)),
+    }),
+  })
+  expect(submitted.status).toBe(200)
+  const body = (await submitted.json()) as { accessToken?: string }
+  expect(body.accessToken).toBeTruthy()
+  return { accessToken: body.accessToken ?? '', loginName: user.loginName }
 }

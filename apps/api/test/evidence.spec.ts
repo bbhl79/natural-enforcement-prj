@@ -20,13 +20,13 @@ import {
   ValidationErrorSchema,
   type EvidenceRecordDto,
 } from '@ne/contracts'
-import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { fieldScope, type FieldScope } from './field-session.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../src/queue/evidence-queue.constants.js'
 import { StorageService } from '../src/storage/storage.service.js'
 import { WorkerModule } from '../src/worker/worker.module.js'
@@ -145,40 +145,6 @@ function sha256(bytes: Uint8Array): string {
 }
 
 const TEMP_PASSWORD = 'Temp-Passw0rd!'
-
-async function adminAccessToken(
-  baseUrl: string,
-  clock: { now(): number; advance(ms: number): void },
-): Promise<string> {
-  const loginName = process.env.NE_SEED_SYSADMIN_LOGIN
-  const password = process.env.NE_SEED_SYSADMIN_PASSWORD
-  const secret = process.env.NE_SEED_SYSADMIN_TOTP
-  if (!loginName || !password || !secret) throw new Error('缺少种子系统管理员登录环境变量')
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const login = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName, password, portal: 'admin' }),
-    })
-    expect(login.status).toBe(200)
-    const step = (await login.json()) as { stepToken?: string }
-    const second = await fetch(`${baseUrl}/auth/login/second-factor`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        stepToken: step.stepToken,
-        totp: totpCode(Buffer.from(secret, 'utf8'), totpStep(clock.now())),
-      }),
-    })
-    if (second.status === 200) {
-      const body = (await second.json()) as { accessToken?: string }
-      expect(typeof body.accessToken).toBe('string')
-      return body.accessToken!
-    }
-    clock.advance(30_000)
-  }
-  throw new Error('管理会话没有建立')
-}
 
 async function caller(spec: {
   dataScope?: 'all' | 'subtree' | 'org' | 'self'
@@ -691,7 +657,9 @@ describe('真实证据路由不接受别的凭证', () => {
     try {
       await clocked.listen(0)
       const adminBase = await clocked.getUrl()
-      const adminSession = await adminAccessToken(adminBase, clock)
+      // 不用种子三员：多个文件同时用同一个种子账号登录会互相顶掉步骤凭证、撞上同一时间步的动态口令。
+      const admin = await temporaryAdmin(clocked.get(PrismaService), clock.now(), 'sysadmin')
+      const adminSession = (await temporaryAdminLogin(adminBase, admin, clock.now())).accessToken
       const asAdmin = await fetch(`${adminBase}${EVIDENCE_ROUTES.base}/missing`, {
         headers: { authorization: `Bearer ${adminSession}` },
       })

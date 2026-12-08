@@ -33,6 +33,12 @@ function fieldOptions(fetch: AuthFetch) {
   }
 }
 
+/** 形状与真实访问令牌一致：HS256 头，`exp` 以秒计。签名不参与复用判断。 */
+function accessToken(label: string, expiresAtMs: number): string {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: label, exp: Math.floor(expiresAtMs / 1000) })}.sig`
+}
+
 describe('登录帮手读取种子变量', () => {
   it('一线帮手缺少登录名时明确失败，且不回退到 field', async () => {
     delete process.env[FIELD_LOGIN]
@@ -216,6 +222,87 @@ describe('共享种子会话', () => {
       expect(second).toEqual(first)
       expect(dir.startsWith(tmpdir())).toBe(true)
       expect((await readdir(dir)).some((name) => name.endsWith('.json'))).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('访问令牌快到期或已过期时重新登录，并换掉缓存里的会话', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ne-auth-'))
+    process.env[FIELD_LOGIN] = `person-${Date.now().toString(36)}`
+    process.env[FIELD_PASSWORD] = `pw-${Math.random().toString(36).slice(2)}`
+    const issuedAt = 1_700_000_000_000
+    let now = issuedAt
+    let logins = 0
+    const fetchImpl: AuthFetch = async () => {
+      logins += 1
+      return new Response(JSON.stringify({ accessToken: accessToken(`access-${logins}`, now + 5 * 60 * 1000) }), {
+        status: 200,
+        headers: { 'set-cookie': `ne_refresh=refresh-${logins}; Path=/auth; HttpOnly` },
+      })
+    }
+    try {
+      const options = { ...fieldOptions(fetchImpl), sessionDir: dir, database: 'db-expiry', clock: { now: () => now } }
+      const first = await signInField(options)
+      now = issuedAt + 3 * 60 * 1000
+      const reused = await signInField(options)
+      expect(logins).toBe(1)
+      expect(reused).toEqual(first)
+      // 离到期只剩 30 秒：再复用下去，调用方拿到令牌时它已经过期。
+      now = issuedAt + 4 * 60 * 1000 + 30_000
+      const renewed = await signInField(options)
+      expect(logins).toBe(2)
+      expect(renewed.accessToken).not.toBe(first.accessToken)
+      expect(renewed.refreshToken).toBe('refresh-2')
+      // 新令牌还有五分钟，原来的到期时刻之后照常复用。
+      now = issuedAt + 5 * 60 * 1000
+      const afterExpiry = await signInField(options)
+      expect(logins).toBe(2)
+      expect(afterExpiry).toEqual(renewed)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('三员会话的访问令牌过期后也重新登录', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ne-auth-'))
+    const issuedAt = 1_111_111_111_000
+    let now = issuedAt
+    process.env.NE_SEED_SYSADMIN_LOGIN = `person-${Date.now().toString(36)}`
+    process.env.NE_SEED_SYSADMIN_PASSWORD = `pw-${Math.random().toString(36).slice(2)}`
+    process.env.NE_SEED_SYSADMIN_TOTP = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+    const urls: string[] = []
+    const fetchImpl: AuthFetch = async (input) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.endsWith('/auth/login')) {
+        return new Response(JSON.stringify({ stepToken: 'step-1', step: 'secondFactor' }), { status: 200 })
+      }
+      if (url.endsWith('/auth/login/second-factor')) {
+        return new Response(JSON.stringify({ accessToken: accessToken('access-admin', now + 5 * 60 * 1000) }), {
+          status: 200,
+          headers: { 'set-cookie': 'ne_refresh=refresh-admin; Path=/auth; HttpOnly' },
+        })
+      }
+      throw new Error(`意外的请求 ${url}`)
+    }
+    try {
+      const options = {
+        ...fieldOptions(fetchImpl),
+        sessionDir: dir,
+        database: 'db-admin-expiry',
+        clock: { now: () => now },
+      }
+      const first = await signInAdmin('sysadmin', options)
+      now = issuedAt + 5 * 60 * 1000
+      const renewed = await signInAdmin('sysadmin', options)
+      expect(urls).toEqual([
+        'http://api.test/auth/login',
+        'http://api.test/auth/login/second-factor',
+        'http://api.test/auth/login',
+        'http://api.test/auth/login/second-factor',
+      ])
+      expect(renewed.accessToken).not.toBe(first.accessToken)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
