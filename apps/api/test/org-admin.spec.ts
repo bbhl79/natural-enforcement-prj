@@ -10,6 +10,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 
@@ -22,6 +23,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -117,9 +120,11 @@ describe('改显示名', () => {
       const created = await createOrg(baseUrl, session.accessToken, root.id, kept)
       expect(created.status).toBe(201)
       const node = (await created.json()) as OrgNode
+      fixtures.organization(node.id)
       const sibling = await createOrg(baseUrl, session.accessToken, root.id, taken)
       expect(sibling.status).toBe(201)
       const paused = (await sibling.json()) as OrgNode
+      fixtures.organization(paused.id)
       await app.get(PrismaService).organization.update({ where: { id: paused.id }, data: { enabled: false } })
 
       const renamed = await renameOrg(baseUrl, session.accessToken, node.id, `t171-renamed-${user.loginName}`)
@@ -154,6 +159,7 @@ describe('停用整枝', () => {
       const created = await createOrg(baseUrl, session.accessToken, root.id, `t171-open-${user.loginName}`)
       expect(created.status).toBe(201)
       const node = (await created.json()) as OrgNode
+      fixtures.organization(node.id)
       const denied = await postOrg(baseUrl, session.accessToken, `${node.id}/disable`)
       expect(denied.status).toBe(403)
       expect(await denied.json()).toMatchObject({ statusCode: 403, code: 'STEP_UP_REQUIRED' })
@@ -492,6 +498,7 @@ describe('权限与停用期间的授予', () => {
       const second = await createOrg(baseUrl, session.accessToken, other.id, shared)
       expect(second.status).toBe(201)
       const node = (await second.json()) as OrgNode
+      fixtures.organization(node.id)
       expect(node.displayName).toBe(shared)
       expect(node.parentId).toBe(other.id)
       expect(node.id).not.toBe(first.id)
@@ -522,6 +529,7 @@ describe('建立组织', () => {
       })
       expect(created.status).toBe(201)
       const node = (await created.json()) as OrgNode
+      fixtures.organization(node.id)
       expect(node).toEqual({
         id: node.id,
         displayName,
@@ -556,6 +564,7 @@ describe('建立组织', () => {
       const created = await createOrg(baseUrl, session.accessToken, root.id, displayName)
       expect(created.status).toBe(201)
       const paused = (await created.json()) as OrgNode
+      fixtures.organization(paused.id)
       await app.get(PrismaService).organization.update({
         where: { id: paused.id },
         data: { enabled: false },
@@ -586,7 +595,9 @@ async function createdOrg(
 ): Promise<OrgNode> {
   const response = await createOrg(baseUrl, accessToken, parentId, displayName)
   if (response.status !== 201) throw new Error(`建立组织失败：${response.status}`)
-  return (await response.json()) as OrgNode
+  const node = (await response.json()) as OrgNode
+  fixtures.organization(node.id)
+  return node
 }
 
 async function openWindow(baseUrl: string, accessToken: string, secret: Uint8Array, nowMs: number): Promise<void> {
@@ -685,6 +696,7 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -727,6 +739,8 @@ async function affiliatedMember(
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t171g-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 
@@ -768,6 +782,8 @@ async function temporaryBusiness(app: INestApplication): Promise<{ loginName: st
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t171b-${loginName}`)
   return { loginName, password: TEMP_PASSWORD }
 }
 

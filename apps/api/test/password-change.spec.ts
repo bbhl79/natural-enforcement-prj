@@ -12,6 +12,7 @@ import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { FIELD_ROTATION_DAYS } from '../src/identity/password-policy.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 import { endSessionsForPasswordReset } from '../src/auth/password-reset.js'
+import { fixtures } from './fixture-ledger.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 const TEMP_PASSWORD = 'Temp-Passw0rd!'
@@ -24,6 +25,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -498,6 +501,8 @@ async function temporaryUser(
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t160-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 
@@ -545,6 +550,8 @@ async function temporaryBoundUser(
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t160b-${loginName}`)
   return { loginName, password: TEMP_PASSWORD, secret }
 }
 

@@ -1,7 +1,7 @@
 // 审计查询与导出（#170，规格 §17、§20、§22）。
 // 查询走真实路由。断言按本测试的前缀和时间窗过滤，不清理共享审计表。
 import { randomInt, randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { Redis } from 'ioredis'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
@@ -12,8 +12,14 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
+
+// 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+afterAll(async () => {
+  await fixtures.cleanup()
+})
 
 describe('审计管理员查询审计记录', () => {
   it('按时间窗、操作者、目标、事件类型和是否成功返回一页，并写下这次查询', async () => {
@@ -716,5 +722,6 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }

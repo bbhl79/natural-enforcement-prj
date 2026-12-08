@@ -11,6 +11,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 
@@ -23,6 +24,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -44,6 +47,7 @@ describe('建立自定义角色', () => {
       categories: ['clue'],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const body = (await created.json()) as {
       code?: string
       displayName?: string
@@ -97,6 +101,7 @@ describe('建立自定义角色', () => {
       categories: [],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const before = await created.json()
 
     const rejected = await postJson(baseUrl, '/api/admin/roles', session.accessToken, {
@@ -177,6 +182,7 @@ describe('改自定义角色要免问窗口', () => {
         categories: [],
       })
       expect(created.status).toBe(201)
+      await fixtures.roleByCode(app.get(PrismaService), code)
       const before = await created.json()
 
       auditFailure.arm(1)
@@ -222,6 +228,7 @@ describe('改自定义角色要免问窗口', () => {
         categories: [],
       })
       expect(created.status).toBe(201)
+      await fixtures.roleByCode(app.get(PrismaService), code)
       const before = await created.json()
       await app.get(PrismaService).session.update({
         where: { id: session.sessionId },
@@ -266,6 +273,7 @@ describe('停用与重新启用', () => {
       categories: [],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const holder = await temporaryAdmin(app, nowMs, 'secadmin')
     const db = app.get(PrismaService)
     const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
@@ -273,6 +281,7 @@ describe('停用与重新启用', () => {
       data: { displayName: `停用组织${code}`, parentId: root.id, enabled: false },
       select: { id: true, displayName: true },
     })
+    fixtures.organization(stopped.id)
     const role = await db.role.findUniqueOrThrow({ where: { code }, select: { id: true } })
     const affiliation = await db.organizationAffiliation.create({
       data: {
@@ -331,6 +340,7 @@ describe('停用与重新启用', () => {
       categories: [],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const closed = await postJson(baseUrl, `/api/admin/roles/${code}/disable`, session.accessToken, {})
     expect(closed.status).toBe(403)
     const error = (await closed.json()) as { code?: string }
@@ -360,6 +370,7 @@ describe('拿掉最后的进入权限才结束会话', () => {
       categories: [],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const holder = await businessHolder(app, code)
     const first = await businessLogin(baseUrl, holder)
     const second = await businessLogin(baseUrl, holder)
@@ -424,6 +435,7 @@ describe('审计管理员不能改角色', () => {
       categories: [],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     const before = await created.json()
     const auditor = await temporaryAdmin(app, nowMs, 'auditadmin')
     const auditSession = await adminLogin(app, baseUrl, auditor, nowMs)
@@ -488,6 +500,7 @@ describe('安全管理员的授予范围', () => {
       categories: ['clue'],
     })
     expect(created.status).toBe(201)
+    await fixtures.roleByCode(app.get(PrismaService), code)
     expect(await created.json()).toEqual({
       code,
       displayName: '更高许可',
@@ -565,6 +578,7 @@ async function businessHolder(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 
@@ -655,5 +669,6 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }

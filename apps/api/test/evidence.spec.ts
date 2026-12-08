@@ -26,6 +26,7 @@ import { fieldScope, type FieldScope } from './field-session.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../src/queue/evidence-queue.constants.js'
 import { StorageService } from '../src/storage/storage.service.js'
@@ -71,6 +72,8 @@ afterAll(async () => {
   if (repo) await repo.deleteManyByIds([...recordIds]).catch(() => undefined)
   const points = ctx.app?.get(EnforcementPointRepo)
   if (points) await points.deleteByNamePrefix(PREFIX).catch(() => undefined)
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.worker?.close()
   await ctx.app?.close()
 })
@@ -192,6 +195,8 @@ async function caller(spec: {
   })
   const affiliation = user.affiliations[0]
   if (!affiliation) throw new Error('临时用户没有归属')
+  fixtures.user(user.id)
+  await fixtures.roleByCode(db, `t164-${loginName}`)
   const login = await fetch(`${ctx.baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -429,6 +434,7 @@ describe('把证据挂到另一组织的点位', () => {
       data: { displayName: `${PREFIX}other`, parentId: home.orgId, enabled: true },
       select: { id: true },
     })
+    fixtures.organization(other.id)
     const point = await fetch(`${ctx.baseUrl}/enforcement-points`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${home.token}` },

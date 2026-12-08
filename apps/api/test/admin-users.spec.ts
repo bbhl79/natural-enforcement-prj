@@ -11,6 +11,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 import {
   PRESET_ADMIN_ROLE_CODES,
   createSeededTempDatabase,
@@ -30,6 +31,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -49,9 +52,10 @@ describe('建立用户时校验登录名', () => {
       const actor = await temporaryAdmin(local, issuedAt, 'sysadmin')
       const session = await adminLogin(local, url, actor, issuedAt)
       const taken = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+      const takenId = randomUUID()
       await db.user.create({
         data: {
-          id: randomUUID(),
+          id: takenId,
           loginName: taken,
           displayName: '已停用占名',
           enabled: false,
@@ -60,6 +64,7 @@ describe('建立用户时校验登录名', () => {
           passwordChangedAt: new Date(issuedAt),
         },
       })
+      fixtures.user(takenId)
       const fresh = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
       const watched = ['zhangsan', 'ZhangSan', 'admin', 'root', 'field', 'sysadmin', 'secadmin', 'auditadmin', taken, fresh]
 
@@ -90,6 +95,7 @@ describe('建立用户时校验登录名', () => {
         password?: string
         passwordHash?: string
       }
+      if (body.id) fixtures.user(body.id)
       expect(body.loginName).toBe(fresh)
       expect(body.displayName).toBe('zhangsan')
       expect(body.enabled).toBe(true)
@@ -585,6 +591,7 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id, loginName)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -627,6 +634,8 @@ async function temporaryBusiness(app: INestApplication): Promise<{ id: string; l
       },
     },
   })
+  fixtures.user(id, loginName)
+  await fixtures.roleByCode(db, `t172-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }
 
@@ -645,5 +654,6 @@ async function temporaryPlain(app: INestApplication): Promise<{ id: string; logi
       passwordChangedAt: new Date(),
     },
   })
+  fixtures.user(id, loginName)
   return { id, loginName }
 }

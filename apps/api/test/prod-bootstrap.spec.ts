@@ -18,6 +18,7 @@ import {
   seedEnv,
   type CommandResult,
 } from './seed-harness.js'
+import { fixtures } from './fixture-ledger.js'
 
 const SLOW_QEMU_TIMEOUT_MS = 60_000
 const TOTP_KEY = 'ab'.repeat(32)
@@ -33,6 +34,8 @@ const drops: Array<() => Promise<void>> = []
 
 afterAll(async () => {
   for (const drop of drops) await drop()
+  // 本文件的数据都造在临时库里，开发库里没有可删的夹具；账上记的只是这些临时用户在共享 Redis 里留下的键。
+  await fixtures.cleanup()
 }, SLOW_QEMU_TIMEOUT_MS * 2)
 
 /** 每条用例自己的空库。审计只追加，不在用例之间删行。 */
@@ -624,6 +627,10 @@ async function expectFirstLogin(url: string, loginName: string, password: string
   try {
     await app.listen(0)
     const baseUrl = await app.getUrl()
+    const person = await app
+      .get(PrismaService)
+      .user.findUniqueOrThrow({ where: { loginName }, select: { id: true } })
+    fixtures.transient(person.id, loginName)
     const login = await fetch(`${baseUrl}/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -809,6 +816,7 @@ async function insertBound(
       })
     }
     const stored = await db.user.findUniqueOrThrow({ where: { id }, select: { generation: true } })
+    fixtures.transient(id, loginName)
     return { id, loginName, passwordHash, generation: stored.generation, secretText }
   } finally {
     await db.$disconnect()

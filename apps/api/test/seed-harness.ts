@@ -2,20 +2,17 @@
 import { spawn } from 'node:child_process'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { expect } from 'vitest'
-import { PrismaPg } from '@prisma/adapter-pg'
-import { PrismaClient } from '../src/generated/client/client.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures, openPrisma } from './fixture-ledger.js'
+
+export { openPrisma }
 
 const WORKSPACE = '/workspace'
 
 export type CommandResult = { code: number; stdout: string; stderr: string }
-
-export function openPrisma(url: string): PrismaClient {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 2 }) })
-}
 
 export function runCommand(
   command: string,
@@ -220,6 +217,8 @@ export async function temporaryManager(
       },
     },
   })
+  fixtures.user(id, loginName)
+  await fixtures.roleByCode(db, `tmgr-${loginName}`)
   return { id, loginName, password: MANAGER_PASSWORD, secret }
 }
 
@@ -259,6 +258,7 @@ export async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id, loginName)
   return { id, loginName, password: ADMIN_PASSWORD, secret }
 }
 

@@ -31,6 +31,7 @@ import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 import { StorageService } from '../src/storage/storage.service.js'
 import { fieldScope } from './field-session.js'
+import { fixtures } from './fixture-ledger.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
@@ -91,6 +92,8 @@ async function temporaryUser(
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t157-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD, passwordHash }
 }
 
@@ -101,6 +104,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -340,7 +345,7 @@ describe('登录成功与审计同一事务', () => {
 describe('用户不存在与口令错误', () => {
   it('两者是同一句 401，用户不存在时仍做一次等代价的口令计算', async () => {
     const user = await temporaryUser(ctx.app!, { permission: 'business:enter' })
-    const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+    const unknownLogin = fixtures.loginName(`139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`)
     const wrong = await jfetch('/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

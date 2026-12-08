@@ -17,6 +17,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 const FIELD_PASSWORD = 'FieldPass1!'
@@ -33,6 +34,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织、专班用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -61,6 +64,7 @@ describe('验收 49：进行中的专班作用域', () => {
     })
     expect(created.status).toBe(201)
     const taskforce = (await created.json()) as { id: string; status: string }
+    fixtures.taskforce(taskforce.id)
     expect(taskforce.status).toBe('active')
 
     const added = await postJson(
@@ -202,6 +206,7 @@ describe('组织归属与专班成员彼此不动', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const added = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
       userId: member.id,
     })
@@ -266,6 +271,7 @@ describe('组织归属与专班成员彼此不动', () => {
     })
     expect(taskforce.status).toBe(201)
     const taskforceId = ((await taskforce.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const joined = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
       userId: member.id,
     })
@@ -294,6 +300,7 @@ describe('一个用户在一个专班上最多一条成员关系', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const first = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
       userId: member.id,
     })
@@ -329,6 +336,7 @@ describe('专班上不能授三员，三员也不能编入', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const added = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
       userId: member.id,
     })
@@ -376,6 +384,7 @@ describe('专班上不能授三员，三员也不能编入', () => {
       })
       expect(created.status).toBe(201)
       const taskforceId = ((await created.json()) as { id: string }).id
+      fixtures.taskforce(taskforceId)
       const added = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
         userId: member.id,
       })
@@ -511,6 +520,7 @@ describe('归档', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const archived = await withWindow(app, session.sessionId, nowMs, () =>
       postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/archive`, session.accessToken, null),
     )
@@ -554,6 +564,7 @@ describe('触达组织后来停用', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const added = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
       userId: member.id,
     })
@@ -632,6 +643,7 @@ describe('免问窗口', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
     const before = await reachIds(app, taskforceId)
 
     const addClosed = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/organizations`, session.accessToken, {
@@ -690,6 +702,7 @@ describe('免问窗口', () => {
     })
     expect(created.status).toBe(201)
     const taskforceId = ((await created.json()) as { id: string }).id
+    fixtures.taskforce(taskforceId)
 
     const swapExisting = await postJson(
       baseUrl,
@@ -816,6 +829,7 @@ async function establish(
   })
   expect(created.status).toBe(201)
   const taskforceId = ((await created.json()) as { id: string }).id
+  fixtures.taskforce(taskforceId)
   const added = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/members`, session.accessToken, {
     userId: member.id,
   })
@@ -993,6 +1007,7 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -1012,6 +1027,7 @@ async function temporaryPlain(app: INestApplication, password = TEMP_PASSWORD): 
       passwordMeetsAdminTier: false,
     },
   })
+  fixtures.user(id)
   return { id, loginName, password }
 }
 
@@ -1057,6 +1073,8 @@ async function temporaryField(
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t178f-${loginName}`)
   return { id, loginName, password: FIELD_PASSWORD }
 }
 
@@ -1069,10 +1087,12 @@ async function childOrg(
   const db = app.get(PrismaService)
   const parent =
     parentId ?? (await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })).id
-  return db.organization.create({
+  const organization = await db.organization.create({
     data: { displayName, parentId: parent, enabled, ...(enabled ? {} : { disabledReason: 'self' }) },
     select: { id: true, displayName: true },
   })
+  fixtures.organization(organization.id)
+  return organization
 }
 
 async function customRole(
@@ -1080,7 +1100,7 @@ async function customRole(
   code: string,
   permissions: string[],
 ): Promise<{ id: string; code: string }> {
-  return app.get(PrismaService).role.create({
+  const role = await app.get(PrismaService).role.create({
     data: {
       code,
       displayName: code,
@@ -1092,6 +1112,8 @@ async function customRole(
     },
     select: { id: true, code: true },
   })
+  fixtures.role(role.id)
+  return role
 }
 
 async function insertPoint(

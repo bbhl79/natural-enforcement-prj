@@ -12,6 +12,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 import {
   PRESET_ADMIN_ROLE_CODES,
   createSeededTempDatabase,
@@ -36,6 +37,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -1155,6 +1158,7 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id, loginName)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -1201,6 +1205,8 @@ async function temporaryField(
       },
     },
   })
+  fixtures.user(id, loginName)
+  await fixtures.roleByCode(db, `t174f-${loginName}`)
   return { id, loginName, password }
 }
 
@@ -1220,6 +1226,7 @@ async function temporaryPlain(app: INestApplication, password = TEMP_PASSWORD): 
       passwordMeetsAdminTier: false,
     },
   })
+  fixtures.user(id, loginName)
   return { id, loginName, password }
 }
 
@@ -1230,10 +1237,12 @@ async function childOrg(
 ): Promise<{ id: string; displayName: string }> {
   const db = app.get(PrismaService)
   const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
-  return db.organization.create({
+  const organization = await db.organization.create({
     data: { displayName, parentId: root.id, enabled },
     select: { id: true, displayName: true },
   })
+  fixtures.organization(organization.id)
+  return organization
 }
 
 async function customRole(
@@ -1242,7 +1251,7 @@ async function customRole(
   permissions: string[],
 ): Promise<{ id: string; code: string }> {
   const db = app.get(PrismaService)
-  return db.role.create({
+  const role = await db.role.create({
     data: {
       code,
       displayName: code,
@@ -1254,6 +1263,8 @@ async function customRole(
     },
     select: { id: true, code: true },
   })
+  fixtures.role(role.id)
+  return role
 }
 
 async function insertPoint(

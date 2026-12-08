@@ -7,6 +7,7 @@ import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
 
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
@@ -22,6 +23,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new EnforcementPointRepo(ctx.app!.get(PrismaService)).deleteByNamePrefix(PREFIX).catch(() => undefined)
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -78,6 +81,8 @@ async function caller(
   })
   const affiliation = user.affiliations[0]
   if (!affiliation) throw new Error('临时用户没有归属')
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t163-${loginName}`)
   const login = await fetch(`${ctx.baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -155,6 +160,7 @@ describe('范围盖不住的点位', () => {
       data: { displayName: `${PREFIX}other`, parentId: owner.orgId, enabled: true },
       select: { id: true },
     })
+    fixtures.organization(other.id)
     const narrow = await caller({ organizationId: other.id, dataScope: 'org' })
     const started = new Date()
     const list = await fetch(
@@ -321,6 +327,7 @@ describe('单条点位的拒绝', () => {
       data: { displayName: `${PREFIX}paused`, parentId: owner.orgId, enabled: false },
       select: { id: true },
     })
+    fixtures.organization(paused.id)
     const reader = await caller()
     const created = await db.$queryRaw<{ id: number }[]>`
       INSERT INTO "EnforcementPoint"

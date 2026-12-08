@@ -16,6 +16,7 @@ import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 const STEP_UP_MS = 5 * 60 * 1000
@@ -52,6 +53,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -448,6 +451,7 @@ async function temporaryAdmin(
       },
     },
   })
+  fixtures.user(id)
   return { id, loginName, password: TEMP_PASSWORD, secret }
 }
 
@@ -489,5 +493,7 @@ async function temporaryBusiness(app: INestApplication): Promise<{ id: string; l
       },
     },
   })
+  fixtures.user(id)
+  await fixtures.roleByCode(db, `t169b-${loginName}`)
   return { id, loginName, password: TEMP_PASSWORD }
 }

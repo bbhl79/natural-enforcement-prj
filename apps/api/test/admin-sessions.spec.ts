@@ -12,6 +12,7 @@ import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { createTotpSecretCipher } from '../src/identity/totp-secret-cipher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
+import { fixtures } from './fixture-ledger.js'
 
 const TEMP_PASSWORD = 'Temp-Admin-Pass1!'
 const ADMIN_IDLE_MS = 15 * 60 * 1000
@@ -27,6 +28,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  // 本文件造的临时用户、角色、组织用完即删；审计行只追加，删不掉。
+  await fixtures.cleanup()
   await ctx.app?.close()
 })
 
@@ -687,6 +690,8 @@ async function temporaryPerson(
         : {}),
     },
   })
+  fixtures.user(id)
+  if (!options.roleCode) await fixtures.roleByCode(db, `t176-${loginName}`)
   return { id, loginName, displayName, password: TEMP_PASSWORD, secret, secretText, recoveryPlain }
 }
 
