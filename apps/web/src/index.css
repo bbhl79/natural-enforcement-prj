@@ -733,6 +733,37 @@ textarea {
   gap: 6px;
 }
 
+/* 审计结果：六列一行，快照整行展开在下面，长 JSON 不把卡片撑破。 */
+.ne-table--audit .ne-table__head,
+.ne-table--audit .ne-table__row {
+  grid-template-columns: 1.3fr 1.6fr 0.7fr 1.1fr 1.1fr 1.2fr;
+}
+
+.ne-audit__snapshot {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-audit__snapshot > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.ne-audit__snapshot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ne-audit__snapshot pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .ne-tag {
   display: inline-flex;
   align-items: center;
@@ -1001,6 +1032,11 @@ select.ne-input {
   gap: 6px;
 }
 
+/* 免问窗口剩余时间：等宽数字，倒计时走格时标签宽度不抖。 */
+.ne-session__remaining {
+  font-variant-numeric: tabular-nums;
+}
+
 .ne-session__form {
   display: flex;
   align-items: center;
@@ -1181,18 +1217,28 @@ select.ne-input {
 
 @media (max-width: 1100px) {
   .ne-shell__sider {
-    width: 64px;
-    padding: 16px 8px;
+    width: 76px;
+    padding: 16px 4px;
   }
 
-  .ne-shell__nav-label,
+  /* 窄屏不裁掉文字：图标下方保留标签，菜单项在任何宽度都有看得见的名称。 */
   .ne-shell__nav-group {
     display: none;
   }
 
   .ne-shell__nav-item {
+    flex-direction: column;
     justify-content: center;
-    padding: 10px 0;
+    gap: 4px;
+    padding: 8px 2px;
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: center;
+  }
+
+  .ne-shell__nav-label {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .ne-shell__nav-item--active {
@@ -1276,7 +1322,7 @@ select.ne-input {
     border-left: 0;
   }
 
-  /* 菜单条：横向滚动，全部菜单可达 */
+  /* 菜单条：标签保留，菜单项换行排布，全部可达，不横向溢出 */
   .ne-shell__body {
     flex-direction: column;
   }
@@ -1294,14 +1340,9 @@ select.ne-input {
   .ne-shell__nav {
     position: static;
     flex-direction: row;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 8px 12px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .ne-shell__nav::-webkit-scrollbar {
-    display: none;
   }
 
   .ne-shell__nav-group {
@@ -1310,6 +1351,8 @@ select.ne-input {
 
   .ne-shell__nav-item {
     flex: none;
+    flex-direction: row;
+    gap: 6px;
     width: auto;
     min-height: 40px;
     padding: 8px 12px;
@@ -1414,6 +1457,10 @@ select.ne-input {
     padding: 12px 14px;
     border: 1px solid var(--ne-color-border);
     border-radius: var(--ne-radius-md);
+  }
+
+  .ne-table--audit .ne-table__row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .ne-table__row + .ne-table__row {

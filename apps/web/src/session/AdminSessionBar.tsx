@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import { ADMIN_STEP_UP_ROUTES, AUTH_ROUTES, StepUpOpenedSchema } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { formatRemaining } from '../lib/format.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { StatusTag } from '../ui/StatusTag.js'
 import { authedFetch } from './authed-fetch.js'
@@ -39,13 +40,14 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
   const expiresAt = openedUntil ?? current.data?.stepUpExpiresAt ?? null
   const remainingMs = expiresAt === null ? 0 : Math.max(0, Date.parse(expiresAt) - Date.now())
   const open = expiresAt !== null && remainingMs > 0
-  void tick
 
   useEffect(() => {
-    if (!open) return
-    const timer = window.setTimeout(() => setTick((value) => value + 1), 1000)
+    if (!open || expiresAt === null) return
+    // 对齐到到期时刻的整秒：倒计时每一格都走到，不因为定时器漂移跳格；到期那一格回到未开启。
+    const delay = (Date.parse(expiresAt) - Date.now()) % 1000 || 1000
+    const timer = window.setTimeout(() => setTick((value) => value + 1), delay)
     return () => window.clearTimeout(timer)
-  }, [open, tick])
+  }, [open, expiresAt, tick])
 
   const leave = (path: string, body?: string): void => {
     const token = accessToken()
@@ -101,7 +103,15 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
   return (
     <div data-testid="admin-session-bar" className="ne-session">
       <StatusTag tone={open ? 'success' : 'neutral'}>
-        {open ? '免问窗口已开启' : '免问窗口未开启'}
+        {/* 剩余时间看得见：规格 §22 要求 step-up-remaining 显示剩余时间，窗口关着时表明未开启。 */}
+        <span
+          className="ne-session__remaining"
+          data-testid="step-up-remaining"
+          data-open={open ? 'true' : 'false'}
+          data-remaining-ms={open ? String(remainingMs) : '0'}
+        >
+          {open ? `免问窗口已开启，剩余 ${formatRemaining(remainingMs)}` : '免问窗口未开启'}
+        </span>
       </StatusTag>
       <Button
         data-testid="step-up"
@@ -146,12 +156,6 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         </form>
       ) : null}
       {error ? <ErrorNotice testId="step-up-error">{error}</ErrorNotice> : null}
-      <span
-        data-testid="step-up-remaining"
-        hidden
-        data-open={open ? 'true' : 'false'}
-        data-remaining-ms={open ? String(remainingMs) : '0'}
-      />
       {current.data?.mfaBound ? (
         <Button
           data-testid="recovery-codes"

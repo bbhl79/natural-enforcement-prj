@@ -1,12 +1,15 @@
 // 审计屏（规格 §22）。查询和导出用同一组筛选。导出带页面的访问令牌取回字节后保存。
+// 查询结果按契约逐条显示：时间、事件类型、是否成功、操作者、目标、来源，快照展开看。
 import { useRef, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
-import { ADMIN_AUDIT_ROUTES } from '@ne/contracts'
+import { ADMIN_AUDIT_ROUTES, AuditQueryResultSchema, type AuditQueryResult } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { formatLocalTime } from '../lib/format.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
+import { StatusTag } from '../ui/StatusTag.js'
 import { authedFetch } from './authed-fetch.js'
 import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
 import { useRejection } from './use-rejection.js'
@@ -35,9 +38,19 @@ function filled(filter: AuditFilter): Record<string, string> {
   return Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== ''))
 }
 
+/** 当时的显示名与登录名：两者都有就并排显示，都没有的记录（比如主机离线运维）显示占位。 */
+function person(display: string | null, login: string | null): string {
+  if (display && login) return `${display}（${login}）`
+  return display ?? login ?? '—'
+}
+
+function snapshotText(snapshot: Record<string, unknown> | null): string {
+  return snapshot === null ? '无' : JSON.stringify(snapshot, null, 2)
+}
+
 export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const formRef = useRef<HTMLFormElement>(null)
-  const [rows, setRows] = useState<Array<{ eventType: string }>>([])
+  const [rows, setRows] = useState<AuditQueryResult['records']>([])
   const { error, stepUp, attempt, fail } = useRejection()
 
   const readFilter = (): AuditFilter => {
@@ -60,12 +73,12 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
       authedFetch(fetchImpl, new URL(`${ADMIN_AUDIT_ROUTES.query}?${params}`, resolveApiBaseUrl())),
     )
     if (!response) return
-    const body = (await response.json().catch(() => null)) as { records?: unknown } | null
-    if (!body || !Array.isArray(body.records)) {
+    const parsed = AuditQueryResultSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
       fail(UNAVAILABLE_TEXT)
       return
     }
-    setRows((body.records as Array<{ eventType?: string }>).map((record) => ({ eventType: record.eventType ?? '' })))
+    setRows(parsed.data.records)
   }
 
   const exportRecords = async (): Promise<void> => {
@@ -148,7 +161,7 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
               placeholder="例如 login.succeeded"
             />
           </FormField>
-          <FormField label="结果" htmlFor="audit-success">
+          <FormField label="是否成功" htmlFor="audit-success">
             <select id="audit-success" className="ne-input" data-testid="audit-success" name="success" defaultValue="">
               <option value="" />
               <option value="true">成功</option>
@@ -166,28 +179,49 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
         </form>
       </ContentCard>
 
-      <ContentCard title="查询结果" description="按事件类型展示，导出的 JSONL 与筛选条件一致。">
+      <ContentCard
+        title="查询结果"
+        description="按发生时间升序，单页最多 100 条；导出的 JSONL 与筛选条件一致。"
+        extra={<span className="ne-muted">共 {rows.length} 条</span>}
+      >
         {rows.length === 0 ? (
           <EmptyState>暂无审计记录</EmptyState>
         ) : (
-          <div className="ne-table">
+          <div className="ne-table ne-table--audit" data-testid="audit-result">
             <div className="ne-table__head">
+              <span>发生时间</span>
               <span>事件类型</span>
-              <span />
-              <span />
-              <span />
+              <span>是否成功</span>
+              <span>操作者</span>
+              <span>目标</span>
+              <span>来源</span>
             </div>
             {rows.map((row, index) => (
               <div
-                key={`${row.eventType}-${index}`}
+                key={`${row.occurredAt}-${row.eventType}-${index}`}
                 className="ne-table__row"
                 data-testid="audit-row"
                 data-event-type={row.eventType}
               >
-                <div className="ne-table__primary" data-label="事件类型">{row.eventType}</div>
-                <div />
-                <div />
-                <div />
+                <div className="ne-table__primary" data-label="发生时间">
+                  {formatLocalTime(row.occurredAt)}
+                </div>
+                <div data-label="事件类型">{row.eventType}</div>
+                <div data-label="是否成功">
+                  <StatusTag tone={row.success ? 'success' : 'danger'}>{row.success ? '成功' : '失败'}</StatusTag>
+                </div>
+                <div data-label="操作者">{person(row.actorDisplay, row.actorLogin)}</div>
+                <div data-label="目标">{person(row.targetDisplay, row.targetLogin)}</div>
+                <div data-label="来源">{row.sourceNote ?? '—'}</div>
+                <details className="ne-audit__snapshot">
+                  <summary>快照</summary>
+                  <div className="ne-audit__snapshot-body">
+                    <span className="ne-muted">变更前</span>
+                    <pre className="ne-mono">{snapshotText(row.beforeSnapshot)}</pre>
+                    <span className="ne-muted">变更后</span>
+                    <pre className="ne-mono">{snapshotText(row.afterSnapshot)}</pre>
+                  </div>
+                </details>
               </div>
             ))}
           </div>

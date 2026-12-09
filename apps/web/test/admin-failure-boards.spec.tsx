@@ -155,6 +155,22 @@ const LIVE_SESSION = {
   absoluteExpiresAt: '2026-12-05T22:00:00.000Z',
 }
 
+/** 契约里的一条审计记录（§20）：十个字段齐全，缺的用 null。 */
+function auditRecord(eventType: string): unknown {
+  return {
+    occurredAt: '2026-01-01T00:00:00.000Z',
+    eventType,
+    success: true,
+    actorLogin: null,
+    actorDisplay: null,
+    targetLogin: null,
+    targetDisplay: null,
+    sourceNote: null,
+    beforeSnapshot: null,
+    afterSnapshot: null,
+  }
+}
+
 describe('会话屏的刷新与失败', () => {
   it('强制结束后重新拉列表，屏幕上的在线会话跟着变', async () => {
     let listed = 0
@@ -218,7 +234,7 @@ describe('审计屏的失败', () => {
         routes: (request, path) => {
           if (path === '/api/admin/audit' && request.method === 'GET') {
             queries += 1
-            if (queries === 1) return json({ records: [{ eventType: 't170.saved' }] })
+            if (queries === 1) return json({ records: [auditRecord('t170.saved')] })
             return json({ message: '时间范围不合法', statusCode: 400 }, 400)
           }
           return json({})
@@ -287,7 +303,8 @@ describe('专班屏的失败', () => {
 })
 
 describe('授权屏的失败', () => {
-  it('组织归属挡路关系点解除时说清该怎么解，不再静默', async () => {
+  it('组织归属挡路关系点解除后真的解除那条归属，不再只是提示', async () => {
+    const calls: string[] = []
     renderAt(
       '/admin/grants',
       adminFetch({
@@ -298,18 +315,22 @@ describe('授权屏的失败', () => {
           if (path === '/api/admin/affiliations' && request.method === 'GET') {
             return json({ affiliations: [AFFILIATION] })
           }
-          if (path.endsWith('/grants')) {
+          if (path === '/api/admin/taskforces' && request.method === 'GET') return json({ taskforces: [] })
+          calls.push(`${request.method} ${path}`)
+          if (request.method === 'POST' && path.endsWith('/grants')) {
             return json(
               {
                 message: '还有挡路关系',
                 statusCode: 409,
                 code: 'ADMIN_ROLE_GRANT_BLOCKED',
-                grants: [{ kind: 'affiliation', loginName: USER.loginName, organizationName: '下级组织' }],
+                grants: [
+                  { kind: 'affiliation', loginName: USER.loginName, organizationName: ROOT_ORG.displayName },
+                ],
               },
               409,
             )
           }
-          return json({})
+          return json({ id: AFFILIATION.id, removed: true })
         },
       }),
     )
@@ -319,10 +340,14 @@ describe('授权屏的失败', () => {
     fireEvent.click(screen.getByTestId('role-grant'))
     expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
     expect(screen.getByTestId('grant-error')).toHaveTextContent('还有挡路关系')
+    expect(calls).toEqual([`POST /api/admin/affiliations/${AFFILIATION.id}/grants`])
 
     fireEvent.click(screen.getByTestId('grant-blocker-remove'))
-    expect(await screen.findByTestId('grant-error')).toHaveTextContent('请在归属列表里解除该角色')
-    expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    const popup = await screen.findByRole('tooltip')
+    fireEvent.click(within(popup).getByRole('button', { name: '解除' }))
+
+    await waitFor(() => expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`))
+    await waitFor(() => expect(screen.queryByTestId('grant-blockers')).not.toBeInTheDocument())
   }, SLOW_QEMU_TIMEOUT_MS)
 })
 

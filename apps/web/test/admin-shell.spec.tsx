@@ -1,10 +1,11 @@
 // 管理端外壳与免问窗口（#169，规格 §17、§22）。
 // 菜单是当前用户权限点的投影。未实现的屏幕只占位。浏览器测试只用 data-testid。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
+import { formatLocalTime } from '../src/lib/format.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
@@ -271,6 +272,43 @@ describe('管理会话条', () => {
     expect(shown).toBeGreaterThan(4 * 60 * 1000)
     expect(seen).toEqual([{ totp: '654321' }])
   }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('窗口开着时会话条上能看到剩余时间，每秒走一格', async () => {
+    const expiresAt = new Date(Date.now() + 4 * 60 * 1000).toISOString()
+    rememberAccessToken('access-visible')
+    renderAt(
+      '/admin/users',
+      adminFetch({ code: 'secadmin', permissions: SECADMIN, mfaBound: true, stepUpExpiresAt: expiresAt }),
+    )
+    const remaining = await screen.findByTestId('step-up-remaining')
+    await waitFor(() => expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true'))
+    expect(remaining).toBeVisible()
+    expect(remaining).toHaveTextContent(/剩余 0[34]:\d{2}$/)
+    const first = remaining.textContent
+    await waitFor(() => expect(screen.getByTestId('step-up-remaining').textContent).not.toBe(first), {
+      timeout: 5000,
+    })
+    expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('窗口到期后会话条恢复未开启', async () => {
+    const expiresAt = new Date(Date.now() + 3000).toISOString()
+    rememberAccessToken('access-expiring')
+    renderAt(
+      '/admin/users',
+      adminFetch({ code: 'secadmin', permissions: SECADMIN, mfaBound: true, stepUpExpiresAt: expiresAt }),
+    )
+    await screen.findByTestId('step-up-remaining')
+    await waitFor(() => expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true'))
+    expect(screen.getByTestId('step-up-remaining')).toHaveTextContent(/剩余 00:0[123]$/)
+    await waitFor(() => expect(screen.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'false'), {
+      timeout: 8000,
+    })
+    const closed = screen.getByTestId('step-up-remaining')
+    expect(closed).toBeVisible()
+    expect(closed).toHaveTextContent('免问窗口未开启')
+    expect(closed).toHaveAttribute('data-remaining-ms', '0')
+  }, SLOW_QEMU_TIMEOUT_MS)
 })
 
 describe('审计屏', () => {
@@ -375,5 +413,78 @@ describe('审计屏', () => {
       URL.revokeObjectURL = originalRevoke
       HTMLAnchorElement.prototype.click = originalClick
     }
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+const AUDIT_RECORDS = [
+  {
+    occurredAt: '2026-01-01T00:00:00.000Z',
+    eventType: 'login.succeeded',
+    success: true,
+    actorLogin: 'op-2',
+    actorDisplay: '操作员乙',
+    targetLogin: 'tg-3',
+    targetDisplay: '目标丙',
+    sourceNote: '主机离线运维',
+    beforeSnapshot: null,
+    afterSnapshot: { kept: 'yes' },
+  },
+  {
+    occurredAt: '2026-01-01T01:02:03.000Z',
+    eventType: 'login.failed',
+    success: false,
+    actorLogin: 'op-2',
+    actorDisplay: null,
+    targetLogin: null,
+    targetDisplay: null,
+    sourceNote: null,
+    beforeSnapshot: { locked: false },
+    afterSnapshot: null,
+  },
+]
+
+describe('审计结果表', () => {
+  it('每条列出发生时间、事件类型、是否成功、操作者、目标、来源，快照可展开', async () => {
+    rememberAccessToken('access-audit-rows')
+    renderAt(
+      '/admin/audit',
+      adminFetch({
+        code: 'auditadmin',
+        permissions: AUDITADMIN,
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        onAudit: (request) =>
+          request.method === 'GET' ? json({ records: AUDIT_RECORDS }) : new Response('', { status: 200 }),
+      }),
+    )
+    await screen.findByTestId('audit-board')
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00:00.000Z' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00:00.000Z' } })
+    fireEvent.click(screen.getByTestId('audit-query'))
+
+    const rows = await screen.findAllByTestId('audit-row')
+    expect(rows).toHaveLength(2)
+    const succeeded = rows[0]
+    const failed = rows[1]
+    if (!succeeded || !failed) throw new Error('查询结果少于两条')
+
+    expect(succeeded).toHaveAttribute('data-event-type', 'login.succeeded')
+    expect(succeeded).toHaveTextContent(formatLocalTime('2026-01-01T00:00:00.000Z'))
+    expect(succeeded).not.toHaveTextContent('2026-01-01T00:00:00.000Z')
+    expect(succeeded).toHaveTextContent('成功')
+    expect(succeeded).toHaveTextContent('操作员乙（op-2）')
+    expect(succeeded).toHaveTextContent('目标丙（tg-3）')
+    expect(succeeded).toHaveTextContent('主机离线运维')
+    expect(within(succeeded).getByText('快照')).toBeInTheDocument()
+    expect(within(succeeded).getByText(/"kept": "yes"/)).toBeInTheDocument()
+
+    expect(failed).toHaveAttribute('data-event-type', 'login.failed')
+    expect(failed).toHaveTextContent(formatLocalTime('2026-01-01T01:02:03.000Z'))
+    expect(failed).toHaveTextContent('失败')
+    expect(failed).toHaveTextContent('op-2')
+    // 目标与来源都为空：两个占位；变更前快照在，变更后没有。
+    expect(within(failed).getAllByText('—')).toHaveLength(2)
+    expect(within(failed).getByText(/"locked": false/)).toBeInTheDocument()
+    expect(within(failed).getByText('无')).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 })

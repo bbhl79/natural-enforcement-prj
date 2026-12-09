@@ -1,7 +1,7 @@
-// 授权屏幕（规格 §22）。先选用户，再列出归属。挡路关系不自动删除。
+// 授权屏幕（规格 §22）。先选用户，再列出归属和专班成员。挡路关系不自动删除，点解除才删。
 // 收到 STEP_UP_REQUIRED 时停在本屏；其余拒绝给一句中文提示（#152）。
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Button } from 'antd'
+import { Button, Popconfirm } from 'antd'
 import {
   ADMIN_AFFILIATION_ROUTES,
   ADMIN_TASKFORCE_ROUTES,
@@ -13,9 +13,13 @@ import {
   OrganizationListSchema,
   TaskforceListSchema,
   type AdminUserList,
+  type Affiliation,
   type AffiliationList,
   type DataScope,
   type OrganizationNode,
+  type RoleGrantBlocker,
+  type TaskforceList,
+  type TaskforceMember,
 } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { dataScopeLabel } from '../lib/scope-label.js'
@@ -30,19 +34,63 @@ import { orgName, orgOptions } from './org-options.js'
 import { useRejection } from './use-rejection.js'
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
-const AFFILIATION_BLOCKER_HINT = '这条挡路关系来自组织归属授予，请在归属列表里解除该角色后再重新授予。'
+const NO_TASKFORCE_PERMISSION = '当前账号没有专班管理权限，专班成员无法列出。'
 
-type Blocker = { kind: string; loginName: string; organizationName?: string }
+interface Membership {
+  taskforceId: string
+  taskforceName: string
+  status: 'active' | 'archived'
+  member: TaskforceMember
+}
+
+/** 动作作用的对象：一条组织归属，或一条专班成员关系。 */
+type Target =
+  | { kind: 'affiliation'; affiliation: Affiliation }
+  | { kind: 'taskforce'; membership: Membership }
+
+/** 选中的那条；没有选中或已经不存在时退回第一条归属，没有归属再退回第一条专班成员。 */
+function resolveTarget(
+  key: string,
+  affiliations: readonly Affiliation[],
+  memberships: readonly Membership[],
+): Target | undefined {
+  const chosen = affiliations.find((item) => item.id === key)
+  if (chosen) return { kind: 'affiliation', affiliation: chosen }
+  const chosenMembership = memberships.find((item) => item.member.id === key)
+  if (chosenMembership) return { kind: 'taskforce', membership: chosenMembership }
+  const firstAffiliation = affiliations[0]
+  if (firstAffiliation) return { kind: 'affiliation', affiliation: firstAffiliation }
+  const firstMembership = memberships[0]
+  return firstMembership ? { kind: 'taskforce', membership: firstMembership } : undefined
+}
+
+function rolesOf(target: Target | undefined): string[] {
+  if (!target) return []
+  return target.kind === 'affiliation'
+    ? target.affiliation.roles.map((role) => role.code)
+    : target.membership.member.roles.map((role) => role.code)
+}
+
+function describeTarget(target: Target | undefined, organizations: readonly OrganizationNode[]): string {
+  if (!target) return '选择用户后，在下面的列表里选择要操作的归属或专班成员。'
+  return target.kind === 'affiliation'
+    ? `当前归属：${orgName(organizations, target.affiliation.organizationId)}`
+    : `当前专班成员：${target.membership.taskforceName}（${target.membership.member.displayName}）`
+}
 
 export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const [users, setUsers] = useState<AdminUserList['users']>([])
   const [userId, setUserId] = useState('')
   const [affiliations, setAffiliations] = useState<AffiliationList['affiliations']>([])
+  const [taskforces, setTaskforces] = useState<TaskforceList['taskforces']>([])
+  const [taskforceNote, setTaskforceNote] = useState<string | null>(null)
   const [organizations, setOrganizations] = useState<readonly OrganizationNode[]>([])
   const [organizationId, setOrganizationId] = useState('')
   const [dataScope, setDataScope] = useState<DataScope>('org')
   const [roleCode, setRoleCode] = useState('')
-  const [blockers, setBlockers] = useState<Blocker[]>([])
+  const [targetKey, setTargetKey] = useState('')
+  const [revokeRole, setRevokeRole] = useState('')
+  const [blockers, setBlockers] = useState<RoleGrantBlocker[]>([])
   const [listed, setListed] = useState(0)
   const { error, stepUp, clear, fail, reject, attempt } = useRejection()
 
@@ -89,6 +137,38 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
     setAffiliations(parsed.data.affiliations)
   }, [attempt, fail, fetchImpl, userId])
 
+  // 专班列表要 taskforce:manage，授权屏本身不要求：没有这个权限点时只说明列不出，不当成故障。
+  const loadTaskforces = useCallback(async (): Promise<void> => {
+    if (!userId) {
+      setTaskforces([])
+      setTaskforceNote(null)
+      return
+    }
+    let response: Response
+    try {
+      response = await authedFetch(fetchImpl, new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl()))
+    } catch {
+      fail(NETWORK_TEXT)
+      return
+    }
+    if (response.status === 403) {
+      setTaskforces([])
+      setTaskforceNote(NO_TASKFORCE_PERMISSION)
+      return
+    }
+    if (!response.ok) {
+      await reject(response)
+      return
+    }
+    const parsed = TaskforceListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setTaskforceNote(null)
+    setTaskforces(parsed.data.taskforces)
+  }, [fail, fetchImpl, reject, userId])
+
   useEffect(() => {
     void loadUsers()
     void loadOrganizations()
@@ -96,9 +176,23 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
 
   useEffect(() => {
     void loadAffiliations()
-  }, [loadAffiliations, listed])
+    void loadTaskforces()
+  }, [loadAffiliations, loadTaskforces, listed])
 
-  const selected = affiliations[0]
+  const memberships: Membership[] = taskforces.flatMap((taskforce) =>
+    taskforce.members
+      .filter((member) => member.userId === userId)
+      .map((member) => ({
+        taskforceId: taskforce.id,
+        taskforceName: taskforce.displayName,
+        status: taskforce.status,
+        member,
+      })),
+  )
+  const target = resolveTarget(targetKey, affiliations, memberships)
+  const selected = target?.kind === 'affiliation' ? target.affiliation : undefined
+  const targetRoles = rolesOf(target)
+  const revokeCode = targetRoles.includes(revokeRole) ? revokeRole : targetRoles[0]
 
   // 被拒时列表保持原样：挡路关系要列出来给人看，不能顺手把归属清掉。
   const send = async (path: string, method: string, body: unknown): Promise<void> => {
@@ -131,6 +225,41 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
       dataScope,
       roleCodes: roleCode ? [roleCode] : [],
     })
+  }
+
+  const grantRole = (): void => {
+    if (!target) return
+    if (target.kind === 'affiliation') {
+      void send(ADMIN_AFFILIATION_ROUTES.grant.replace(':id', target.affiliation.id), 'POST', { roleCode })
+      return
+    }
+    void send(
+      ADMIN_TASKFORCE_ROUTES.grant
+        .replace(':id', target.membership.taskforceId)
+        .replace(':membershipId', target.membership.member.id),
+      'POST',
+      { roleCode },
+    )
+  }
+
+  const revokeSelectedRole = (): void => {
+    if (!target || !revokeCode) return
+    if (target.kind === 'affiliation') {
+      void send(
+        ADMIN_AFFILIATION_ROUTES.revoke.replace(':id', target.affiliation.id).replace(':roleCode', revokeCode),
+        'DELETE',
+        null,
+      )
+      return
+    }
+    void send(
+      ADMIN_TASKFORCE_ROUTES.revoke
+        .replace(':id', target.membership.taskforceId)
+        .replace(':membershipId', target.membership.member.id)
+        .replace(':roleCode', revokeCode),
+      'DELETE',
+      null,
+    )
   }
 
   /** 专班挡路关系经专班接口解除。点下去才删，拒绝授予时不自己删。 */
@@ -168,6 +297,47 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
     return removed !== null
   }
 
+  /**
+   * 挡路关系由操作者点解除才删：专班类移出进行中的专班，归属类解除那条组织归属
+   * （接口在同一事务里先删掉归属上的角色授予）。解除后列表重拉，挡路关系里只去掉这一条。
+   */
+  const removeBlocker = async (blocker: RoleGrantBlocker): Promise<void> => {
+    clear()
+    if (blocker.kind === 'affiliation') {
+      const affiliation =
+        blocker.organizationName === undefined
+          ? undefined
+          : affiliations.find(
+              (item) => orgName(organizations, item.organizationId) === blocker.organizationName,
+            )
+      if (!affiliation) {
+        fail('没有找到这条组织归属，可能已被他人解除，请刷新后重试。')
+        return
+      }
+      const removed = await attempt(() =>
+        authedFetch(
+          fetchImpl,
+          new URL(ADMIN_AFFILIATION_ROUTES.remove.replace(':id', affiliation.id), resolveApiBaseUrl()),
+          { method: 'DELETE' },
+        ),
+      )
+      if (!removed) return
+    } else {
+      const removed = await removeTaskforceBlocker(blocker.loginName)
+      if (!removed) return
+    }
+    setListed((value) => value + 1)
+    setBlockers((current) => {
+      const index = current.findIndex(
+        (item) =>
+          item.kind === blocker.kind &&
+          item.loginName === blocker.loginName &&
+          item.organizationName === blocker.organizationName,
+      )
+      return index === -1 ? current : [...current.slice(0, index), ...current.slice(index + 1)]
+    })
+  }
+
   return (
     <div data-testid="grant-board" className="ne-stack">
       {stepUp ? (
@@ -184,7 +354,12 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
             className="ne-input"
             data-testid="grant-user"
             value={userId}
-            onChange={(event) => setUserId(event.target.value)}
+            onChange={(event) => {
+              setUserId(event.target.value)
+              setTargetKey('')
+              setRevokeRole('')
+              setBlockers([])
+            }}
           >
             <option value="">选择用户</option>
             {users.map((user) => (
@@ -246,20 +421,31 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
           </form>
         </ContentCard>
 
-        <ContentCard
-          title="范围与角色动作"
-          description={
-            selected
-              ? `当前归属：${orgName(organizations, selected.organizationId)}`
-              : '选择用户后，作用于第一条归属。'
-          }
-        >
+        <ContentCard title="范围与角色动作" description={describeTarget(target, organizations)}>
+          {targetRoles.length > 0 ? (
+            <FormField label="要解除的角色" htmlFor="role-select">
+              <select
+                id="role-select"
+                className="ne-input"
+                data-testid="role-select"
+                value={revokeCode}
+                onChange={(event) => setRevokeRole(event.target.value)}
+              >
+                {targetRoles.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          ) : null}
           <div className="ne-row">
             <Button
               data-testid="affiliation-remove"
               htmlType="button"
               danger
               autoInsertSpace={false}
+              disabled={!selected}
               onClick={() => {
                 if (selected) void send(ADMIN_AFFILIATION_ROUTES.remove.replace(':id', selected.id), 'DELETE', null)
               }}
@@ -270,6 +456,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
               data-testid="scope-narrow"
               htmlType="button"
               autoInsertSpace={false}
+              disabled={!selected}
               onClick={() => {
                 if (!selected) return
                 const next = narrower(selected.dataScope)
@@ -282,6 +469,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
               data-testid="scope-widen"
               htmlType="button"
               autoInsertSpace={false}
+              disabled={!selected}
               onClick={() => {
                 if (!selected) return
                 const next = wider(selected.dataScope)
@@ -294,10 +482,8 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
               data-testid="role-grant"
               htmlType="button"
               autoInsertSpace={false}
-              onClick={() => {
-                if (!selected) return
-                void send(ADMIN_AFFILIATION_ROUTES.grant.replace(':id', selected.id), 'POST', { roleCode })
-              }}
+              disabled={!target}
+              onClick={grantRole}
             >
               授予
             </Button>
@@ -305,15 +491,8 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
               data-testid="role-revoke"
               htmlType="button"
               autoInsertSpace={false}
-              onClick={() => {
-                const role = selected?.roles[0]
-                if (!selected || !role) return
-                void send(
-                  ADMIN_AFFILIATION_ROUTES.revoke.replace(':id', selected.id).replace(':roleCode', role.code),
-                  'DELETE',
-                  null,
-                )
-              }}
+              disabled={!target || !revokeCode}
+              onClick={revokeSelectedRole}
             >
               解除角色
             </Button>
@@ -360,6 +539,81 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
                 </div>
                 <div className="ne-table__cell--actions" data-label="操作">
                   {selected?.id === affiliation.id ? <StatusTag tone="success">当前</StatusTag> : null}
+                  <Button
+                    data-testid={`affiliation-select-${affiliation.id}`}
+                    htmlType="button"
+                    size="small"
+                    autoInsertSpace={false}
+                    onClick={() => {
+                      setTargetKey(affiliation.id)
+                      setRevokeRole('')
+                    }}
+                  >
+                    选择
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </ContentCard>
+
+      <ContentCard
+        title="专班成员"
+        description="这名用户所在的专班；专班上的授予只放自定义角色。"
+        extra={<span className="ne-muted">共 {memberships.length} 条</span>}
+      >
+        {taskforceNote ? (
+          <p className="ne-muted" data-testid="grant-taskforce-note">
+            {taskforceNote}
+          </p>
+        ) : null}
+        {memberships.length === 0 ? (
+          <EmptyState>{userId ? '该用户不在任何专班' : '选择用户后显示专班成员'}</EmptyState>
+        ) : (
+          <div className="ne-table">
+            <div className="ne-table__head">
+              <span>专班</span>
+              <span>状态</span>
+              <span>角色</span>
+              <span>操作</span>
+            </div>
+            {memberships.map(({ taskforceName, status, member }) => (
+              <div key={member.id} className="ne-table__row" data-testid={`taskforce-member-row-${member.id}`}>
+                <div data-label="专班">
+                  <div className="ne-table__primary">{taskforceName}</div>
+                  <div className="ne-table__secondary">
+                    {member.displayName}（{member.loginName}）
+                  </div>
+                </div>
+                <div data-label="状态">
+                  <StatusTag tone={status === 'active' ? 'success' : 'neutral'}>
+                    {status === 'active' ? '进行中' : '已归档'}
+                  </StatusTag>
+                </div>
+                <div
+                  className="ne-table__secondary"
+                  data-label="角色"
+                  data-testid={`taskforce-member-roles-${member.id}`}
+                >
+                  {member.roles.map((role) => role.code).join(' ') || '—'}
+                </div>
+                <div className="ne-table__cell--actions" data-label="操作">
+                  {target?.kind === 'taskforce' && target.membership.member.id === member.id ? (
+                    <StatusTag tone="success">当前</StatusTag>
+                  ) : null}
+                  <Button
+                    data-testid={`taskforce-member-select-${member.id}`}
+                    htmlType="button"
+                    size="small"
+                    autoInsertSpace={false}
+                    onClick={() => {
+                      setTargetKey(member.id)
+                      setRevokeRole('')
+                    }}
+                  >
+                    选择
+                  </Button>
                 </div>
               </div>
             ))}
@@ -370,35 +624,38 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
       {blockers.length > 0 ? (
         <ContentCard title="挡路关系" description="授予被拒时，先解除这些挡路关系，再重新授予。">
           <div data-testid="grant-blockers" className="ne-stack">
-            {blockers.map((blocker) => (
+            {blockers.map((blocker, index) => (
               <div
-                key={`${blocker.kind}-${blocker.loginName}-${blocker.organizationName ?? ''}`}
+                key={`${blocker.kind}-${blocker.loginName}-${blocker.organizationName ?? ''}-${index}`}
                 className="ne-row"
               >
-                <StatusTag tone="warning">{blocker.kind === 'taskforce' ? '专班' : blocker.kind}</StatusTag>
-                <span>{blocker.organizationName ?? blocker.loginName}</span>
-                <Button
-                  data-testid="grant-blocker-remove"
-                  htmlType="button"
-                  size="small"
-                  autoInsertSpace={false}
-                  onClick={() => {
-                    if (blocker.kind !== 'taskforce') {
-                      fail(AFFILIATION_BLOCKER_HINT)
-                      return
-                    }
-                    void removeTaskforceBlocker(blocker.loginName).then((removed) => {
-                      if (!removed) return
-                      setBlockers((current) =>
-                        current.filter(
-                          (item) => !(item.kind === blocker.kind && item.loginName === blocker.loginName),
-                        ),
-                      )
-                    })
-                  }}
+                <StatusTag tone="warning">{blocker.kind === 'taskforce' ? '专班' : '组织归属'}</StatusTag>
+                <span>
+                  {blocker.kind === 'taskforce'
+                    ? `${blocker.loginName} 的专班成员关系`
+                    : `${blocker.organizationName ?? blocker.loginName} 的组织归属`}
+                </span>
+                <Popconfirm
+                  title={blocker.kind === 'taskforce' ? '把该用户移出进行中的专班？' : '解除这条组织归属？'}
+                  description={
+                    blocker.kind === 'taskforce'
+                      ? '这条成员关系上的角色授予会一并解除。'
+                      : '这条归属上的角色授予会一并解除，之后需要重新建立归属。'
+                  }
+                  okText="解除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true, autoInsertSpace: false }}
+                  onConfirm={() => void removeBlocker(blocker)}
                 >
-                  解除
-                </Button>
+                  <Button
+                    data-testid="grant-blocker-remove"
+                    htmlType="button"
+                    size="small"
+                    autoInsertSpace={false}
+                  >
+                    解除
+                  </Button>
+                </Popconfirm>
               </div>
             ))}
           </div>
