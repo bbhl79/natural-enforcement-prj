@@ -55,6 +55,23 @@ test('管理端 390：菜单可达、列表带标签、页面不横向溢出', a
   }
 })
 
+test('管理端 390：登录表单走到二次验证页，页面不横向溢出', async ({ page }) => {
+  test.setTimeout(240_000)
+
+  await page.goto(`${WEB_BASE}/admin/login`)
+  await expect(page.getByTestId('login-form')).toBeVisible()
+
+  await page.getByTestId('login-name').fill(required('NE_SEED_SECADMIN_LOGIN'))
+  await page.getByTestId('login-password').fill(required('NE_SEED_SECADMIN_PASSWORD'))
+  await page.getByTestId('login-submit').click()
+  await expect(page).toHaveURL(/\/admin\/login\/mfa$/)
+  await expect(page.getByTestId('login-mfa-form')).toBeVisible()
+
+  // 只填不交：服务端按「用户 + 时间步」防重放，这一格口令交出去会被本 run 里别的用例再用一次。
+  await page.getByTestId('login-totp').fill(totp(decodeBase32(required('NE_SEED_SECADMIN_TOTP')), Date.now()))
+  await expectNoOverflow(page, '管理端二次验证页')
+})
+
 test('业务端 390：首次登录各屏与工作台不横向溢出，地图不超出视口', async ({ page }) => {
   test.setTimeout(240_000)
   // 归属建在根组织上并给全部数据范围，工作台才会带上种子点位，列表的窄屏形态才有的可查。
@@ -106,6 +123,13 @@ test('业务端 390：首次登录各屏与工作台不横向溢出，地图不�
   await page.waitForTimeout(800)
   await expectNoOverflow(page, '业务端证据页')
 })
+
+/** 种子值只从环境变量读，不在测试里写死登录名、口令或动态口令密钥。 */
+function required(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`缺少 ${name}（种子值由 devenv 注入）`)
+  return value
+}
 
 function decodeBase32(input: string): Uint8Array {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'

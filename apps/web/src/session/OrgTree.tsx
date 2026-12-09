@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   ORGANIZATION_ROUTES,
   OrganizationListSchema,
@@ -8,81 +8,95 @@ import {
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { StatusTag } from '../ui/StatusTag.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
+import { useRejection } from './use-rejection.js'
+
+const JSON_HEADERS = { 'content-type': 'application/json' }
 
 export function OrgTree({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
   const canManage = current.data?.permissions.includes('org:manage') ?? false
   const [organizations, setOrganizations] = useState<readonly OrganizationNode[]>([])
-  const [stayed, setStayed] = useState(false)
+  const { error, stepUp, attempt, fail } = useRejection()
+
+  const load = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const body = OrganizationListSchema.safeParse(await response.json().catch(() => null))
+    if (!body.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setOrganizations(body.data.organizations)
+  }, [attempt, fail, fetchImpl])
 
   useEffect(() => {
-    let cancelled = false
-    void fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
-      headers: authHeaders(),
-    }).then(async (response) => {
-      if (!response.ok || cancelled) return
-      const body = OrganizationListSchema.safeParse(await response.json())
-      if (!cancelled && body.success) setOrganizations(body.data.organizations)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [fetchImpl])
+    void load()
+  }, [load])
 
-  const load = async (): Promise<void> => {
-    const response = await fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
-      headers: authHeaders(),
-    })
-    if (!response.ok) return
-    const body = OrganizationListSchema.parse(await response.json())
-    setOrganizations(body.organizations)
-  }
-
-  const createChild = async (parentId: string, displayName: string): Promise<void> => {
-    const response = await fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify({ displayName, parentId }),
-    })
-    if (!response.ok) return
+  // 三个动作都返回是否成功：失败时输入框留在原处，已填的名称不清空。
+  const createChild = async (parentId: string, displayName: string): Promise<boolean> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ displayName, parentId }),
+      }),
+    )
+    if (!response) return false
     await load()
+    return true
   }
 
-  const rename = async (id: string, displayName: string): Promise<void> => {
-    const response = await fetchImpl(new URL(`${ORGANIZATION_ROUTES.base}/${id}`, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify({ displayName }),
-    })
-    if (!response.ok) return
-    OrganizationNodeSchema.parse(await response.json())
-    await load()
-  }
-
-  const changeEnabled = async (id: string, action: 'disable' | 'enable'): Promise<void> => {
-    const response = await fetchImpl(new URL(`${ORGANIZATION_ROUTES.base}/${id}/${action}`, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: authHeaders(),
-    })
-    if (response.status === 403) {
-      const body = (await response.json()) as { code?: string }
-      if (body.code === 'STEP_UP_REQUIRED') {
-        setStayed(true)
-        return
-      }
+  const rename = async (id: string, displayName: string): Promise<boolean> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(`${ORGANIZATION_ROUTES.base}/${id}`, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ displayName }),
+      }),
+    )
+    if (!response) return false
+    const body = OrganizationNodeSchema.safeParse(await response.json().catch(() => null))
+    if (!body.success) {
+      fail(UNAVAILABLE_TEXT)
+      return false
     }
-    if (!response.ok) return
-    const body = OrganizationListSchema.parse(await response.json())
-    setOrganizations(body.organizations)
-    setStayed(false)
+    await load()
+    return true
+  }
+
+  const changeEnabled = async (id: string, action: 'disable' | 'enable'): Promise<boolean> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(`${ORGANIZATION_ROUTES.base}/${id}/${action}`, resolveApiBaseUrl()), {
+        method: 'POST',
+      }),
+    )
+    if (!response) return false
+    const body = OrganizationListSchema.safeParse(await response.json().catch(() => null))
+    if (!body.success) {
+      fail(UNAVAILABLE_TEXT)
+      return false
+    }
+    setOrganizations(body.data.organizations)
+    return true
   }
 
   const byId = new Map(organizations.map((org) => [org.id, org]))
 
   return (
-    <div data-testid="org-tree" data-stayed={stayed ? 'true' : 'false'} className="ne-stack">
+    <div data-testid="org-tree" data-stayed={stepUp ? 'true' : 'false'} className="ne-stack">
+      {stepUp ? (
+        <div data-testid="org-step-up-required" className="ne-card ne-empty">
+          {STEP_UP_REQUIRED_TEXT}
+        </div>
+      ) : null}
+      {error ? <ErrorNotice testId="org-error">{error}</ErrorNotice> : null}
       <ContentCard
         title="组织架构"
         description="停用会级联影响下级组织；启用只恢复当前节点。"
@@ -131,10 +145,10 @@ function OrgNode({
   org: OrganizationNode
   depth: number
   canManage: boolean
-  onCreate: (parentId: string, displayName: string) => Promise<void>
-  onRename: (id: string, displayName: string) => Promise<void>
-  onDisable: (id: string) => Promise<void>
-  onEnable: (id: string) => Promise<void>
+  onCreate: (parentId: string, displayName: string) => Promise<boolean>
+  onRename: (id: string, displayName: string) => Promise<boolean>
+  onDisable: (id: string) => Promise<boolean>
+  onEnable: (id: string) => Promise<boolean>
 }) {
   const [naming, setNaming] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -162,7 +176,11 @@ function OrgNode({
             <NameForm
               testId="org-create"
               label="建立"
-              onSubmit={(displayName) => onCreate(org.id, displayName).then(() => setNaming(false))}
+              onSubmit={(displayName) =>
+                onCreate(org.id, displayName).then((done) => {
+                  if (done) setNaming(false)
+                })
+              }
             />
           ) : (
             <button className="ne-org__action" data-testid="org-create" type="button" onClick={() => setNaming(true)}>
@@ -176,7 +194,11 @@ function OrgNode({
               testId="org-rename"
               label="修改"
               initial={org.displayName}
-              onSubmit={(displayName) => onRename(org.id, displayName).then(() => setRenaming(false))}
+              onSubmit={(displayName) =>
+                onRename(org.id, displayName).then((done) => {
+                  if (done) setRenaming(false)
+                })
+              }
             />
           ) : (
             <button className="ne-org__action" data-testid="org-rename" type="button" onClick={() => setRenaming(true)}>
@@ -218,7 +240,7 @@ function NameForm({
   testId: string
   label: string
   initial?: string
-  onSubmit: (displayName: string) => Promise<void>
+  onSubmit: (displayName: string) => Promise<unknown>
 }) {
   const [displayName, setDisplayName] = useState(initial)
   return (
@@ -242,12 +264,4 @@ function NameForm({
       </button>
     </form>
   )
-}
-
-function authHeaders(json = false): Headers {
-  const headers = new Headers()
-  if (json) headers.set('content-type', 'application/json')
-  const token = accessToken()
-  if (token) headers.set('authorization', `Bearer ${token}`)
-  return headers
 }

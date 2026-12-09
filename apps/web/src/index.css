@@ -775,6 +775,20 @@ textarea {
   color: var(--ne-color-text-muted);
 }
 
+/* 失败提示（antd Alert）：表单里与下一个控件留出间距；堆叠布局已有间距，不再叠加 */
+.ne-error {
+  margin: 0 0 12px;
+}
+
+.ne-stack > .ne-error,
+.ne-session > .ne-error {
+  margin-bottom: 0;
+}
+
+.ne-session > .ne-error {
+  flex: 1 1 100%;
+}
+
 /* Leaflet 内部层级从 400 起，不隔离会盖住吸顶的菜单条；地图容器自成一个层叠上下文。 */
 .leaflet-container {
   isolation: isolate;

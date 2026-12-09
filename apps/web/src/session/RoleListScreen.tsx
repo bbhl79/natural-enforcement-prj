@@ -2,7 +2,15 @@
 // 收到 STEP_UP_REQUIRED 时停在本屏。
 import { useState, type FormEvent } from 'react'
 import { Button } from 'antd'
-import { CATEGORIES, CLEARANCES, PERMISSIONS, type Category, type Clearance, type PermissionId } from '@ne/contracts'
+import {
+  CATEGORIES,
+  CLEARANCES,
+  PERMISSIONS,
+  type Category,
+  type Clearance,
+  type PermissionId,
+  type RoleGrantBlocker,
+} from '@ne/contracts'
 import {
   useCreateRoleMutation,
   useDisableRoleMutation,
@@ -12,8 +20,11 @@ import {
 } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
+import { STEP_UP_REQUIRED_TEXT } from './failure.js'
+import { useRejection } from './use-rejection.js'
 
 const CHOOSABLE = PERMISSIONS.filter((item) => item.customRoleAllowed)
 
@@ -41,7 +52,8 @@ export function RoleListScreen() {
   const [enableRole] = useEnableRoleMutation()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const [stepUpRequired, setStepUpRequired] = useState(false)
+  const [blockers, setBlockers] = useState<readonly RoleGrantBlocker[]>([])
+  const { error, stepUp, clear, rejectError } = useRejection()
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
@@ -57,9 +69,11 @@ export function RoleListScreen() {
       else await updateRole({ code: editing, body }).unwrap()
       setDraft(null)
       setEditing(null)
-      setStepUpRequired(false)
-    } catch (error) {
-      if (isStepUpRequired(error)) setStepUpRequired(true)
+      setBlockers([])
+      clear()
+    } catch (caught) {
+      // 被拒时表单留在原处，已填内容不清空。
+      setBlockers(rejectError(caught).grants)
     }
   }
 
@@ -67,8 +81,10 @@ export function RoleListScreen() {
     try {
       if (action === 'disable') await disableRole(code).unwrap()
       else await enableRole(code).unwrap()
-    } catch (error) {
-      if (isStepUpRequired(error)) setStepUpRequired(true)
+      setBlockers([])
+      clear()
+    } catch (caught) {
+      setBlockers(rejectError(caught).grants)
     }
   }
 
@@ -76,10 +92,28 @@ export function RoleListScreen() {
 
   return (
     <div data-testid="role-list" className="ne-stack">
-      {stepUpRequired ? (
+      {stepUp ? (
         <div data-testid="role-step-up-required" className="ne-card ne-empty">
-          此操作需要先打开免问窗口，请在上方会话条完成二次验证。
+          {STEP_UP_REQUIRED_TEXT}
         </div>
+      ) : null}
+      {error ? <ErrorNotice testId="role-error">{error}</ErrorNotice> : null}
+      {blockers.length > 0 ? (
+        <ContentCard title="挡路授予" description="停用被拒时，先解除这些授予，再重新停用。">
+          <div data-testid="role-disable-blockers" className="ne-stack">
+            {blockers.map((blocker) => (
+              <div
+                key={`${blocker.kind}-${blocker.loginName}-${blocker.organizationName ?? ''}`}
+                className="ne-row"
+              >
+                <StatusTag tone="warning">{blocker.kind === 'taskforce' ? '专班' : '组织归属'}</StatusTag>
+                <span>
+                  {blocker.organizationName ? `${blocker.loginName}（${blocker.organizationName}）` : blocker.loginName}
+                </span>
+              </div>
+            ))}
+          </div>
+        </ContentCard>
       ) : null}
 
       <ContentCard
@@ -287,10 +321,4 @@ export function RoleListScreen() {
       ) : null}
     </div>
   )
-}
-
-function isStepUpRequired(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('data' in error)) return false
-  const data = (error as { data?: unknown }).data
-  return typeof data === 'object' && data !== null && 'code' in data && data.code === 'STEP_UP_REQUIRED'
 }

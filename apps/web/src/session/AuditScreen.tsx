@@ -5,8 +5,13 @@ import { ADMIN_AUDIT_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
+import { useRejection } from './use-rejection.js'
+
+const JSON_HEADERS = { 'content-type': 'application/json' }
 
 interface AuditFilter {
   from: string
@@ -33,6 +38,7 @@ function filled(filter: AuditFilter): Record<string, string> {
 export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const formRef = useRef<HTMLFormElement>(null)
   const [rows, setRows] = useState<Array<{ eventType: string }>>([])
+  const { error, stepUp, attempt, fail } = useRejection()
 
   const readFilter = (): AuditFilter => {
     const data = new FormData(formRef.current ?? undefined)
@@ -46,29 +52,31 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
     }
   }
 
+  // 查询被拒时保留上一轮的结果：操作者还能对着旧表核对筛选条件。
   const query = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const token = accessToken()
     const params = new URLSearchParams(filled(readFilter()))
-    const response = await fetchImpl(new URL(`${ADMIN_AUDIT_ROUTES.query}?${params}`, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-    if (!response.ok) return
-    const body = (await response.json()) as { records?: Array<{ eventType?: string }> }
-    setRows((body.records ?? []).map((record) => ({ eventType: record.eventType ?? '' })))
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(`${ADMIN_AUDIT_ROUTES.query}?${params}`, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const body = (await response.json().catch(() => null)) as { records?: unknown } | null
+    if (!body || !Array.isArray(body.records)) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setRows((body.records as Array<{ eventType?: string }>).map((record) => ({ eventType: record.eventType ?? '' })))
   }
 
   const exportRecords = async (): Promise<void> => {
-    const token = accessToken()
-    const response = await fetchImpl(new URL(ADMIN_AUDIT_ROUTES.export, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify(filled(readFilter())),
-    })
-    if (!response.ok) return
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_AUDIT_ROUTES.export, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(filled(readFilter())),
+      }),
+    )
+    if (!response) return
     const blob = await response.blob()
     const href = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
@@ -80,6 +88,12 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
 
   return (
     <div data-testid="audit-board" className="ne-stack">
+      {stepUp ? (
+        <div data-testid="audit-step-up-required" className="ne-card ne-empty">
+          {STEP_UP_REQUIRED_TEXT}
+        </div>
+      ) : null}
+      {error ? <ErrorNotice testId="audit-error">{error}</ErrorNotice> : null}
       <ContentCard
         title="审计筛选"
         description="查询与导出共用这组条件；导出上限以服务端 50k 条为准。"

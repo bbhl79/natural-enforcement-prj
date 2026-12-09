@@ -45,8 +45,10 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
   const [accountCodes, setAccountCodes] = useState<readonly string[] | null>(null)
   const [at, setAt] = useState(currentPath)
   const hold = (next: StepCredential | null): void => {
-    stepRef.current = next
-    setStep(next)
+    // 收到凭证的时刻记在凭证上：接口的 401 不区分口令不对和凭证过期，鉴别屏按它判过期。
+    const stamped = next === null ? null : { ...next, issuedAt: next.issuedAt ?? Date.now() }
+    stepRef.current = stamped
+    setStep(stamped)
   }
   const showCodes = (next: ShownRecoveryCodes | null): void => {
     codesRef.current = next
@@ -161,6 +163,7 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
           fetchImpl={fetchImpl}
           onStep={hold}
           onSession={() => hold(null)}
+          onExpired={() => hold(null)}
         />
       )
     }
@@ -173,6 +176,7 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
           onStep={hold}
           onSession={() => hold(null)}
           onCodes={showCodes}
+          onExpired={() => hold(null)}
         />
       )
     }
@@ -184,6 +188,7 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
           fetchImpl={fetchImpl}
           onCodes={showCodes}
           onSession={() => hold(null)}
+          onExpired={() => hold(null)}
         />
       )
     }

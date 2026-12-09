@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { Button, Checkbox, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { AuthLayout } from '../ui/AuthLayout.js'
+import { clearLoginNotice, loginNotice } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
@@ -40,8 +41,11 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(remembered !== '')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // 被送回登录页时留下的提示（步骤过期、登录状态失效），提交或离开登录屏后清掉。
+  const [error, setError] = useState<string | null>(() => loginNotice(portal))
   const [forgot, setForgot] = useState(false)
+
+  useEffect(() => () => clearLoginNotice(), [])
 
   const go = (path: string): void => {
     window.history.pushState(null, '', path)

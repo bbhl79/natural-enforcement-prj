@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { ADMIN_SESSION_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { StatusTag } from '../ui/StatusTag.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
+import { useRejection } from './use-rejection.js'
 
 interface LiveSession {
   portal: 'admin' | 'business'
@@ -38,37 +41,45 @@ function actionPath(action: 'unlock' | 'revoke' | 'unbind', loginName: string): 
 export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
   const [people, setPeople] = useState<Person[]>([])
+  const { error, stepUp, attempt, fail } = useRejection()
+
+  const load = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_SESSION_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const body = (await response.json().catch(() => null)) as { people?: unknown } | null
+    if (!body || !isPersonList(body.people)) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setPeople(body.people)
+  }, [attempt, fail, fetchImpl])
 
   useEffect(() => {
-    let cancelled = false
-    const token = accessToken()
-    void fetchImpl(new URL(ADMIN_SESSION_ROUTES.list, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (response) => {
-        const body = (await response.json().catch(() => null)) as { people?: unknown } | null
-        if (!cancelled && body && isPersonList(body.people)) setPeople(body.people)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [fetchImpl])
+    void load()
+  }, [load])
 
+  // 动作成功后重新拉列表：锁定与在线会话是服务端算出来的，屏幕上的旧行不能当结果。
   const act = async (loginName: string, action: 'unlock' | 'revoke' | 'unbind'): Promise<void> => {
-    const token = accessToken()
-    const response = await fetchImpl(new URL(actionPath(action, loginName), resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-    if (response.status !== 403) return
-    const body = (await response.json().catch(() => null)) as { code?: string } | null
-    if (body?.code === 'STEP_UP_REQUIRED') return
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(actionPath(action, loginName), resolveApiBaseUrl()), {
+        method: 'POST',
+      }),
+    )
+    if (!response) return
+    await load()
   }
 
   const mine = current.data?.loginName
   return (
     <div data-testid="session-board" className="ne-stack">
+      {stepUp ? (
+        <div data-testid="session-step-up-required" className="ne-card ne-empty">
+          {STEP_UP_REQUIRED_TEXT}
+        </div>
+      ) : null}
+      {error ? <ErrorNotice testId="session-error">{error}</ErrorNotice> : null}
       <ContentCard
         title="会话与锁定"
         description="强制结束和解除绑定需要免问窗口；当前账号不能对自己执行这些动作。"

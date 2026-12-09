@@ -1,6 +1,7 @@
 // 用户屏幕只占 /admin/users。其他菜单仍是外壳占位。
 // 登录名由操作者填写，不从显示名带出。口令提交成功后清空输入。
-import { useEffect, useState, type FormEvent } from 'react'
+// 每个写动作成功后重新拉列表（#152）；被拒时列表保持原样并给一句提示。
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button, Input } from 'antd'
 import {
   ADMIN_USER_ROUTES,
@@ -15,9 +16,14 @@ import {
 import { resolveApiBaseUrl } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
+import { useRejection } from './use-rejection.js'
+
+const JSON_HEADERS = { 'content-type': 'application/json' }
 
 export function AdminUserScreen({
   canManage,
@@ -33,45 +39,45 @@ export function AdminUserScreen({
   const [renameName, setRenameName] = useState('')
   const [resetPassword, setResetPassword] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [listed, setListed] = useState(0)
+  const { error, stepUp, attempt, fail } = useRejection()
 
-  const load = (): void => {
-    const token = accessToken()
-    void fetchImpl(new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = AdminUserListSchema.safeParse(await response.json())
-        if (!parsed.success) return
-        setUsers(parsed.data.users)
-      })
-      .catch(() => undefined)
-  }
+  const load = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const parsed = AdminUserListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setUsers(parsed.data.users)
+  }, [attempt, fail, fetchImpl])
 
   useEffect(() => {
-    load()
-  }, [fetchImpl, listed])
+    void load()
+  }, [load])
 
-  const post = async (path: string, body: unknown): Promise<Response> => {
-    const token = accessToken()
-    return fetchImpl(new URL(path, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify(body),
-    })
-  }
+  const post = (path: string, body: unknown): Promise<Response | null> =>
+    attempt(() =>
+      authedFetch(fetchImpl, new URL(path, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      }),
+    )
 
   const createUser = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const response = await post(ADMIN_USER_ROUTES.create, { loginName, displayName, password })
-    if (!response.ok) return
-    AdminUserCreatedSchema.parse(await response.json())
+    if (!response) return
+    const parsed = AdminUserCreatedSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
     setPassword('')
-    setListed((value) => value + 1)
+    await load()
   }
 
   const target = users.find((user) => user.id === selectedId) ?? users[0]
@@ -82,18 +88,28 @@ export function AdminUserScreen({
     const response = await post(ADMIN_USER_ROUTES.rename.replace(':id', target.id), {
       displayName: renameName,
     })
-    if (!response.ok) return
-    AdminUserRenamedSchema.parse(await response.json())
+    if (!response) return
+    const parsed = AdminUserRenamedSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
     setRenameName('')
+    await load()
   }
 
   const setEnabled = async (enabled: boolean): Promise<void> => {
     if (!target) return
     const route = enabled ? ADMIN_USER_ROUTES.enable : ADMIN_USER_ROUTES.disable
     const response = await post(route.replace(':id', target.id), {})
-    if (!response.ok) return
+    if (!response) return
     const schema = enabled ? AdminUserEnabledSchema : AdminUserDisabledSchema
-    schema.parse(await response.json())
+    const parsed = schema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    await load()
   }
 
   const reset = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -102,13 +118,23 @@ export function AdminUserScreen({
     const response = await post(ADMIN_USER_ROUTES.resetPassword.replace(':id', target.id), {
       password: resetPassword,
     })
-    if (!response.ok) return
-    AdminPasswordResetSchema.parse(await response.json())
+    if (!response) return
+    const parsed = AdminPasswordResetSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
     setResetPassword('')
   }
 
   return (
     <div data-testid="user-list" className="ne-stack">
+      {stepUp ? (
+        <div data-testid="user-step-up-required" className="ne-card ne-empty">
+          {STEP_UP_REQUIRED_TEXT}
+        </div>
+      ) : null}
+      {error ? <ErrorNotice testId="user-error">{error}</ErrorNotice> : null}
       <ContentCard
         title="用户列表"
         description="选择一行后进行改名、停用、启用或重置口令。"

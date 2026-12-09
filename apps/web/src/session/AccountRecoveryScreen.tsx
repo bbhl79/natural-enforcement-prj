@@ -5,7 +5,9 @@ import { AUTH_ROUTES, RecoveryCodesIssuedSchema, type Portal } from '@ne/contrac
 import { resolveApiBaseUrl } from '../api.js'
 import { AppShell } from '../ui/AppShell.js'
 import { ContentCard } from '../ui/ContentCard.js'
-import { accessToken } from './memory.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
+import { authedFetch } from './authed-fetch.js'
+import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
 
 export interface AccountRecoveryScreenProps {
   portal: Portal
@@ -13,6 +15,8 @@ export interface AccountRecoveryScreenProps {
   codes: readonly string[] | null
   onCodes: (codes: readonly string[] | null) => void
 }
+
+const WRONG_TOTP = '动态口令不正确，请重新输入。'
 
 function go(path: string): void {
   window.history.pushState(null, '', path)
@@ -26,22 +30,37 @@ export function AccountRecoveryScreen({
   onCodes,
 }: AccountRecoveryScreenProps) {
   const [totp, setTotp] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const code = totp.trim()
     if (!/^\d{6}$/.test(code)) return
-    const token = accessToken()
-    const response = await fetchImpl(new URL(AUTH_ROUTES.recoveryCodesRegenerate, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ totp: code }),
-    })
-    if (!response.ok) return
-    const issued = RecoveryCodesIssuedSchema.parse(await response.json())
+    setError(null)
+    let response: Response
+    try {
+      response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.recoveryCodesRegenerate, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ totp: code }),
+      })
+    } catch {
+      setError(NETWORK_TEXT)
+      return
+    }
+    if (!response.ok) {
+      // 会话还在时的 401 就是动态口令不对；令牌失效由 authedFetch 刷新或送回登录页。
+      if (response.status === 401) setError(WRONG_TOTP)
+      else setError(failureText(await readFailure(response)))
+      return
+    }
+    let issued: ReturnType<typeof RecoveryCodesIssuedSchema.parse>
+    try {
+      issued = RecoveryCodesIssuedSchema.parse(await response.json())
+    } catch {
+      setError(UNAVAILABLE_TEXT)
+      return
+    }
     onCodes(issued.recoveryCodes)
   }
 
@@ -84,6 +103,7 @@ export function AccountRecoveryScreen({
                   onChange={(event) => setTotp(event.target.value)}
                 />
               </Form.Item>
+              {error ? <ErrorNotice testId="account-recovery-error">{error}</ErrorNotice> : null}
               <Button data-testid="account-recovery-submit" htmlType="submit" type="primary" block>
                 重新生成
               </Button>

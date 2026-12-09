@@ -5,7 +5,10 @@ import { AUTH_ROUTES, PasswordChangedSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { AppShell } from '../ui/AppShell.js'
 import { ContentCard } from '../ui/ContentCard.js'
-import { accessToken, forgetAccessToken } from './memory.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
+import { authedFetch } from './authed-fetch.js'
+import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
+import { forgetAccessToken } from './memory.js'
 import { loginPath } from './paths.js'
 
 export interface AccountPasswordScreenProps {
@@ -13,6 +16,9 @@ export interface AccountPasswordScreenProps {
   fetchImpl?: typeof fetch
   onSignedOut: () => void
 }
+
+const WRONG_CURRENT = '当前口令不正确，请重新输入。'
+const REJECTED_NEW = '新口令未通过校验：请检查长度与字符类别，并避免与近期用过的口令重复。'
 
 function go(path: string): void {
   window.history.pushState(null, '', path)
@@ -22,20 +28,35 @@ function go(path: string): void {
 export function AccountPasswordScreen({ portal, fetchImpl = fetch, onSignedOut }: AccountPasswordScreenProps) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const token = accessToken()
-    const response = await fetchImpl(new URL(AUTH_ROUTES.password, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ currentPassword, password }),
-    })
-    if (!response.ok) return
-    PasswordChangedSchema.parse(await response.json())
+    setError(null)
+    let response: Response
+    try {
+      response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.password, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ currentPassword, password }),
+      })
+    } catch {
+      setError(NETWORK_TEXT)
+      return
+    }
+    if (!response.ok) {
+      // 会话还在时的 401 就是当前口令不对；令牌失效由 authedFetch 刷新或送回登录页。
+      if (response.status === 401) setError(WRONG_CURRENT)
+      else if (response.status === 400) setError(REJECTED_NEW)
+      else setError(failureText(await readFailure(response)))
+      return
+    }
+    try {
+      PasswordChangedSchema.parse(await response.json())
+    } catch {
+      setError(UNAVAILABLE_TEXT)
+      return
+    }
     forgetAccessToken()
     onSignedOut()
     go(loginPath(portal))
@@ -76,6 +97,7 @@ export function AccountPasswordScreen({ portal, fetchImpl = fetch, onSignedOut }
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Form.Item>
+              {error ? <ErrorNotice testId="account-password-error">{error}</ErrorNotice> : null}
               <Button data-testid="account-password-submit" htmlType="submit" type="primary" block>
                 改密
               </Button>

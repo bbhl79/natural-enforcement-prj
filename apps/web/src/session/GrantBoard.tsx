@@ -1,6 +1,6 @@
 // 授权屏幕（规格 §22）。先选用户，再列出归属。挡路关系不自动删除。
-// 收到 STEP_UP_REQUIRED 时停在本屏。
-import { useEffect, useState, type FormEvent } from 'react'
+// 收到 STEP_UP_REQUIRED 时停在本屏；其余拒绝给一句中文提示（#152）。
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import {
   ADMIN_AFFILIATION_ROUTES,
@@ -21,10 +21,16 @@ import { resolveApiBaseUrl } from '../api.js'
 import { dataScopeLabel } from '../lib/scope-label.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { NETWORK_TEXT, STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
 import { orgName, orgOptions } from './org-options.js'
+import { useRejection } from './use-rejection.js'
+
+const JSON_HEADERS = { 'content-type': 'application/json' }
+const AFFILIATION_BLOCKER_HINT = '这条挡路关系来自组织归属授予，请在归属列表里解除该角色后再重新授予。'
 
 type Blocker = { kind: string; loginName: string; organizationName?: string }
 
@@ -37,75 +43,83 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
   const [dataScope, setDataScope] = useState<DataScope>('org')
   const [roleCode, setRoleCode] = useState('')
   const [blockers, setBlockers] = useState<Blocker[]>([])
-  const [stepUpRequired, setStepUpRequired] = useState(false)
   const [listed, setListed] = useState(0)
+  const { error, stepUp, clear, fail, reject, attempt } = useRejection()
 
-  useEffect(() => {
-    const token = accessToken()
-    void fetchImpl(new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = AdminUserListSchema.safeParse(await response.json())
-        if (!parsed.success) return
-        setUsers(parsed.data.users)
-      })
-      .catch(() => undefined)
-  }, [fetchImpl])
+  const loadUsers = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const parsed = AdminUserListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setUsers(parsed.data.users)
+  }, [attempt, fail, fetchImpl])
 
-  useEffect(() => {
-    const token = accessToken()
-    void fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = OrganizationListSchema.safeParse(await response.json())
-        if (!parsed.success) return
-        setOrganizations(parsed.data.organizations)
-      })
-      .catch(() => undefined)
-  }, [fetchImpl])
+  const loadOrganizations = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const parsed = OrganizationListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setOrganizations(parsed.data.organizations)
+  }, [attempt, fail, fetchImpl])
 
-  useEffect(() => {
+  const loadAffiliations = useCallback(async (): Promise<void> => {
     if (!userId) {
       setAffiliations([])
       return
     }
-    const token = accessToken()
     const url = new URL(ADMIN_AFFILIATION_ROUTES.list, resolveApiBaseUrl())
     url.searchParams.set('userId', userId)
-    void fetchImpl(url, { headers: token ? { authorization: `Bearer ${token}` } : {} })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = AffiliationListSchema.safeParse(await response.json())
-        if (!parsed.success) return
-        setAffiliations(parsed.data.affiliations)
-      })
-      .catch(() => undefined)
-  }, [fetchImpl, userId, listed])
+    const response = await attempt(() => authedFetch(fetchImpl, url))
+    if (!response) return
+    const parsed = AffiliationListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setAffiliations(parsed.data.affiliations)
+  }, [attempt, fail, fetchImpl, userId])
+
+  useEffect(() => {
+    void loadUsers()
+    void loadOrganizations()
+  }, [loadUsers, loadOrganizations])
+
+  useEffect(() => {
+    void loadAffiliations()
+  }, [loadAffiliations, listed])
 
   const selected = affiliations[0]
 
+  // 被拒时列表保持原样：挡路关系要列出来给人看，不能顺手把归属清掉。
   const send = async (path: string, method: string, body: unknown): Promise<void> => {
-    const token = accessToken()
-    const response = await fetchImpl(new URL(path, resolveApiBaseUrl()), {
-      method,
-      headers: {
-        ...(body === null ? {} : { 'content-type': 'application/json' }),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body === null ? {} : { body: JSON.stringify(body) }),
-    })
+    clear()
+    let response: Response
+    try {
+      response = await authedFetch(fetchImpl, new URL(path, resolveApiBaseUrl()), {
+        method,
+        ...(body === null ? {} : { headers: JSON_HEADERS, body: JSON.stringify(body) }),
+      })
+    } catch {
+      fail(NETWORK_TEXT)
+      return
+    }
     if (response.ok) {
-      setStepUpRequired(false)
+      setBlockers([])
       setListed((value) => value + 1)
       return
     }
-    const payload = (await response.json().catch(() => null)) as { code?: string; grants?: Blocker[] } | null
-    if (payload?.code === 'STEP_UP_REQUIRED') setStepUpRequired(true)
-    if (payload?.code === 'ADMIN_ROLE_GRANT_BLOCKED') setBlockers(payload.grants ?? [])
+    const failure = await reject(response)
+    setBlockers(failure.grants.map((grant) => ({ ...grant })))
   }
 
   const create = (event: FormEvent): void => {
@@ -119,13 +133,49 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
     })
   }
 
+  /** 专班挡路关系经专班接口解除。点下去才删，拒绝授予时不自己删。 */
+  const removeTaskforceBlocker = async (loginName: string): Promise<boolean> => {
+    const listedTaskforces = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (!listedTaskforces) return false
+    const parsed = TaskforceListSchema.safeParse(await listedTaskforces.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return false
+    }
+    const hit = parsed.data.taskforces
+      .filter((taskforce) => taskforce.status === 'active')
+      .flatMap((taskforce) =>
+        taskforce.members
+          .filter((member) => member.loginName === loginName)
+          .map((member) => ({ taskforceId: taskforce.id, membershipId: member.id })),
+      )[0]
+    if (!hit) {
+      fail('没有找到这条专班成员关系，可能已被他人解除，请刷新后重试。')
+      return false
+    }
+    const removed = await attempt(() =>
+      authedFetch(
+        fetchImpl,
+        new URL(
+          ADMIN_TASKFORCE_ROUTES.member.replace(':id', hit.taskforceId).replace(':membershipId', hit.membershipId),
+          resolveApiBaseUrl(),
+        ),
+        { method: 'DELETE' },
+      ),
+    )
+    return removed !== null
+  }
+
   return (
     <div data-testid="grant-board" className="ne-stack">
-      {stepUpRequired ? (
+      {stepUp ? (
         <div data-testid="grant-step-up-required" className="ne-card ne-empty">
-          此操作需要先打开免问窗口，请在上方会话条完成二次验证。
+          {STEP_UP_REQUIRED_TEXT}
         </div>
       ) : null}
+      {error ? <ErrorNotice testId="grant-error">{error}</ErrorNotice> : null}
 
       <ContentCard title="选择用户" description="授权按用户组织归属生效，先选择要查看的用户。">
         <FormField label="用户" htmlFor="grant-user">
@@ -333,8 +383,11 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
                   size="small"
                   autoInsertSpace={false}
                   onClick={() => {
-                    if (blocker.kind !== 'taskforce') return
-                    void removeTaskforceBlocker(fetchImpl, blocker.loginName).then((removed) => {
+                    if (blocker.kind !== 'taskforce') {
+                      fail(AFFILIATION_BLOCKER_HINT)
+                      return
+                    }
+                    void removeTaskforceBlocker(blocker.loginName).then((removed) => {
                       if (!removed) return
                       setBlockers((current) =>
                         current.filter(
@@ -353,32 +406,6 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
       ) : null}
     </div>
   )
-}
-
-/** 专班挡路关系经专班接口解除。点下去才删，拒绝授予时不自己删。 */
-async function removeTaskforceBlocker(fetchImpl: typeof fetch, loginName: string): Promise<boolean> {
-  const token = accessToken()
-  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
-  const listed = await fetchImpl(new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl()), { headers })
-  if (!listed.ok) return false
-  const parsed = TaskforceListSchema.safeParse(await listed.json())
-  if (!parsed.success) return false
-  const hit = parsed.data.taskforces
-    .filter((taskforce) => taskforce.status === 'active')
-    .flatMap((taskforce) =>
-      taskforce.members
-        .filter((member) => member.loginName === loginName)
-        .map((member) => ({ taskforceId: taskforce.id, membershipId: member.id })),
-    )[0]
-  if (!hit) return false
-  const removed = await fetchImpl(
-    new URL(
-      ADMIN_TASKFORCE_ROUTES.member.replace(':id', hit.taskforceId).replace(':membershipId', hit.membershipId),
-      resolveApiBaseUrl(),
-    ),
-    { method: 'DELETE', headers },
-  )
-  return removed.ok
 }
 
 function narrower(scope: DataScope): DataScope {

@@ -2,13 +2,37 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import { ADMIN_STEP_UP_ROUTES, AUTH_ROUTES, StepUpOpenedSchema } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { StatusTag } from '../ui/StatusTag.js'
+import { authedFetch } from './authed-fetch.js'
+import { NETWORK_TEXT, TOO_MANY_REQUESTS_TEXT, UNAVAILABLE_TEXT } from './failure.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 import { accountPasswordPath, accountRecoveryPath, loginPath } from './paths.js'
+
+/** 打开免问窗口被拒时给操作者的一句话。会话失效由 authedFetch 刷新或送回登录页，不走这里。 */
+function stepUpFailureText(status: number, open: boolean): string {
+  switch (status) {
+    case 401:
+      return open
+        ? '动态口令不正确或已使用；免问窗口仍在有效期内，无需重复打开。'
+        : '动态口令不正确，请重新输入。'
+    case 403:
+      return '当前会话不能打开免问窗口。'
+    case 400:
+      return '请输入 6 位动态口令。'
+    case 429:
+      return TOO_MANY_REQUESTS_TEXT
+    default:
+      return UNAVAILABLE_TEXT
+  }
+}
 
 export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
   const [asking, setAsking] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const busy = useRef(false)
   const totpRef = useRef<HTMLInputElement>(null)
   const [openedUntil, setOpenedUntil] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
@@ -38,23 +62,40 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
     })
   }
 
-  const submitStepUp = async (code?: string): Promise<void> => {
-    const totp = code ?? totpRef.current?.value ?? ''
-    const token = accessToken()
-    const response = await fetchImpl(new URL(ADMIN_STEP_UP_ROUTES.stepUp, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ totp }),
-    })
-    if (!response.ok) return
-    const opened = StepUpOpenedSchema.parse(await response.json())
-    setOpenedUntil(opened.stepUpExpiresAt)
-    setTick((value) => value + 1)
-    if (totpRef.current) totpRef.current.value = ''
-    setAsking(false)
+  const submitStepUp = async (): Promise<void> => {
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
+    setError(null)
+    const totp = totpRef.current?.value ?? ''
+    try {
+      const response = await authedFetch(fetchImpl, new URL(ADMIN_STEP_UP_ROUTES.stepUp, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ totp }),
+      })
+      if (!response.ok) {
+        setError(stepUpFailureText(response.status, open))
+        return
+      }
+      let opened: ReturnType<typeof StepUpOpenedSchema.parse>
+      try {
+        opened = StepUpOpenedSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      setOpenedUntil(opened.stepUpExpiresAt)
+      setTick((value) => value + 1)
+      if (totpRef.current) totpRef.current.value = ''
+      setAsking(false)
+    } catch {
+      setError(NETWORK_TEXT)
+    } finally {
+      busy.current = false
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -62,7 +103,15 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
       <StatusTag tone={open ? 'success' : 'neutral'}>
         {open ? '免问窗口已开启' : '免问窗口未开启'}
       </StatusTag>
-      <Button data-testid="step-up" htmlType="button" size="small" onClick={() => setAsking(true)}>
+      <Button
+        data-testid="step-up"
+        htmlType="button"
+        size="small"
+        onClick={() => {
+          setError(null)
+          setAsking(true)
+        }}
+      >
         打开免问窗口
       </Button>
       {asking ? (
@@ -89,12 +138,14 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
             className="ne-session__confirm"
             data-testid="step-up-submit"
             type="button"
+            disabled={submitting}
             onClick={() => void submitStepUp()}
           >
             打开免问窗口
           </button>
         </form>
       ) : null}
+      {error ? <ErrorNotice testId="step-up-error">{error}</ErrorNotice> : null}
       <span
         data-testid="step-up-remaining"
         hidden

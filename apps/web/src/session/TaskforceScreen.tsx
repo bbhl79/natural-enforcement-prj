@@ -1,6 +1,7 @@
 // 专班屏幕（规格 §22）。列表一进来就渲染，哪怕响应不是列表。
 // 收到 STEP_UP_REQUIRED 时停在 /admin/taskforces，不把人带去别处。
-import { useEffect, useState, type FormEvent } from 'react'
+// 写动作被拒时给一句中文提示（#152），成功才重新拉列表。
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
 import {
   ADMIN_TASKFORCE_ROUTES,
@@ -16,10 +17,15 @@ import {
 import { resolveApiBaseUrl } from '../api.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
 import { StatusTag } from '../ui/StatusTag.js'
-import { accessToken } from './memory.js'
+import { authedFetch } from './authed-fetch.js'
+import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
 import { orgOptions } from './org-options.js'
+import { useRejection } from './use-rejection.js'
+
+const JSON_HEADERS = { 'content-type': 'application/json' }
 
 export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) {
   const [taskforces, setTaskforces] = useState<TaskforceList['taskforces']>([])
@@ -28,64 +34,55 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
   const [displayName, setDisplayName] = useState('')
   const [leadOrganizationId, setLeadOrganizationId] = useState('')
   const [userId, setUserId] = useState('')
-  const [stepUpRequired, setStepUpRequired] = useState(false)
+  const { error, stepUp, attempt, fail } = useRejection()
 
-  const load = (): void => {
-    const token = accessToken()
-    void fetchImpl(new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl()), {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = TaskforceListSchema.safeParse(await response.json())
-        if (!parsed.success) return
-        setTaskforces(parsed.data.taskforces)
-      })
-      .catch(() => undefined)
-  }
+  const load = useCallback(async (): Promise<void> => {
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_TASKFORCE_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (!response) return
+    const parsed = TaskforceListSchema.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) {
+      fail(UNAVAILABLE_TEXT)
+      return
+    }
+    setTaskforces(parsed.data.taskforces)
+  }, [attempt, fail, fetchImpl])
 
-  const loadOptions = (): void => {
-    const token = accessToken()
-    const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
-    void fetchImpl(new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl()), { headers })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = OrganizationListSchema.safeParse(await response.json())
-        if (parsed.success) setOrganizations(parsed.data.organizations)
-      })
-      .catch(() => undefined)
-    void fetchImpl(new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl()), { headers })
-      .then(async (response) => {
-        if (!response.ok) return
-        const parsed = AdminUserListSchema.safeParse(await response.json())
-        if (parsed.success) setUsers(parsed.data.users)
-      })
-      .catch(() => undefined)
-  }
+  const loadOptions = useCallback(async (): Promise<void> => {
+    const orgs = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ORGANIZATION_ROUTES.base, resolveApiBaseUrl())),
+    )
+    if (orgs) {
+      const parsed = OrganizationListSchema.safeParse(await orgs.json().catch(() => null))
+      if (parsed.success) setOrganizations(parsed.data.organizations)
+      else fail(UNAVAILABLE_TEXT)
+    }
+    const listed = await attempt(() =>
+      authedFetch(fetchImpl, new URL(ADMIN_USER_ROUTES.list, resolveApiBaseUrl())),
+    )
+    if (listed) {
+      const parsed = AdminUserListSchema.safeParse(await listed.json().catch(() => null))
+      if (parsed.success) setUsers(parsed.data.users)
+      else fail(UNAVAILABLE_TEXT)
+    }
+  }, [attempt, fail, fetchImpl])
 
   useEffect(() => {
-    load()
-    loadOptions()
-  }, [fetchImpl])
+    void load()
+    void loadOptions()
+  }, [load, loadOptions])
 
   const send = async (path: string, method: string, body: unknown): Promise<boolean> => {
-    const token = accessToken()
-    const response = await fetchImpl(new URL(path, resolveApiBaseUrl()), {
-      method,
-      headers: {
-        ...(body === null ? {} : { 'content-type': 'application/json' }),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body === null ? {} : { body: JSON.stringify(body) }),
-    })
-    if (response.ok) {
-      setStepUpRequired(false)
-      load()
-      return true
-    }
-    const payload = (await response.json().catch(() => null)) as { code?: string } | null
-    if (response.status === 403 && payload?.code === 'STEP_UP_REQUIRED') setStepUpRequired(true)
-    return false
+    const response = await attempt(() =>
+      authedFetch(fetchImpl, new URL(path, resolveApiBaseUrl()), {
+        method,
+        ...(body === null ? {} : { headers: JSON_HEADERS, body: JSON.stringify(body) }),
+      }),
+    )
+    if (!response) return false
+    await load()
+    return true
   }
 
   const create = (event: FormEvent): void => {
@@ -101,11 +98,12 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
 
   return (
     <div data-testid="taskforce-list" className="ne-stack">
-      {stepUpRequired ? (
+      {stepUp ? (
         <div data-testid="taskforce-step-up-required" className="ne-card ne-empty">
-          此操作需要先打开免问窗口，请在上方会话条完成二次验证。
+          {STEP_UP_REQUIRED_TEXT}
         </div>
       ) : null}
+      {error ? <ErrorNotice testId="taskforce-error">{error}</ErrorNotice> : null}
 
       <div className="ne-grid-2">
         <ContentCard title="建立专班" description="指定牵头组织；协作组织与成员可在建立后维护。">

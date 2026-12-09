@@ -4,6 +4,9 @@ import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { AuthLayout } from '../ui/AuthLayout.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
+import { classifyStepFailure, NETWORK_TEXT, stepFailureText, UNAVAILABLE_TEXT } from './failure.js'
+import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { recoveryCodesPath } from './paths.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
@@ -14,22 +17,66 @@ export interface BindScreenProps {
   fetchImpl?: typeof fetch
   onCodes: (shown: ShownRecoveryCodes) => void
   onSession: (accessToken: string) => void
+  /** 步骤凭证已经失效：清掉手里这一张。 */
+  onExpired?: () => void
 }
 
-export function BindScreen({ portal, step, fetchImpl = fetch, onCodes, onSession }: BindScreenProps) {
+const REJECTED = '动态口令不正确，请核对认证器后重新输入。'
+
+export function BindScreen({
+  portal,
+  step,
+  fetchImpl = fetch,
+  onCodes,
+  onSession,
+  onExpired,
+}: BindScreenProps) {
   const [totp, setTotp] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  // 失败次数跟着凭证走：换了一张凭证就从头数。
+  const [rejected, setRejected] = useState({ token: step.stepToken, count: 0 })
+  const failures = rejected.token === step.stepToken ? rejected.count : 0
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const code = totp.trim()
     if (!/^\d{6}$/.test(code)) return
-    const response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
-    })
-    const result = LoginResultSchema.parse(await response.json())
-    if ('stepToken' in result || !('recoveryCodes' in result)) return
+    setError(null)
+    let response: Response
+    try {
+      response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
+      })
+    } catch {
+      setError(NETWORK_TEXT)
+      return
+    }
+    if (!response.ok) {
+      const failed = failures + 1
+      setRejected({ token: step.stepToken, count: failed })
+      const kind = classifyStepFailure(response.status, step.issuedAt, failed)
+      const text = stepFailureText(kind, REJECTED)
+      if (kind === 'expired' || kind === 'exhausted') {
+        onExpired?.()
+        backToLogin(portal, text)
+        return
+      }
+      setError(text)
+      return
+    }
+    let result: ReturnType<typeof LoginResultSchema.parse>
+    try {
+      result = LoginResultSchema.parse(await response.json())
+    } catch {
+      setError(UNAVAILABLE_TEXT)
+      return
+    }
+    if ('stepToken' in result || !('recoveryCodes' in result)) {
+      setError('绑定未完成，请重新登录。')
+      return
+    }
     rememberAccessToken(result.accessToken)
     onSession(result.accessToken)
     onCodes({ portal, codes: result.recoveryCodes })
@@ -63,6 +110,7 @@ export function BindScreen({ portal, step, fetchImpl = fetch, onCodes, onSession
               onChange={(event) => setTotp(event.target.value)}
             />
           </Form.Item>
+          {error ? <ErrorNotice testId="login-bind-error">{error}</ErrorNotice> : null}
           <Button data-testid="login-bind-submit" htmlType="submit" type="primary" size="large" block>
             绑定
           </Button>

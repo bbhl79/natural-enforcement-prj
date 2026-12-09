@@ -4,6 +4,9 @@ import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { AuthLayout } from '../ui/AuthLayout.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
+import { classifyStepFailure, NETWORK_TEXT, stepFailureText, UNAVAILABLE_TEXT } from './failure.js'
+import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
@@ -14,7 +17,12 @@ export interface ForcedPasswordScreenProps {
   fetchImpl?: typeof fetch
   onStep: (step: StepCredential) => void
   onSession: (accessToken: string) => void
+  /** 步骤凭证已经失效：清掉手里这一张。 */
+  onExpired?: () => void
 }
+
+const REJECTED = '新口令未通过校验：请检查长度与字符类别，并避免与近期用过的口令重复。'
+const EXHAUSTED = '改密尝试次数已用尽，请重新登录。'
 
 export function ForcedPasswordScreen({
   portal,
@@ -22,8 +30,13 @@ export function ForcedPasswordScreen({
   fetchImpl = fetch,
   onStep,
   onSession,
+  onExpired,
 }: ForcedPasswordScreenProps) {
   const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  // 失败次数跟着凭证走：换了一张凭证就从头数。
+  const [rejected, setRejected] = useState({ token: step.stepToken, count: 0 })
+  const failures = rejected.token === step.stepToken ? rejected.count : 0
 
   const go = (path: string): void => {
     window.history.pushState(null, '', path)
@@ -32,12 +45,37 @@ export function ForcedPasswordScreen({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const response = await fetchImpl(new URL(AUTH_ROUTES.loginPassword, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ stepToken: step.stepToken, password }),
-    })
-    const result = LoginResultSchema.parse(await response.json())
+    setError(null)
+    let response: Response
+    try {
+      response = await fetchImpl(new URL(AUTH_ROUTES.loginPassword, resolveApiBaseUrl()), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, password }),
+      })
+    } catch {
+      setError(NETWORK_TEXT)
+      return
+    }
+    if (!response.ok) {
+      const failed = failures + 1
+      setRejected({ token: step.stepToken, count: failed })
+      const kind = classifyStepFailure(response.status, step.issuedAt, failed)
+      if (kind === 'expired' || kind === 'exhausted') {
+        onExpired?.()
+        backToLogin(portal, kind === 'exhausted' ? EXHAUSTED : stepFailureText(kind, REJECTED))
+        return
+      }
+      setError(stepFailureText(kind, REJECTED))
+      return
+    }
+    let result: ReturnType<typeof LoginResultSchema.parse>
+    try {
+      result = LoginResultSchema.parse(await response.json())
+    } catch {
+      setError(UNAVAILABLE_TEXT)
+      return
+    }
     if ('stepToken' in result) {
       if (result.step === 'secondFactor') {
         onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
@@ -58,7 +96,9 @@ export function ForcedPasswordScreen({
       if (result.step === 'changePassword') {
         onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
         go(forcedPasswordPath(portal))
+        return
       }
+      setError('登录流程状态异常，请重新登录。')
       return
     }
     rememberAccessToken(result.accessToken)
@@ -85,6 +125,7 @@ export function ForcedPasswordScreen({
               onChange={(event) => setPassword(event.target.value)}
             />
           </Form.Item>
+          {error ? <ErrorNotice testId="login-password-error">{error}</ErrorNotice> : null}
           <Button data-testid="login-password-submit" htmlType="submit" type="primary" size="large" block>
             改密
           </Button>

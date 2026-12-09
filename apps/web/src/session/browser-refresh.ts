@@ -52,7 +52,9 @@ function currentPortal(): Portal {
   return portalOf(window.location.pathname)
 }
 
-export async function refreshAccess(fetchImpl: typeof fetch = fetch): Promise<RefreshOutcome> {
+let flight: Promise<RefreshOutcome> | null = null
+
+async function runRefresh(fetchImpl: typeof fetch): Promise<RefreshOutcome> {
   const portal = currentPortal()
   const coordinator = createRefreshCoordinator({
     portal,
@@ -63,6 +65,19 @@ export async function refreshAccess(fetchImpl: typeof fetch = fetch): Promise<Re
   const outcome = await coordinator.refresh()
   if (outcome.ok) rememberAccessToken(outcome.accessToken)
   return outcome
+}
+
+/**
+ * 页内单飞：同一页里并发的多次刷新（RTK Query 的多个 401、管理端各屏自己的请求）共用同一次，
+ * 只打一次服务端。跨标签的互斥仍由 Web Locks 与 BroadcastChannel 负责。
+ */
+export function refreshAccess(fetchImpl: typeof fetch = fetch): Promise<RefreshOutcome> {
+  if (flight === null) {
+    flight = runRefresh(fetchImpl).finally(() => {
+      flight = null
+    })
+  }
+  return flight
 }
 
 export function refreshRequest(portal: Portal = 'business'): { url: string; method: 'POST'; body: string } {
