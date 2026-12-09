@@ -69,7 +69,7 @@ async function establish(request: APIRequestContext): Promise<FieldSession> {
   }
 }
 
-async function playwrightFetch(
+export async function playwrightFetch(
   request: APIRequestContext,
   input: string,
   init: { method: string; headers: Record<string, string>; body: string } | undefined,

@@ -36,6 +36,17 @@ export function adminRoleGrantBlocked(blockers: RoleGrantBlocker[]): ConflictExc
   })
 }
 
+/**
+ * 反方向的不变量：持有预置三员角色的用户只有根组织那一条归属（数据范围全部），
+ * 任何归属和专班上都没有自定义角色授予。授三员时由 ADMIN_ROLE_GRANT_BLOCKED 清场，
+ * 这一侧由本码挡住。
+ */
+export const PRESET_HOLDER_BLOCKED = 'PRESET_HOLDER_BLOCKED'
+
+export function presetHolderBlocked(message: string): ConflictException {
+  return new ConflictException({ message, code: PRESET_HOLDER_BLOCKED })
+}
+
 export interface AffiliationActor {
   userId: string
   loginName: string
@@ -89,6 +100,9 @@ export class AffiliationService {
         select: { id: true, loginName: true, displayName: true },
       })
       if (!user) throw new NotFoundException('用户不存在')
+      if (await holdsPresetRole(tx, user.id)) {
+        throw presetHolderBlocked('持有三员角色的用户只有根组织这一条归属，不能再建归属')
+      }
       const organization = await tx.organization.findUnique({
         where: { id: body.organizationId },
         select: { id: true, displayName: true, isRoot: true },
@@ -357,6 +371,9 @@ async function placeCustomGrant(
   role: { id: string; code: string },
 ): Promise<PlacedGrant> {
   const affiliation = await loadOne(tx, id)
+  if (await holdsPresetRole(tx, affiliation.userId)) {
+    throw presetHolderBlocked('持有三员角色的用户不能再持有自定义角色')
+  }
   const already = affiliation.grants.some((grant) => grant.role.code === role.code)
   if (!already) {
     await tx.roleGrant.create({ data: { affiliationId: affiliation.id, roleId: role.id } })
@@ -441,6 +458,17 @@ async function loadRoles(
   if (roles.length !== new Set(codes).size) throw new NotFoundException('角色不存在')
   if (roles.some((role) => role.preset)) throw new ConflictException('建立归属时不能授三员')
   return roles
+}
+
+/**
+ * 这名用户是否已经持有任一预置三员角色。停用组织上暂停生效的授予也算：
+ * 不变量说的是「持有」，不看组织当前是否启用。
+ */
+async function holdsPresetRole(tx: AffiliationTx, userId: string): Promise<boolean> {
+  const grants = await tx.roleGrant.count({
+    where: { affiliation: { userId }, role: { preset: true } },
+  })
+  return grants > 0
 }
 
 async function presetBlockers(

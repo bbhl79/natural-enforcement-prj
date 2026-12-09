@@ -18,7 +18,12 @@ export class OrganizationService {
     @Inject(AUDIT_FAILURE) private readonly auditFailure: AuditFailure,
   ) {}
 
-  async list(): Promise<OrganizationList> {
+  /**
+   * 组织树。列表要求 `org:read` 或 `org:manage`（规格 §17）：审计管理员两样都没有。
+   * 停用与重新启用之后回读整棵树时已经查过 `org:manage`，不再重复判定。
+   */
+  async list(actor?: OrganizationActor): Promise<OrganizationList> {
+    if (actor) this.requireRead(actor)
     const rows = await this.db.organization.findMany({
       select: orgSelect,
       orderBy: { createdAt: 'asc' },
@@ -193,6 +198,12 @@ export class OrganizationService {
 
   private requireManage(actor: OrganizationActor): void {
     if (!actor.permissions.includes('org:manage')) throw new ForbiddenException('没有这个权限')
+  }
+
+  /** 没有权限点的 403 不带 STEP_UP_REQUIRED，形态与 OrganizationManageGuard 一致。 */
+  private requireRead(actor: OrganizationActor): void {
+    if (actor.permissions.includes('org:manage') || actor.permissions.includes('org:read')) return
+    throw new ForbiddenException('没有这个权限')
   }
 }
 

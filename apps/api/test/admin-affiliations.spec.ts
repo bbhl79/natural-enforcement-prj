@@ -6,6 +6,7 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/bootstrap.js'
+import { PRESET_HOLDER_BLOCKED } from '../src/affiliation/affiliation.service.js'
 import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { MutableClock } from '../src/auth/clock.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
@@ -372,6 +373,119 @@ describe('一个用户最多一个三员角色', () => {
         dataScope: 'all',
         roles: [{ code: 'sysadmin', preset: true }],
       })
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('持有三员角色的用户不能再拿自定义角色或第二条归属', () => {
+  it('在根归属上给三员用户授自定义角色被拒绝，授予不变，也登不进业务端', async () => {
+    const issuedAt = 1_700_400_450_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, actor, issuedAt)
+      expect(session.status).toBe(200)
+      await openWindow(app, session.sessionId, issuedAt)
+      const target = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const role = await customRole(app, `t174c-${target.loginName.slice(-6)}`, [
+        'business:enter',
+        'point:read',
+        'evidence:read',
+      ])
+      const affiliationId = await rootAffiliationId(app, target.id)
+      const before = await grantsOf(app, target.id)
+
+      const rejected = await postJson(
+        baseUrl,
+        `/api/admin/affiliations/${affiliationId}/grants`,
+        session.accessToken,
+        { roleCode: role.code },
+      )
+      expect(rejected.status).toBe(409)
+      const error = (await rejected.json()) as { code?: string; message?: string }
+      expect(error.code).toBe(PRESET_HOLDER_BLOCKED)
+      expect(error.code).not.toBe('ADMIN_ROLE_GRANT_BLOCKED')
+      expect(await grantsOf(app, target.id)).toEqual(before)
+      expect((await businessLogin(baseUrl, target)).status).not.toBe(200)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('给三员用户新建归属被拒绝：非根不带角色、非根带自定义角色、根上带自定义角色都不落库', async () => {
+    const issuedAt = 1_700_400_460_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, actor, issuedAt)
+      expect(session.status).toBe(200)
+      await openWindow(app, session.sessionId, issuedAt)
+      const target = await temporaryAdmin(app, issuedAt, 'sysadmin')
+      const org = await childOrg(app, `越权${target.loginName.slice(-6)}`)
+      const role = await customRole(app, `t174d-${target.loginName.slice(-6)}`, ['business:enter', 'point:read'])
+      const root = await app.get(PrismaService).organization.findFirstOrThrow({
+        where: { isRoot: true },
+        select: { id: true },
+      })
+      const before = await grantsOf(app, target.id)
+
+      for (const body of [
+        { organizationId: org.id, dataScope: 'org', roleCodes: [] },
+        { organizationId: org.id, dataScope: 'all', roleCodes: [role.code] },
+        { organizationId: root.id, dataScope: 'all', roleCodes: [role.code] },
+      ]) {
+        const rejected = await postJson(baseUrl, '/api/admin/affiliations', session.accessToken, {
+          userId: target.id,
+          ...body,
+        })
+        expect(rejected.status, JSON.stringify(body)).toBe(409)
+        const error = (await rejected.json()) as { code?: string }
+        expect(error.code, JSON.stringify(body)).toBe(PRESET_HOLDER_BLOCKED)
+        expect(await grantsOf(app, target.id)).toEqual(before)
+      }
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('不是三员的用户照旧可以建归属并授自定义角色', async () => {
+    const issuedAt = 1_700_400_470_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, actor, issuedAt)
+      expect(session.status).toBe(200)
+      await openWindow(app, session.sessionId, issuedAt)
+      const target = await temporaryPlain(app)
+      const org = await childOrg(app, `照旧${target.loginName.slice(-6)}`)
+      const role = await customRole(app, `t174e-${target.loginName.slice(-6)}`, ['business:enter'])
+
+      const created = await postJson(baseUrl, '/api/admin/affiliations', session.accessToken, {
+        userId: target.id,
+        organizationId: org.id,
+        dataScope: 'org',
+        roleCodes: [role.code],
+      })
+      expect(created.status).toBe(201)
+      const affiliation = (await created.json()) as { id: string; roles: Array<{ code: string }> }
+      expect(affiliation.roles.map((item) => item.code)).toEqual([role.code])
     } finally {
       clock.set({ epochMs: null })
       await app.close()

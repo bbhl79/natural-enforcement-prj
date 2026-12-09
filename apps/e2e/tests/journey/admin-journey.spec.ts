@@ -4,9 +4,9 @@
 // 审计管理员打开窗口后导出，请求带 Authorization，正文是 JSONL。
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import { totp } from '@ne/auth-testkit'
 import { API_BASE, RUN_ID, WEB_BASE } from '../common.js'
 import { journeyLogin } from '../../src/journey-login.js'
+import { seedAdminSession } from './seed-admin.js'
 
 const SEED_LOGINS = [
   process.env.NE_SEED_FIELD_LOGIN,
@@ -18,15 +18,14 @@ const SEED_LOGINS = [
 const FIELD_PASSWORD = 'Field-Pass1!'
 
 test('系统管理员建组织与用户，安全管理员授角色被挡住，审计管理员导出 JSONL', async ({ page }) => {
-  const sysadminLogin = required('NE_SEED_SYSADMIN_LOGIN')
-  const sysadminPassword = required('NE_SEED_SYSADMIN_PASSWORD')
-  const sysadminSecret = new TextEncoder().encode(required('NE_SEED_SYSADMIN_TOTP'))
   const organizationName = `${RUN_ID}-${randomUUID().slice(0, 8)}`
   const loginName = journeyLogin(RUN_ID, 1)
   expect(loginName.startsWith('139')).toBe(true)
   expect(SEED_LOGINS).not.toContain(loginName)
 
-  await signInAdmin(page, sysadminLogin, sysadminPassword, sysadminSecret)
+  // 三员登录由 @ne/auth-testkit 的 signInAdmin 完成，页面经刷新 Cookie 接手这条会话。
+  await seedAdminSession(page, 'sysadmin', { browser: true })
+  await openAdmin(page)
   await expect(page.getByTestId('org-tree')).toBeVisible()
   const root = page.locator('[data-testid="org-node"]').filter({
     has: page.getByTestId('org-display-name').getByText('广州市规划和自然资源局', { exact: true }),
@@ -50,7 +49,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await expect(created).toBeVisible()
   await created.locator('[data-testid^="user-select-"]').click()
 
-  await openStepUp(page, sysadminSecret)
+  await seedAdminSession(page, 'sysadmin', { stepUp: true })
   await page.getByTestId('user-reset-password-value').fill('Field-Pass2!')
   const reset = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().includes('/reset-password'),
@@ -60,11 +59,9 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await page.getByTestId('logout').click()
   await expect(page.getByTestId('login-form')).toBeVisible()
 
-  const secadminLogin = required('NE_SEED_SECADMIN_LOGIN')
-  const secadminPassword = required('NE_SEED_SECADMIN_PASSWORD')
-  const secadminSecret = new TextEncoder().encode(required('NE_SEED_SECADMIN_TOTP'))
-  await signInAdmin(page, secadminLogin, secadminPassword, secadminSecret)
-  const beforeReload = await readDeadline(page, secadminSecret)
+  const secadmin = await seedAdminSession(page, 'secadmin', { stepUp: true, browser: true })
+  await openAdmin(page)
+  const beforeReload = await stepUpDeadline(page.request, secadmin.accessToken)
   const sessionToken = await bearerFrom(page)
   const remaining = page.getByTestId('step-up-remaining')
   await expect(remaining).toHaveAttribute('data-open', 'true')
@@ -113,7 +110,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await expect(affiliation).toBeVisible()
   const affiliationId = ((await affiliation.getAttribute('data-testid')) ?? '').replace('affiliation-row-', '')
 
-  await openStepUp(page, secadminSecret)
+  await seedAdminSession(page, 'secadmin', { stepUp: true })
   await page.getByTestId('affiliation-role').fill(roleCode)
   const granted = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().includes('/grants'),
@@ -134,11 +131,8 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await expect(page.getByTestId(`affiliation-roles-${affiliationId}`)).toContainText(roleCode)
   await page.getByTestId('logout').click()
 
-  const auditLogin = required('NE_SEED_AUDITADMIN_LOGIN')
-  const auditPassword = required('NE_SEED_AUDITADMIN_PASSWORD')
-  const auditSecret = new TextEncoder().encode(required('NE_SEED_AUDITADMIN_TOTP'))
-  await signInAdmin(page, auditLogin, auditPassword, auditSecret)
-  await openStepUp(page, auditSecret)
+  await seedAdminSession(page, 'auditadmin', { stepUp: true, browser: true })
+  await openAdmin(page)
   const from = new Date(Date.now() - 60 * 60 * 1000).toISOString()
   const to = new Date(Date.now() + 60 * 1000).toISOString()
   await page.getByTestId('audit-from').fill(from)
@@ -160,64 +154,6 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   expect(record.eventType?.length).toBeGreaterThan(0)
 })
 
-const usedTotpSteps = new Set<number>()
-
-async function freshTotp(secret: Uint8Array): Promise<string> {
-  // 服务端接受当前步和相邻一步，同一步不能再用。等到一个还没提交过的步。
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const now = Date.now()
-    for (let delta = 0; delta <= 1; delta += 1) {
-      const at = now + delta * 30_000
-      const step = Math.floor(at / 30_000)
-      if (usedTotpSteps.has(step)) continue
-      usedTotpSteps.add(step)
-      return totp(secret, at)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 30_000 - (now % 30_000) + 200))
-  }
-  throw new Error('没有可用的动态口令步')
-}
-
-async function signInAdmin(page: Page, loginName: string, password: string, secret: Uint8Array): Promise<void> {
-  await page.goto(`${WEB_BASE}/admin/login`)
-  await page.getByTestId('login-name').fill(loginName)
-  await page.getByTestId('login-password').fill(password)
-  await page.getByTestId('login-submit').click()
-  await expect(page.getByTestId('login-mfa-form')).toBeVisible()
-  await page.getByTestId('login-totp').fill(await freshTotp(secret))
-  await page.getByTestId('login-mfa-submit').click()
-  await expect(page.getByTestId('admin-session-bar')).toBeVisible()
-}
-
-async function openStepUp(page: Page, secret: Uint8Array): Promise<void> {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if ((await page.getByTestId('step-up-form').count()) === 0) {
-      await page.getByTestId('step-up').click()
-    }
-    await page.getByTestId('step-up-totp').fill(await freshTotp(secret))
-    const opened = page.waitForResponse(
-      (response) => response.request().method() === 'POST' && response.url().includes('/api/admin/step-up'),
-    )
-    await page.getByTestId('step-up-submit').click()
-    if ((await opened).status() === 200) {
-      await expect(page.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true')
-      return
-    }
-  }
-  throw new Error('免问窗口没有打开')
-}
-
-async function readDeadline(page: Page, secret: Uint8Array): Promise<string> {
-  const seen = page.waitForResponse(
-    (response) => response.request().method() === 'POST' && response.url().includes('/api/admin/step-up'),
-  )
-  await openStepUp(page, secret)
-  const opened = await seen
-  const body = (await opened.json()) as { stepUpExpiresAt?: string }
-  if (!body.stepUpExpiresAt) throw new Error('免问窗口没有到期时刻')
-  return body.stepUpExpiresAt
-}
-
 async function bearerFrom(page: Page): Promise<string> {
   const seen = page.waitForRequest(
     (request) =>
@@ -232,8 +168,19 @@ async function bearerFrom(page: Page): Promise<string> {
   return token
 }
 
-function required(name: string): string {
-  const value = process.env[name]
-  if (!value) throw new Error(`缺少 ${name}`)
-  return value
+/** 页面接手帮手建好的管理会话：刷新 Cookie 在这个浏览器上下文里，落地后自己取访问令牌。 */
+async function openAdmin(page: Page): Promise<void> {
+  await page.goto(`${WEB_BASE}/admin`)
+  await expect(page.getByTestId('admin-session-bar')).toBeVisible()
+}
+
+/** 免问窗口的截止时刻。F5 之后不得后移。 */
+async function stepUpDeadline(request: Page['request'], accessToken: string): Promise<string> {
+  const me = await request.get(`${API_BASE}/auth/me`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  })
+  if (me.status() !== 200) throw new Error(`会话查询失败：HTTP ${me.status()}`)
+  const body = (await me.json()) as { stepUpExpiresAt?: string | null }
+  if (!body.stepUpExpiresAt) throw new Error('免问窗口没有到期时刻')
+  return body.stepUpExpiresAt
 }

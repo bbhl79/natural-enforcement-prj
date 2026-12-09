@@ -52,8 +52,8 @@ export class OrganizationController {
   })
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '不是管理会话，或没有查看组织的权限', standardSchema: HttpErrorSchema })
-  list(): Promise<OrganizationList> {
-    return this.orgs.list()
+  list(@Req() req: OrganizationRequest): Promise<OrganizationList> {
+    return this.orgs.list(actorOf(req))
   }
 
   @Post()

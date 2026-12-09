@@ -1,6 +1,12 @@
 // 种子进程（与 devenv seed 同一条 pnpm 入口）。登录名从 NE_SEED_* 读，不写死号码。
 import { argon2Sync, timingSafeEqual } from 'node:crypto'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { INestApplication } from '@nestjs/common'
+import { signInAdmin } from '@ne/auth-testkit'
+import { createApp } from '../src/bootstrap.js'
 import {
   createTempDatabase,
   invokeSeed,
@@ -8,6 +14,7 @@ import {
   openPrisma,
   seedEnv,
   wipeSeedUsers,
+  withDatabaseUrl,
 } from './seed-harness.js'
 
 const TOTP_KEY = 'ab'.repeat(32)
@@ -34,9 +41,9 @@ const PASSWORDS = {
 } as const
 
 const TOTPS = {
-  NE_SEED_SYSADMIN_TOTP: 'sysadmin-totp-secret',
-  NE_SEED_SECADMIN_TOTP: 'secadmin-totp-secret',
-  NE_SEED_AUDITADMIN_TOTP: 'auditadmin-totp-secret',
+  NE_SEED_SYSADMIN_TOTP: 'AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT',
+  NE_SEED_SECADMIN_TOTP: 'DPEHXAQ25GITO4P6V2JFJNEZDIA3ZKNI',
+  NE_SEED_AUDITADMIN_TOTP: 'XWQT6UMS23LKU6QDT7L4ZZLOSZJZSNFL',
 } as const
 
 function validSeed(mark: 'dev' | 'e2e' = 'dev'): Record<string, string> {
@@ -281,6 +288,17 @@ describe('身份种子', () => {
     expect(await userCount()).toBe(0)
   }, 120_000)
 
+  it('三员动态口令密钥不是 Base32 时拒绝，不落用户', async () => {
+    for (const secret of ['sysadmin-totp-secret', 'not base32!', 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ0']) {
+      const result = await invokeSeed(
+        seedEnv(ctx.url!, { ...validSeed(), NE_SEED_SYSADMIN_TOTP: secret }),
+      )
+      expect(result.code, `${secret} ${result.stderr}`).not.toBe(0)
+      expect(await userCount()).toBe(0)
+      expect(await auditCount()).toBe(0)
+    }
+  }, 120_000)
+
   it('旧登录名还在且新名字空闲时只改登录名', async () => {
     const db = openPrisma(ctx.url!)
     try {
@@ -395,6 +413,57 @@ describe('已有开发库', () => {
       expect(await db.auditRecord.count()).toBe(beforeAudit)
     } finally {
       await db.$disconnect()
+    }
+  }, 180_000)
+})
+
+describe('种子三员能过第二因子', () => {
+  it('按注入的 Base32 密钥用 signInAdmin 登录三名三员，都建立管理会话', async () => {
+    const created = await createTempDatabase()
+    const restored = new Map<string, string | undefined>()
+    let app: INestApplication | undefined
+    try {
+      const migrated = await migrateDatabase(created.url)
+      expect(migrated.code, migrated.stderr).toBe(0)
+      const seeded = await invokeSeed(seedEnv(created.url, validSeed('dev')))
+      expect(seeded.code, seeded.stderr).toBe(0)
+
+      // 帮手只读 NE_SEED_*；应用要用同一把加密密钥解种子落库的密文。
+      for (const [key, value] of Object.entries({
+        ...LOGINS,
+        ...PASSWORDS,
+        ...TOTPS,
+        TOTP_ENCRYPTION_KEY: TOTP_KEY,
+      })) {
+        if (!restored.has(key)) restored.set(key, process.env[key])
+        process.env[key] = value
+      }
+      app = await withDatabaseUrl(created.url, () => createApp({ logger: false }))
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const sessionDir = await mkdtemp(join(tmpdir(), 'ne-seed-admin-'))
+
+      for (const persona of ['sysadmin', 'secadmin', 'auditadmin'] as const) {
+        const session = await signInAdmin(persona, {
+          baseUrl,
+          database: created.url,
+          fetch: (input, init) => fetch(input, init),
+          clock: { now: () => Date.now() },
+          sessionDir,
+        })
+        expect(session.portal, persona).toBe('admin')
+        const me = await fetch(`${baseUrl}/auth/me`, {
+          headers: { authorization: `Bearer ${session.accessToken}` },
+        })
+        expect(me.status, persona).toBe(200)
+      }
+    } finally {
+      await app?.close()
+      for (const [key, value] of restored) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      await created.drop()
     }
   }, 180_000)
 })

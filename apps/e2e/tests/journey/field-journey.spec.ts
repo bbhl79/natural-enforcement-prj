@@ -10,7 +10,7 @@ import { provisionFieldUser } from './provision.js'
 const NEXT_PASSWORD = 'Field-Pass2!'
 
 test('互联网入口的新一线用户绑定恢复码，改密后旧访问令牌失效', async ({ page }) => {
-  const person = await provisionFieldUser(page.request, 2)
+  const person = await provisionFieldUser(page, 2)
   expect(person.loginName.startsWith('139')).toBe(true)
   expect(person.loginName).not.toBe(process.env.NE_SEED_FIELD_LOGIN)
 
@@ -30,10 +30,7 @@ test('互联网入口的新一线用户绑定恢复码，改密后旧访问令�
   await expect(codes.first()).toBeVisible()
   const recovery = (await codes.first().innerText()).trim()
   expect(recovery.length).toBeGreaterThan(0)
-  const issued = page.waitForRequest((request) => (request.headers().authorization ?? '').startsWith('Bearer '))
   await page.getByTestId('recovery-codes-continue').click()
-  const previous = ((await issued).headers().authorization ?? '').slice('Bearer '.length)
-  expect(previous.length).toBeGreaterThan(0)
   await expect(page.getByTestId('business-shell')).toBeVisible()
   await expect(page.getByTestId('recovery-code-value')).toHaveCount(0)
   await page.evaluate((path) => {
@@ -50,8 +47,17 @@ test('互联网入口的新一线用户绑定恢复码，改密后旧访问令�
   await page.getByTestId('login-submit').click()
   await expect(page).toHaveURL(/\/login\/mfa$/)
   await page.getByTestId('login-recovery-code').fill(recovery)
+  // 抓用恢复码建立会话之后、改密之前发出的那一枚访问令牌。
+  const established = page.waitForRequest((request) => (request.headers().authorization ?? '').startsWith('Bearer '))
   await page.getByTestId('login-mfa-submit').click()
   await expect(page.getByTestId('business-shell')).toBeVisible()
+  const previous = ((await established).headers().authorization ?? '').slice('Bearer '.length)
+  expect(previous.length).toBeGreaterThan(0)
+  // 改密之前它可用；改密之后被拒绝才有意义。
+  const usable = await page.request.get(`${API_BASE}/auth/me`, {
+    headers: { authorization: `Bearer ${previous}` },
+  })
+  expect(usable.status()).toBe(200)
 
   await page.evaluate((path) => {
     window.history.pushState(null, '', path)

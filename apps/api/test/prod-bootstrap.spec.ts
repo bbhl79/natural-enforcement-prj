@@ -345,9 +345,9 @@ describe('生产引导', () => {
         NE_SEED_SYSADMIN_PASSWORD: adminPassword(),
         NE_SEED_SECADMIN_PASSWORD: adminPassword(),
         NE_SEED_AUDITADMIN_PASSWORD: adminPassword(),
-        NE_SEED_SYSADMIN_TOTP: 'sysadmin-totp-secret',
-        NE_SEED_SECADMIN_TOTP: 'secadmin-totp-secret',
-        NE_SEED_AUDITADMIN_TOTP: 'auditadmin-totp-secret',
+        NE_SEED_SYSADMIN_TOTP: 'AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT',
+        NE_SEED_SECADMIN_TOTP: 'DPEHXAQ25GITO4P6V2JFJNEZDIA3ZKNI',
+        NE_SEED_AUDITADMIN_TOTP: 'XWQT6UMS23LKU6QDT7L4ZZLOSZJZSNFL',
         TOTP_ENCRYPTION_KEY: TOTP_KEY,
       }),
     )

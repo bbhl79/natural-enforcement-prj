@@ -106,7 +106,8 @@ const ACCOUNT_SPECS: readonly AccountSpec[] = [
 type Account = {
   login: string
   password: string
-  totp: string | null
+  /** Base32 解码后的原始字节，与产品绑定流程落库的形态一致。 */
+  totp: Buffer | null
   legacy: string
   roleCode: string
   displayName: string
@@ -136,7 +137,7 @@ function readAccounts(env: NodeJS.ProcessEnv): Account[] {
     const login = required(env, spec.loginEnv)
     const reason = rejectLoginName(login)
     if (reason) throw new SeedRefused(`${spec.loginEnv} ${reason}，种子拒绝运行`)
-    const totp = spec.totpEnv === null ? null : required(env, spec.totpEnv)
+    const totp = spec.totpEnv === null ? null : totpSecretBytes(required(env, spec.totpEnv), spec.totpEnv)
     return {
       login,
       password: required(env, spec.passwordEnv),
@@ -157,6 +158,32 @@ function totpKey(raw: string): Buffer {
     throw new SeedRefused('TOTP_ENCRYPTION_KEY 必须是 64 位十六进制')
   }
   return Buffer.from(raw, 'hex')
+}
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+
+/**
+ * 环境变量里的三员动态口令密钥是无填充 Base32，落库的是解码后的原始字节。
+ * 产品绑定流程存的就是 `freshTotpSecret().raw`，校验端直接拿它当 HMAC 密钥；
+ * 种子按 Base32 原文的 UTF-8 字节落库会让真实鉴权 App 和 @ne/auth-testkit 都登不上。
+ */
+function totpSecretBytes(value: string, envName: string): Buffer {
+  const normalized = value.replace(/=+$/u, '').toUpperCase()
+  const bytes: number[] = []
+  let bits = 0
+  let acc = 0
+  for (const char of normalized) {
+    const index = BASE32.indexOf(char)
+    if (index < 0) throw new SeedRefused(`${envName} 不是 Base32，种子拒绝运行`)
+    acc = (acc << 5) | index
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((acc >>> bits) & 0xff)
+    }
+  }
+  if (bytes.length === 0) throw new SeedRefused(`${envName} 不是 Base32，种子拒绝运行`)
+  return Buffer.from(bytes)
 }
 
 type SeedTx = {
@@ -307,8 +334,7 @@ async function runSeed(
             enabled: true,
             passwordHash,
             mustChangePassword: false,
-            totpSecret:
-              account.totp === null ? null : cipher.encrypt(Buffer.from(account.totp, 'utf8'), id),
+            totpSecret: account.totp === null ? null : cipher.encrypt(account.totp, id),
             affiliations: {
               create: {
                 organizationId: root.id,

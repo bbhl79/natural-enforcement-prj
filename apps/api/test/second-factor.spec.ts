@@ -33,8 +33,28 @@ function seedSysadmin(): { loginName: string; password: string; secret: Uint8Arr
   const password = process.env.NE_SEED_SYSADMIN_PASSWORD
   const totp = process.env.NE_SEED_SYSADMIN_TOTP
   if (!loginName || !password || !totp) throw new Error('缺少种子系统管理员登录环境变量')
-  // 种子把 Base32 原文当 UTF-8 加密落库，校验端解密后按同样的字节算 HMAC。
-  return { loginName, password, secret: Buffer.from(totp, 'utf8') }
+  // 种子落库的是 Base32 解码后的原始字节，与产品绑定流程一致；校验端拿它当 HMAC 密钥。
+  return { loginName, password, secret: decodeBase32(totp) }
+}
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+
+function decodeBase32(input: string): Uint8Array {
+  const normalized = input.replace(/=+$/u, '').toUpperCase()
+  let bits = 0
+  let value = 0
+  const bytes: number[] = []
+  for (const char of normalized) {
+    const index = BASE32.indexOf(char)
+    if (index < 0) throw new Error('种子动态口令密钥不是 Base32')
+    value = (value << 5) | index
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((value >>> bits) & 0xff)
+    }
+  }
+  return Uint8Array.from(bytes)
 }
 
 beforeAll(async () => {

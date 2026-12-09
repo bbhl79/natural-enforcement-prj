@@ -6,57 +6,12 @@ import { expect, test, type Page } from '@playwright/test'
 import { totp } from '@ne/auth-testkit'
 import { WEB_BASE } from '../common.js'
 import { provisionFieldUser } from './provision.js'
+import { seedAdminSession } from './seed-admin.js'
 
 const SYSTEM_NAME = '广州市规划和自然资源局监督监管与执法协同系统'
 const NEXT_PASSWORD = 'Field-Pass2!'
 
 test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-
-function required(name: string): string {
-  const value = process.env[name]
-  if (!value) throw new Error(`缺少 ${name}`)
-  return value
-}
-
-const usedTotpSteps = new Set<number>()
-
-async function freshTotp(secret: Uint8Array): Promise<string> {
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const now = Date.now()
-    for (let delta = 0; delta <= 1; delta += 1) {
-      const at = now + delta * 30_000
-      const step = Math.floor(at / 30_000)
-      if (usedTotpSteps.has(step)) continue
-      usedTotpSteps.add(step)
-      return totp(secret, at)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 30_000 - (now % 30_000) + 200))
-  }
-  throw new Error('没有可用的动态口令步')
-}
-
-/**
- * 交一次动态口令。一步只能用一次，上一个测试文件刚用过同一步时服务端会拒，
- * 这里换下一步重交，不把「被别的文件用掉」当成界面缺陷。
- */
-async function submitTotp(page: Page, secret: Uint8Array, input: string, submit: string, path: string): Promise<void> {
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
-    const answered = page.waitForResponse(
-      (response) => response.request().method() === 'POST' && response.url().endsWith(path),
-    )
-    await page.getByTestId(input).fill(await freshTotp(secret))
-    await page.getByTestId(submit).click()
-    if ((await answered).ok()) return
-  }
-  throw new Error(`${path} 连续四次被拒绝`)
-}
-
-/** 等到当前与下一步动态口令都没被本文件用过，再让建用户帮手去登录。 */
-async function waitForUnusedStep(): Promise<void> {
-  const step = Math.floor(Date.now() / 30_000)
-  if (!usedTotpSteps.has(step) && !usedTotpSteps.has(step + 1)) return
-  await new Promise((resolve) => setTimeout(resolve, 30_000 - (Date.now() % 30_000) + 500))
-}
 
 async function expectNoOverflow(page: Page, where: string): Promise<void> {
   // e2e 的 tsconfig 不带 DOM 库，浏览器里的表达式按字符串交给页面执行。
@@ -70,29 +25,17 @@ const UNLABELED_CELLS =
 
 test('管理端 390：菜单可达、列表带标签、页面不横向溢出', async ({ page }) => {
   test.setTimeout(240_000)
-  const loginName = required('NE_SEED_SECADMIN_LOGIN')
-  const password = required('NE_SEED_SECADMIN_PASSWORD')
-  const secret = new TextEncoder().encode(required('NE_SEED_SECADMIN_TOTP'))
 
   await page.goto(`${WEB_BASE}/admin/login`)
   await expect(page.getByTestId('login-form')).toBeVisible()
   await expect(page.getByText(SYSTEM_NAME).first()).toBeVisible()
   await expectNoOverflow(page, '管理端登录页')
 
-  await page.getByTestId('login-name').fill(loginName)
-  await page.getByTestId('login-password').fill(password)
-  await page.getByTestId('login-submit').click()
-  await expect(page.getByTestId('login-mfa-form')).toBeVisible()
-  await expectNoOverflow(page, '管理端二次验证页')
-  await submitTotp(page, secret, 'login-totp', 'login-mfa-submit', '/auth/login/second-factor')
+  // 种子安全管理员的登录与免问窗口都由 @ne/auth-testkit 的 signInAdmin 完成。
+  await seedAdminSession(page, 'secadmin', { stepUp: true, browser: true })
+  await page.goto(`${WEB_BASE}/admin`)
   await expect(page.getByTestId('admin-session-bar')).toBeVisible()
   await expect(page.getByTestId('admin-menu')).toBeVisible()
-
-  if ((await page.getByTestId('step-up-form').count()) === 0) {
-    await page.getByTestId('step-up').click()
-  }
-  await expect(page.getByTestId('step-up-form')).toBeVisible()
-  await submitTotp(page, secret, 'step-up-totp', 'step-up-submit', '/admin/step-up')
   await expect(page.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true')
 
   const menus = await page
@@ -114,9 +57,8 @@ test('管理端 390：菜单可达、列表带标签、页面不横向溢出', a
 
 test('业务端 390：首次登录各屏与工作台不横向溢出，地图不超出视口', async ({ page }) => {
   test.setTimeout(240_000)
-  await waitForUnusedStep()
   // 归属建在根组织上并给全部数据范围，工作台才会带上种子点位，列表的窄屏形态才有的可查。
-  const person = await provisionFieldUser(page.request, 3, {
+  const person = await provisionFieldUser(page, 3, {
     onRoot: true,
     permissions: ['business:enter', 'point:create', 'point:read', 'evidence:create', 'evidence:read'],
   })

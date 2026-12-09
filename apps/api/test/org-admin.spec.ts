@@ -72,6 +72,42 @@ describe('组织列表要管理会话', () => {
     }
   })
 
+  it('没有 org:read 也没有 org:manage 的管理会话列出组织得到 403，且 code 不是 STEP_UP_REQUIRED', async () => {
+    const issuedAt = 1_700_300_150_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const auditor = await temporaryAdmin(app, issuedAt, 'auditadmin')
+      const reader = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const manager = await temporaryAdmin(app, issuedAt, 'sysadmin')
+      const audit = await adminLogin(app, baseUrl, auditor, issuedAt)
+      const read = await adminLogin(app, baseUrl, reader, issuedAt)
+      const managed = await adminLogin(app, baseUrl, manager, issuedAt)
+
+      const denied = await fetch(`${baseUrl}/api/admin/orgs`, {
+        headers: { authorization: `Bearer ${audit.accessToken}` },
+      })
+      expect(denied.status).toBe(403)
+      expect((await denied.json()) as { code?: string }).not.toMatchObject({ code: 'STEP_UP_REQUIRED' })
+
+      // org:read 只能查看，org:manage 也能查看。
+      for (const token of [read.accessToken, managed.accessToken]) {
+        const listed = await fetch(`${baseUrl}/api/admin/orgs`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+        expect(listed.status).toBe(200)
+        const body = (await listed.json()) as { organizations: OrgNode[] }
+        expect(body.organizations.some((org) => org.isRoot)).toBe(true)
+      }
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
   it('业务会话列出组织得到 403', async () => {
     const issuedAt = 1_700_300_100_000
     const clock = new MutableClock()
