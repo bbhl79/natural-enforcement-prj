@@ -27,7 +27,9 @@ import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 import { temporaryAdmin, temporaryAdminLogin } from './seed-harness.js'
-import { EVIDENCE_PROCESSING_FAILED_MESSAGE } from '../src/queue/evidence-queue.constants.js'
+import { Queue } from 'bullmq'
+import { Redis } from 'ioredis'
+import { EVIDENCE_PROCESSING_FAILED_MESSAGE, redisUrl } from '../src/queue/evidence-queue.constants.js'
 import { StorageService } from '../src/storage/storage.service.js'
 import { WorkerModule } from '../src/worker/worker.module.js'
 
@@ -73,7 +75,24 @@ afterAll(async () => {
   if (points) await points.deleteByNamePrefix(PREFIX).catch(() => undefined)
   await ctx.worker?.close()
   await ctx.app?.close()
+  await forgetQueue()
 })
+
+/**
+ * 队列键在 `bull:` 下，不走 AUTH_REDIS_PREFIX，沙箱清理管不到。
+ * 本文件的队列只自己用，用完整个删掉，否则每跑一次就留一组键在开发 Redis 里。
+ * worker 已先关闭，这里没有在消费的任务。
+ */
+async function forgetQueue(): Promise<void> {
+  const connection = new Redis(redisUrl(), { maxRetriesPerRequest: 1, connectTimeout: 2_000 })
+  const queue = new Queue(QUEUE_NAME, { connection })
+  try {
+    await queue.obliterate({ force: true })
+  } finally {
+    await queue.close()
+    connection.disconnect()
+  }
+}
 
 async function jfetch(path: string, init?: RequestInit): Promise<Response> {
   const scope = ctx.scope
