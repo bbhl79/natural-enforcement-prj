@@ -23,6 +23,17 @@ model EnforcementPoint {
   name      String                       @unique
   location  Unsupported("geography(Point,4326)")?
   createdAt DateTime                     @default(now())
+  // 所属组织从创建起不可空。迁移前已有的记录归于根。创建人可以空：旧记录不回填。
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdById    String?
+  createdBy      User?        @relation("PointCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  // 安全标记：一个等级加一组范畴。常规标记的范畴为空。
+  clearance      String
+  categories     String[]     @default([])
+  // 作用域是进行中专班时写下的成员关系。组织归属写下的记录保持为空，之后也不补。
+  taskforceMembershipId String?
+  taskforceMembership   TaskforceMembership? @relation(fields: [taskforceMembershipId], references: [id], onDelete: Restrict)
   evidenceRecords EvidenceRecord[]
 }
 
@@ -31,6 +42,15 @@ model EvidenceRecord {
   id           String           @id
   pointId      Int?
   point        EnforcementPoint? @relation(fields: [pointId], references: [id])
+  // 所属组织从创建起不可空。迁移前已有的记录归于根。创建人可以空：旧记录不回填。
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdById    String?
+  createdBy      User?        @relation("EvidenceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  clearance      String
+  categories     String[]     @default([])
+  taskforceMembershipId String?
+  taskforceMembership   TaskforceMembership? @relation(fields: [taskforceMembershipId], references: [id], onDelete: Restrict)
   bucket       String
   objectKey    String
   originalName String
@@ -43,4 +63,217 @@ model EvidenceRecord {
   updatedAt    DateTime         @updatedAt
 
   @@index([status])
+}
+
+// 身份模型（#155）。根组织与三员预置角色由迁移插入，触发器拒绝运行期改写。
+// 审计表只追加：迁移里的语句级触发器拒绝 UPDATE / DELETE / TRUNCATE。
+
+model Organization {
+  id           String       @id @default(uuid())
+  displayName  String
+  parentId     String?
+  parent       Organization?  @relation("OrgTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     Organization[] @relation("OrgTree")
+  enabled        Boolean      @default(true)
+  // 启用时为空。停用时是 self，或只因上级级联的 cascade。
+  disabledReason String?
+  isRoot         Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  affiliations OrganizationAffiliation[]
+  points       EnforcementPoint[]
+  evidence     EvidenceRecord[]
+  taskforceOrganizations TaskforceOrganization[]
+}
+
+model User {
+  id                 String   @id @default(uuid())
+  loginName          String   @unique
+  displayName        String
+  enabled            Boolean  @default(true)
+  passwordHash       String
+  mustChangePassword Boolean  @default(false)
+  // 口令被接受时记下的时刻。到期拿它加上档位周期和当前时钟比。空表示还没有记下。
+  passwordChangedAt  DateTime?
+  // 被接受的口令是否达到管理档。重评只看这个判定和更换时刻，不留明文。
+  passwordMeetsAdminTier Boolean @default(false)
+  totpSecret         String?
+  // 结束全部会话时加一。步骤凭证记下签发时的值，提交时对不上就作废。
+  generation         Int      @default(0)
+  // 锁定解开的时刻。空表示未锁定。到期与否拿它和当前时钟比，不在这一票实现锁定策略。
+  lockedUntil        DateTime?
+  createdAt          DateTime @default(now())
+  affiliations       OrganizationAffiliation[]
+  sessions           Session[]
+  stepCredentials    StepCredential[]
+  passwordHistory    PasswordHistory[]
+  recoveryCodes      RecoveryCode[]
+  createdPoints      EnforcementPoint[] @relation("PointCreator")
+  createdEvidence    EvidenceRecord[]   @relation("EvidenceCreator")
+  taskforceMemberships TaskforceMembership[]
+}
+
+// 近 5 次口令哈希。只存哈希，按更换时刻从新到旧取。
+model PasswordHistory {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  passwordHash String
+  createdAt    DateTime
+
+  @@index([userId, createdAt])
+}
+
+// 会话与步骤凭证（#157）。到期与空闲拿记下的时刻和注入时钟比，不靠 Redis TTL。
+// 刷新令牌与步骤凭证只存哈希。
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  portal           String
+  generation       Int
+  refreshHash      String
+  // 上一枚已旋转走的刷新令牌哈希。再拿它来只结束这一条，不签发新令牌。
+  previousRefreshHash String?
+  createdAt        DateTime
+  lastActivityAt   DateTime
+  absoluteExpiresAt DateTime
+  idleExpiresAt    DateTime
+  revokedAt        DateTime?
+  // 免问窗口的到期时刻。空表示窗口关着。到期拿它和当前时钟比，不靠键的剩余时间。
+  stepUpExpiresAt  DateTime?
+}
+
+model StepCredential {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  portal    String
+  step      String
+  tokenHash String
+  expiresAt DateTime
+  createdAt DateTime
+  // 签发时的用户世代号。停用、重置口令或管理资格变化会让它和用户对不上。
+  generation Int
+  // 改密凭证的失败次数。复杂度或历史防重没通过也算。用尽后必须重新登录。
+  failures   Int      @default(0)
+  // 尚未绑定时的临时种子，AES-256-GCM，附加认证数据是用户 id。校验通过才写入用户。
+  pendingTotpSecret String?
+
+  @@unique([userId, portal])
+}
+
+// 恢复码只存哈希。明文只在生成当次的响应里。用掉的记下时刻，不删行。
+model RecoveryCode {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  codeHash   String
+  createdAt  DateTime
+  consumedAt DateTime?
+
+  @@unique([userId, codeHash])
+  @@index([userId])
+}
+
+model OrganizationAffiliation {
+  id             String       @id @default(uuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  dataScope      String
+  grants         RoleGrant[]
+
+  @@unique([userId, organizationId])
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  displayName String
+  preset      Boolean          @default(false)
+  clearance   String
+  categories  String[]         @default([])
+  enabled     Boolean          @default(true)
+  permissions RolePermission[]
+  grants      RoleGrant[]
+  taskforceGrants TaskforceGrant[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+}
+
+model RoleGrant {
+  id            String                  @id @default(uuid())
+  affiliationId String
+  affiliation   OrganizationAffiliation @relation(fields: [affiliationId], references: [id], onDelete: Restrict)
+  roleId        String
+  role          Role                    @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([affiliationId, roleId])
+}
+
+// 专班不在组织树上。状态只有进行中和已归档，归档后不能再打开。
+model Taskforce {
+  id           String   @id @default(uuid())
+  displayName  String
+  status       String   @default("active")
+  createdAt    DateTime @default(now())
+  organizations TaskforceOrganization[]
+  memberships  TaskforceMembership[]
+}
+
+// 触达名单只覆盖被点名的组织本身。lead 为真的恰好一条，是牵头组织。
+model TaskforceOrganization {
+  id             String       @id @default(uuid())
+  taskforceId    String
+  taskforce      Taskforce    @relation(fields: [taskforceId], references: [id], onDelete: Restrict)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead           Boolean      @default(false)
+
+  @@unique([taskforceId, organizationId])
+}
+
+// 一个用户在一个专班上最多一条成员关系。授予挂在这条关系上，不挂在组织归属上。
+model TaskforceMembership {
+  id          String       @id @default(uuid())
+  taskforceId String
+  taskforce   Taskforce    @relation(fields: [taskforceId], references: [id], onDelete: Restrict)
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  grants      TaskforceGrant[]
+  points      EnforcementPoint[]
+  evidence    EvidenceRecord[]
+
+  @@unique([taskforceId, userId])
+}
+
+model TaskforceGrant {
+  id           String              @id @default(uuid())
+  membershipId String
+  membership   TaskforceMembership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  roleId       String
+  role         Role                @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([membershipId, roleId])
+}
+
+model AuditRecord {
+  id             String   @id @default(uuid())
+  occurredAt     DateTime @default(now())
+  eventType      String
+  success        Boolean
+  actorLogin     String?
+  actorDisplay   String?
+  targetLogin    String?
+  targetDisplay  String?
+  sourceNote     String?
+  beforeSnapshot Json?
+  afterSnapshot  Json?
 }

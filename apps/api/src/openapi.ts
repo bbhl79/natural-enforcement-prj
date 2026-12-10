@@ -37,8 +37,9 @@ export function openApiPath(path: string): string {
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
     .setTitle('natural-enforcement API')
-    .setDescription('自然执法系统 API（zod 契约唯一事实源派生）')
+    .setDescription('广州市规划和自然资源局监督监管与执法协同系统 API（zod 契约唯一事实源派生）')
     .setVersion('0.1.0')
+    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'bearer')
     .build()
   return SwaggerModule.createDocument(app, config)
 }
@@ -105,9 +106,11 @@ function verifyParams(
   contract: z.ZodObject | undefined,
   label: string,
   errors: string[],
+  ignoredNames: readonly string[] = [],
 ): void {
+  const ignored = new Set(ignoredNames.map((name) => name.toLowerCase()))
   const actualParams = (op.parameters ?? []).filter(
-    (p): p is ParameterObject => 'in' in p && p.in === kind,
+    (p): p is ParameterObject => 'in' in p && p.in === kind && !ignored.has(String(p.name).toLowerCase()),
   )
   const kindLabel = kind === 'header' ? '请求头' : kind === 'path' ? '路径参数' : 'query 参数'
   if (!contract) {
@@ -197,10 +200,22 @@ export function verifyOpenApiCompleteness(
       errors.push(`${label}: 契约未定义 requestBody，但 OpenAPI 存在 requestBody`)
     }
 
-    // 2. 查询参数、请求头、路径参数（逐类核对，含多余参数检出）
+    // 2. 查询参数、请求头、路径参数（逐类核对，含多余参数检出）。
+    // 访问令牌由 security bearer 声明；Swagger 因控制器读取 Authorization 另写的请求头不重复计入。
     verifyParams(op, 'query', ep.query, label, errors)
-    verifyParams(op, 'header', ep.headers, label, errors)
+    verifyParams(op, 'header', ep.headers, label, errors, ep.bearer ? ['authorization'] : [])
     verifyParams(op, 'path', ep.pathParams, label, errors)
+
+    if (ep.bearer) {
+      const security = op.security ?? []
+      const declared = security.some(
+        (requirement) =>
+          typeof requirement === 'object' &&
+          requirement !== null &&
+          Object.keys(requirement).includes('bearer'),
+      )
+      if (!declared) errors.push(`${label}: 契约要求访问令牌，但 OpenAPI 未声明 bearer`)
+    }
 
     // 3. 响应：逐状态码核对媒体类型与 schema
     for (const [statusStr, resContract] of Object.entries(ep.responses)) {

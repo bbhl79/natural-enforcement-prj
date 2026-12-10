@@ -1,0 +1,81 @@
+devenv — 工程基座唯一入口（命令面权威文档：devenv/COMMANDS.md）
+用法：devenv [--json] <子命令> [参数]
+（每条命令的用途与期望退出码见 devenv/COMMANDS.md 命令表；本帮助的描述由命令表生成）
+
+工程栈（一切构建/启停/观察/执行的唯一入口；禁止直接操作 compose）：
+  help
+  doctor
+  prefetch
+  build [--lockgen]
+  up
+  down [--volumes] [--force|--ignore-pins]
+  restart [svc...]
+  web [--port N] [--down]
+  gen <package|app> <name>
+  gen nest-module <name> --http|--internal --spec <路径>
+  gen page <name> --spec <路径> [--contract <契约名>]
+  gen evidence
+  ps [-a]
+  logs [svc] [-f] [--tail N]
+  exec [svc] -- cmd...
+  shell [svc]
+  test [pattern...]
+  test:unit
+  lint
+  typecheck
+  verify [--diff-base REF]
+  docs [--write]
+  ci [--run-id BASE]
+  migrate
+  migrate:create --name N
+  seed
+  wait <svc> [--timeout N]
+  status
+  images [--verify]
+  reclaim-images [--apply] [--min-age N]
+  supply-chain [--container]
+  e2e build
+  e2e runs
+  e2e defect show <ID>
+  e2e defect list
+  e2e defect next-id [--remote] [--remote-ref REF]
+  e2e registry rebuild
+  e2e replay <ID> [--attempts N] [--run-id BASE]
+  e2e report --finding <file.json> [--from-results <results.json>] [--property NAME]
+             [--attempts N] [--run-id BASE] [--by WHO] [--remote] [--remote-ref REF]
+  e2e graduate <ID> [--fixed] [--run-id BASE] [--by WHO] [--confirm 令牌]
+  e2e confirm-fix <ID> [--run-id BASE] [--by WHO]
+  e2e retire <ID> --reason R [--by WHO] [--issue N]
+  e2e renumber
+  e2e logs --run-id ID [svc] [-f] [--tail N]
+  e2e triage <DEF-NNNN> [--by WHO]
+  e2e triage --needs-info --finding <file.json> --missing "<缺证描述>" [--owner WHO]
+  e2e pins
+  e2e pin <rid> --reason R [--by WHO]
+  e2e unpin <rid> [--abandon --reason R] [--by WHO]
+  e2e recycle
+  explore [--run-id ID] [--charter <issue#>]
+  journey [--run-id ID]
+
+GitHub App 认证入口（身份：GitHub App，非个人账号）：
+  gh <args...>
+  git-push <remote> <refspec...>
+  charter validate <issue#>
+  charter claim <issue#> [--by WHO]
+
+分支保护与清理（不触引擎；保存配置 devenv/rulesets/*.json，漂移核对 devenv branch-protection）：
+  branch-protection
+  branch-protection --require-bypass-actors
+  branch-cleanup <branch> [--apply]
+
+CI diff 基线（#72；不触引擎；quality-gate 的 verify --diff-base 消费）：
+  diff-base
+
+测试：
+  test:auth
+  test:auth:integration [旗标]
+  test:branch-protection [阶段] [--pr N] [--evidence-dir PATH]
+  test:branch-cleanup [阶段] [--evidence-dir PATH]
+  test:devenv
+
+退出码：0 成功 | 1 测试/harness 失败 | 2 用法 | 3 环境未就绪 | 4 任务失败（含文档一致性门禁） | 5 超时 | 6 锁冲突 | 7 生命周期校验失败 | 8 状态转移/前置不符 | 9 毕业校验判定不符 | 10 缺陷不存在/schema 不符 | 20–23 认证入口

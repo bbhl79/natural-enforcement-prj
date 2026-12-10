@@ -4,8 +4,1696 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 
+/* 设计基座：颜色/字体/圆角/阴影来自 src/theme/tokens.ts，由 theme/css.ts 注入。
+   本文件只负责结构、间距与响应式；业务组件不再自带一套色板。 */
+
 html,
 body,
 #root {
   height: 100%;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ne-font-family, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif);
+  color: var(--ne-color-text, #1f2a27);
+  background: var(--ne-color-page, #f5f7f6);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ne-color-brand, #2f6b5e);
+  outline-offset: 2px;
+}
+
+/* ---------- 认证流程：品牌模式 ---------- */
+
+.ne-auth {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(380px, 42%) 1fr;
+  background: var(--ne-color-page);
+}
+
+.ne-auth__brand {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 56px;
+  color: var(--ne-color-on-brand);
+  background: linear-gradient(160deg, var(--ne-color-brand) 0%, var(--ne-color-brand-strong) 100%);
+}
+
+.ne-auth__decor {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--ne-color-brand-line);
+}
+
+.ne-auth__decor--ring {
+  width: 440px;
+  height: 440px;
+  border-radius: 50%;
+  top: -160px;
+  right: -170px;
+}
+
+.ne-auth__decor--ring-small {
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  right: 70px;
+  bottom: -70px;
+}
+
+.ne-auth__decor--diamond {
+  width: 120px;
+  height: 120px;
+  right: 86px;
+  bottom: 96px;
+  border-radius: 24px;
+  transform: rotate(45deg);
+  background: var(--ne-color-brand-fill);
+}
+
+.ne-auth__brand-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 460px;
+}
+
+.ne-auth__mark {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 28px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: 14px;
+  background: var(--ne-color-brand-fill);
+}
+
+.ne-auth__system {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.5px;
+}
+
+.ne-auth__system-sub {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ne-color-brand-muted);
+}
+
+.ne-auth__bullets {
+  display: grid;
+  gap: 16px;
+  margin: 36px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ne-auth__bullet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--ne-color-brand-muted);
+}
+
+.ne-auth__bullet-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 15px;
+  color: var(--ne-color-on-brand);
+  border-radius: 8px;
+  background: var(--ne-color-brand-fill);
+}
+
+.ne-auth__brand-foot {
+  position: absolute;
+  left: 56px;
+  bottom: 36px;
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  color: var(--ne-color-brand-muted);
+}
+
+.ne-auth__main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 48px 24px;
+}
+
+/* 窄屏没有左侧品牌栏，系统全称改由这条顶部品牌条承载。 */
+.ne-auth__mobile {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  color: var(--ne-color-on-brand);
+  background: linear-gradient(160deg, var(--ne-color-brand) 0%, var(--ne-color-brand-strong) 100%);
+}
+
+.ne-auth__mobile .ne-auth__mark {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 0;
+  font-size: 20px;
+}
+
+.ne-auth__mobile-system {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ne-auth__card {
+  width: 100%;
+  max-width: 480px;
+  padding: 40px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-xl);
+  box-shadow: var(--ne-shadow-card);
+}
+
+.ne-auth__portal {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 16px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-radius: 999px;
+}
+
+.ne-auth__title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.ne-auth__subtitle {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-auth__body {
+  margin-top: 28px;
+}
+
+.ne-auth__body .ant-form-item {
+  margin-bottom: 16px;
+}
+
+.ne-auth__body .ant-form-item-label > label {
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-auth__body .ant-input-affix-wrapper,
+.ne-auth__body .ant-input {
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-auth__body .ant-input-prefix {
+  margin-inline-end: 10px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-auth__body .ant-btn-primary {
+  height: 48px;
+  border-radius: var(--ne-radius-md);
+  font-size: 16px;
+  letter-spacing: 0.2em;
+}
+
+.ne-auth__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -2px 0 20px;
+}
+
+.ne-auth__checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+  cursor: pointer;
+}
+
+.ne-auth__link {
+  padding: 0;
+  font-size: 13px;
+  color: var(--ne-color-brand);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.ne-auth__link:hover {
+  color: var(--ne-color-brand-strong);
+}
+
+.ne-auth__hint {
+  margin: 24px 0 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-auth__notice {
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-auth__code {
+  display: block;
+  margin: 0 0 10px;
+  padding: 12px;
+  font-family: var(--ne-font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-auth__code--secret {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-color: transparent;
+}
+
+.ne-auth__codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.ne-auth__code-item {
+  padding: 10px;
+  font-family: var(--ne-font-mono);
+  font-size: 13px;
+  text-align: center;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-sm);
+}
+
+/* ---------- 登录后：工作模式外壳 ---------- */
+
+.ne-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ne-color-page);
+}
+
+.ne-shell__header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  padding: 0 20px;
+  background: var(--ne-color-surface);
+  border-bottom: 1px solid var(--ne-color-border);
+}
+
+.ne-shell__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ne-shell__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  font-size: 19px;
+  color: var(--ne-color-on-brand);
+  background: var(--ne-color-brand);
+  border-radius: 10px;
+}
+
+.ne-shell__title {
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ne-shell__tag {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-radius: 999px;
+}
+
+.ne-shell__header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ne-shell__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-shell__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ne-color-success);
+  box-shadow: 0 0 0 3px var(--ne-color-success-ring);
+}
+
+.ne-shell__dot--off {
+  background: var(--ne-color-danger);
+  box-shadow: 0 0 0 3px var(--ne-color-danger-ring);
+}
+
+.ne-shell__user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--ne-color-border);
+}
+
+.ne-shell__avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-radius: 50%;
+}
+
+.ne-shell__user-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.ne-shell__user-meta {
+  font-size: 11px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-shell__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ne-shell__sider {
+  flex: none;
+  width: 232px;
+  padding: 16px 12px;
+  background: var(--ne-color-surface);
+  border-right: 1px solid var(--ne-color-border);
+}
+
+.ne-shell__nav {
+  position: sticky;
+  top: 76px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ne-shell__nav-group {
+  margin: 16px 10px 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-shell__nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--ne-color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ne-radius-md);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.ne-shell__nav-item:hover {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-shell__nav-item--active {
+  font-weight: 600;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  box-shadow: inset 3px 0 0 var(--ne-color-brand);
+}
+
+.ne-shell__nav-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  font-size: 16px;
+}
+
+.ne-shell__content {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 32px 48px;
+}
+
+.ne-shell__page {
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+/* ---------- 页面骨架与内容 ---------- */
+
+.ne-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.ne-page-head__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.ne-page-head__desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-page-head__extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ne-card {
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-lg);
+  box-shadow: var(--ne-shadow-card);
+}
+
+.ne-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 0;
+}
+
+.ne-card__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ne-card__desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-card__body {
+  padding: 16px 20px 20px;
+}
+
+.ne-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.ne-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 160px;
+}
+
+.ne-field__label {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-field__help {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 选择器类表单：字段不跟着卡片拉满 */
+.ne-form--narrow .ne-field {
+  max-width: 420px;
+}
+
+.ne-form--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.ne-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ne-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ne-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ne-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ne-muted {
+  font-size: 12px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-mono {
+  font-family: var(--ne-font-mono);
+  font-size: 12px;
+}
+
+.ne-section-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 列表屏统一使用轻量行式表格，避免每个屏各拼一套 DOM。 */
+.ne-table {
+  overflow: hidden;
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-table__head,
+.ne-table__row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+}
+
+.ne-table__head {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+}
+
+.ne-table__row + .ne-table__row {
+  border-top: 1px solid var(--ne-color-border);
+}
+
+.ne-table__row:hover {
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-table__primary {
+  font-weight: 500;
+}
+
+.ne-table__secondary {
+  font-size: 12px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-table__cell--actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 审计结果：六列一行，快照整行展开在下面，长 JSON 不把卡片撑破。 */
+.ne-table--audit .ne-table__head,
+.ne-table--audit .ne-table__row {
+  grid-template-columns: 1.3fr 1.6fr 0.7fr 1.1fr 1.1fr 1.2fr;
+}
+
+.ne-audit__snapshot {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-audit__snapshot > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.ne-audit__snapshot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ne-audit__snapshot pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ne-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: 999px;
+}
+
+.ne-tag--success {
+  color: var(--ne-color-success);
+  background: var(--ne-color-success-soft);
+  border-color: var(--ne-color-success-line);
+}
+
+.ne-tag--warning {
+  color: var(--ne-color-warning);
+  background: var(--ne-color-warning-soft);
+  border-color: var(--ne-color-warning-line);
+}
+
+.ne-tag--danger {
+  color: var(--ne-color-danger);
+  background: var(--ne-color-danger-tint);
+  border-color: var(--ne-color-danger-line);
+}
+
+.ne-tag--brand {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-color: transparent;
+}
+
+.ne-empty {
+  padding: 32px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ne-color-text-muted);
+}
+
+/* 失败提示（antd Alert）：表单里与下一个控件留出间距；堆叠布局已有间距，不再叠加 */
+.ne-error {
+  margin: 0 0 12px;
+}
+
+.ne-stack > .ne-error,
+.ne-session > .ne-error {
+  margin-bottom: 0;
+}
+
+.ne-session > .ne-error {
+  flex: 1 1 100%;
+}
+
+/* Leaflet 内部层级从 400 起，不隔离会盖住吸顶的菜单条；地图容器自成一个层叠上下文。 */
+.leaflet-container {
+  isolation: isolate;
+}
+
+/* 窄屏点位表的排序提示：宽屏有完整表头，不需要 */
+.ne-business__sort-hint {
+  display: none;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-business__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+  gap: 16px;
+}
+
+.ne-input {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 11px;
+  font-size: 14px;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-md);
+  outline: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.ne-input:focus {
+  border-color: var(--ne-color-brand);
+  box-shadow: 0 0 0 3px var(--ne-color-brand-soft);
+}
+
+select.ne-input {
+  cursor: pointer;
+}
+
+.ne-input--auto {
+  width: auto;
+  min-width: 150px;
+  max-width: 100%;
+}
+
+.ne-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ne-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-org {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ne-org__node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-left: calc(var(--ne-org-depth, 0) * 20px);
+  padding: 10px 12px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-org__node--disabled {
+  background: var(--ne-color-surface-alt);
+}
+
+.ne-org__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ne-org__name {
+  font-weight: 500;
+}
+
+.ne-org__reason {
+  font-size: 12px;
+  color: var(--ne-color-warning);
+}
+
+.ne-org__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ne-org__form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ne-org__input {
+  width: 140px;
+  padding: 6px 8px;
+  font-size: 13px;
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-sm);
+}
+
+.ne-org__action {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border: 0;
+  border-radius: var(--ne-radius-sm);
+  cursor: pointer;
+}
+
+.ne-org__action:hover {
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-org__action--danger {
+  color: var(--ne-color-danger);
+  background: var(--ne-color-danger-soft);
+}
+
+.ne-role {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ne-role__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-role__row:hover {
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-role__main {
+  min-width: 0;
+}
+
+.ne-role__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ne-role__code {
+  font-family: var(--ne-font-mono);
+  font-size: 13px;
+  color: var(--ne-color-brand-strong);
+}
+
+.ne-role__name {
+  font-weight: 500;
+}
+
+.ne-role__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 6px;
+}
+
+.ne-role__field {
+  font-family: var(--ne-font-mono);
+  font-size: 12px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-role__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ne-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 免问窗口剩余时间：等宽数字，倒计时走格时标签宽度不抖。 */
+.ne-session__remaining {
+  font-variant-numeric: tabular-nums;
+}
+
+.ne-session__form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ne-session__input {
+  width: 96px;
+  padding: 5px 8px;
+  font-size: 12px;
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-sm);
+}
+
+.ne-session__confirm {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--ne-color-on-brand);
+  background: var(--ne-color-brand);
+  border: 0;
+  border-radius: var(--ne-radius-sm);
+  cursor: pointer;
+}
+
+/* 会话看板：每条会话占一行（端、建立时间、最近活动、绝对到期）；
+   用户、锁定、操作三列跨这名用户的全部会话行。放不下时整张表横向滚动，不裁列。 */
+.ne-table--sessions {
+  overflow-x: auto;
+}
+
+.ne-table--sessions .ne-table__head,
+.ne-table--sessions .ne-table__row {
+  grid-template-columns: minmax(120px, 1.2fr) minmax(110px, 0.8fr) auto repeat(3, minmax(134px, 1fr)) auto;
+  min-width: 1000px;
+}
+
+.ne-session__person,
+.ne-session__lock,
+.ne-session__actions {
+  grid-row: 1 / span var(--ne-session-rows, 1);
+  align-self: start;
+}
+
+.ne-session__person {
+  grid-column: 1;
+}
+
+.ne-session__lock {
+  grid-column: 2;
+}
+
+.ne-session__actions {
+  grid-column: 7;
+}
+
+.ne-session__none {
+  grid-column: 3 / span 4;
+}
+
+/* 关联点位：标签在上，控件给足宽度，提示文字不再被截断。 */
+.ne-number-input {
+  width: 12rem;
+}
+
+.ne-business .ant-tabs-nav {
+  margin-bottom: 8px;
+}
+
+/* 开发态设计画廊（/design）：token、组件与两种外壳的对照页 */
+.ne-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  min-height: 100vh;
+  padding: 32px;
+  background: var(--ne-color-page);
+}
+
+.ne-gallery__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.ne-gallery__title {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: var(--ne-color-text);
+}
+
+.ne-gallery__desc {
+  max-width: 760px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-gallery__links {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ne-gallery__links a {
+  color: var(--ne-color-brand);
+  text-decoration: none;
+}
+
+.ne-gallery__section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ne-gallery__section-title {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ne-color-text);
+}
+
+.ne-gallery__swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.ne-gallery__swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-gallery__swatch-chip {
+  height: 44px;
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-sm);
+}
+
+.ne-gallery__swatch-name {
+  font-size: 12px;
+  color: var(--ne-color-text);
+}
+
+.ne-gallery__swatch-value {
+  font-family: var(--ne-font-mono);
+  font-size: 11px;
+  color: var(--ne-color-text-muted);
+}
+
+.ne-gallery__split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.ne-gallery__stack {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ne-gallery__note {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-gallery__measure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-gallery__measure-bar {
+  height: 8px;
+  background: var(--ne-color-brand-soft);
+  border-radius: var(--ne-radius-pill);
+}
+
+.ne-gallery__radius {
+  display: inline-flex;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+}
+
+.ne-gallery__preview {
+  overflow: hidden;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-lg);
+}
+
+.ne-gallery__preview .ne-auth,
+.ne-gallery__preview .ne-shell {
+  min-height: 560px;
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 1100px) {
+  .ne-shell__sider {
+    width: 76px;
+    padding: 16px 4px;
+  }
+
+  /* 窄屏不裁掉文字：图标下方保留标签，菜单项在任何宽度都有看得见的名称。 */
+  .ne-shell__nav-group {
+    display: none;
+  }
+
+  .ne-shell__nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 2px;
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: center;
+  }
+
+  .ne-shell__nav-label {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .ne-shell__nav-item--active {
+    box-shadow: none;
+  }
+
+  .ne-shell__content {
+    padding: 24px 20px 40px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ne-auth {
+    grid-template-columns: 1fr;
+  }
+
+  .ne-auth__brand {
+    display: none;
+  }
+
+  .ne-auth__mobile {
+    display: flex;
+  }
+
+  .ne-auth__main {
+    padding: 24px 16px 32px;
+  }
+
+  .ne-auth__card {
+    max-width: 440px;
+    padding: 28px 22px;
+  }
+}
+
+/* 移动端不做桌面版的裁切：导航全部可达，列表每列都在，表单与动作按单列重排。 */
+@media (max-width: 760px) {
+  .ne-gallery {
+    padding: 20px 16px 32px;
+  }
+
+  .ne-gallery__head {
+    flex-direction: column;
+  }
+
+  .ne-gallery__split {
+    grid-template-columns: 1fr;
+  }
+
+  /* 顶栏不再吸顶，把吸顶位让给菜单条 */
+  .ne-shell__header {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    height: auto;
+    padding: 12px 14px;
+  }
+
+  .ne-shell__brand {
+    align-items: flex-start;
+  }
+
+  .ne-shell__title {
+    font-size: 15px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .ne-shell__tag {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  .ne-shell__header-right {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .ne-shell__user {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  /* 菜单条：标签保留，菜单项换行排布，全部可达，不横向溢出 */
+  .ne-shell__body {
+    flex-direction: column;
+  }
+
+  .ne-shell__sider {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    width: auto;
+    padding: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--ne-color-border);
+  }
+
+  .ne-shell__nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .ne-shell__nav-group {
+    display: none;
+  }
+
+  .ne-shell__nav-item {
+    flex: none;
+    flex-direction: row;
+    gap: 6px;
+    width: auto;
+    min-height: 40px;
+    padding: 8px 12px;
+    white-space: nowrap;
+    border: 1px solid var(--ne-color-border);
+  }
+
+  .ne-shell__nav-item--active {
+    border-color: var(--ne-color-brand);
+    box-shadow: none;
+  }
+
+  .ne-shell__content {
+    padding: 16px 12px 32px;
+  }
+
+  .ne-page-head {
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .ne-card__head {
+    flex-direction: column;
+    padding: 14px 14px 0;
+  }
+
+  .ne-card__body {
+    padding: 14px;
+  }
+
+  .ne-grid-2,
+  .ne-grid-3,
+  .ne-business__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ne-stack {
+    gap: 12px;
+  }
+
+  .ne-toolbar,
+  /* 选择器类表单：字段不跟着卡片拉满 */
+.ne-form--narrow .ne-field {
+  max-width: 420px;
+}
+
+.ne-form--inline {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ne-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ne-form {
+    gap: 12px;
+  }
+
+  /* 提交按钮独占一行；动作组里的按钮等分换行 */
+  .ne-form > .ant-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .ne-row > .ant-btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+
+  .ne-input,
+  .ne-org__input,
+  .ne-session__input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .ne-input--auto {
+    width: 100%;
+  }
+
+  /* 列表：每行一张带标签的卡片，表头隐藏后列不丢 */
+  .ne-table {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .ne-table__head {
+    display: none;
+  }
+
+  .ne-table__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--ne-color-border);
+    border-radius: var(--ne-radius-md);
+  }
+
+  .ne-table--audit .ne-table__row,
+  .ne-table--sessions .ne-table__row {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .ne-table--sessions {
+    overflow: visible;
+  }
+
+  .ne-session__person,
+  .ne-session__lock,
+  .ne-session__actions,
+  .ne-session__none {
+    grid-column: auto;
+    grid-row: auto;
+    align-self: stretch;
+  }
+
+  .ne-number-input {
+    width: 100%;
+  }
+
+  .ne-table__row + .ne-table__row {
+    border-top: 1px solid var(--ne-color-border);
+  }
+
+  .ne-table__row > * {
+    min-width: 0;
+  }
+
+  .ne-table__row > :empty {
+    display: none;
+  }
+
+  .ne-table__row > [data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ne-table__row > [data-label]::before {
+    content: attr(data-label);
+    font-size: 11px;
+    color: var(--ne-color-text-muted);
+  }
+
+  /* 标签按内容宽度显示，不跟着单元格拉满 */
+  .ne-table__row > [data-label] > .ne-tag {
+    align-self: flex-start;
+  }
+
+  .ne-table__row > .ne-table__cell--actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .ne-table__row > .ne-table__cell--actions::before {
+    flex-basis: 100%;
+  }
+
+  .ne-org__node {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-left: calc(var(--ne-org-depth, 0) * 10px);
+  }
+
+  .ne-org__form {
+    flex: 1 1 100%;
+  }
+
+  .ne-org__input {
+    flex: 1;
+    width: auto;
+  }
+
+  .ne-org__action {
+    min-height: 36px;
+    padding: 8px 12px;
+  }
+
+  .ne-role__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ne-session .ant-btn {
+    min-height: 36px;
+  }
+
+  .ne-session__form {
+    flex: 1 1 100%;
+  }
+
+  .ne-session__input {
+    flex: 1;
+    width: auto;
+  }
+
+  .ne-empty {
+    padding: 24px 12px;
+  }
+
+  /* 业务端：内联表单的定宽控件改成整行 */
+  .ne-business .ant-card-body {
+    padding: 12px;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item {
+    width: 100%;
+    margin-inline-end: 0;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item-control-input-content > * {
+    width: 100% !important;
+  }
+
+  .ne-business .ant-form-inline .ant-form-item-control-input-content > .ant-btn {
+    width: 100%;
+    min-height: 40px;
+  }
+
+  /* 业务端点位表：数据行改成带标签的卡片，表头只留可排序的一列当排序条 */
+  .ne-business__sort-hint {
+    display: block;
+  }
+
+  .ne-business .ant-table-content {
+    overflow: visible !important;
+  }
+
+  .ne-business .ant-table-content > table {
+    width: 100% !important;
+    min-width: 0 !important;
+    /* 宽屏的定宽列在卡片式布局里不生效：定宽布局会把每一行压成第一列的宽度。 */
+    table-layout: auto !important;
+  }
+
+  .ne-business .ant-table-content colgroup {
+    display: none;
+  }
+
+  .ne-business .ant-table-thead > tr > th:not(.ant-table-column-has-sorters) {
+    display: none;
+  }
+
+  .ne-business .ant-table-thead > tr > th.ant-table-column-has-sorters {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    padding: 6px 10px;
+    background: none;
+  }
+
+  .ne-business .ant-table-tbody > tr {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--ne-color-border);
+  }
+
+  .ne-business .ant-table-tbody > tr > td {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0;
+    background: transparent;
+    border: 0;
+  }
+
+  .ne-business .ant-table-tbody > tr > td > [data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* 卡片式布局里名称整行显示，不沿用宽屏的省略。 */
+  .ne-business .ant-table-tbody > tr > td.ant-table-cell-ellipsis {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .ne-business .ant-table-tbody > tr > td > [data-label]::before {
+    content: attr(data-label);
+    font-size: 11px;
+    color: var(--ne-color-text-muted);
+  }
+
+  .ne-business .ant-table-tbody > tr > td:has(> [data-label]:empty) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

@@ -47,7 +47,7 @@ gha_load_config() {
   command -v jq >/dev/null 2>&1 || { gha_die 20 "缺少 jq"; return; }
   command -v openssl >/dev/null 2>&1 || { gha_die 20 "缺少 openssl"; return; }
   [[ -f "$decl" ]] || { gha_die 20 "仓库身份声明缺失：$decl"; return; }
-  [[ -f "$authz" ]] || { gha_die 20 "本机授权文件缺失：${authz}（仓库外配置，见 docs/agents/github-app-auth.md）"; return; }
+  [[ -f "$authz" ]] || { gha_die 20 "本机授权文件缺失：${authz}（仓库外配置；身份模型见 devenv/COMMANDS.md「GitHub App 认证入口」）"; return; }
 
   local d_app_id d_slug a_app_id a_slug a_key
   d_app_id=$(jq -r '.app_id // empty' "$decl")
@@ -189,10 +189,13 @@ gha_cmd_git_push() {
 
   local token
   token=$(gha_mint_token) || return
-  GH_APP_INSTALLATION_TOKEN="$token" \
+  # DEVENV_GIT_PUSH=1 + 按调用挂载 devenv/hooks：pre-push 守卫只放行本入口，
+  # 裸 git push 在已配置 core.hooksPath 的克隆里一律被拒。
+  GH_APP_INSTALLATION_TOKEN="$token" DEVENV_GIT_PUSH=1 \
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false \
   env -u GITHUB_TOKEN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN \
   git -C "$REPO_ROOT" \
+      -c core.hooksPath="$REPO_ROOT/devenv/hooks" \
       -c credential.helper= \
       -c credential.https://github.com.helper= \
       -c "credential.https://github.com.helper=!\"$REPO_ROOT/devenv/bin/github-app-git-credential\"" \

@@ -3,7 +3,7 @@
 # e2e report 实测复现门禁与缺陷登记（#109；被 devenv/devenv source，不直接执行）
 #
 # Spec-e2e §5「门禁由 report 命令**实测**（起隔离栈跑 replayCommand N 次，回填
-# gate 证据），非自查申报」/ GLOSSARY「复现门禁：次数是检查预算而非证明」：
+# gate 证据），非自查申报」：
 #   - 按**被测路径**分类：kind=pure → 1 轮；kind=external-state → ≥3 轮，
 #     **每轮一个独立 run id → 独立库/bucket/队列键空间**（#70 机制），每轮从
 #     明确前置状态开始（空库 DROP FORCE+CREATE → migrate deploy → 空桶/空队列）。

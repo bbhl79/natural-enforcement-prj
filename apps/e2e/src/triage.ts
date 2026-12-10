@@ -80,7 +80,7 @@ export function planTriage(rec: DefectRecord): TriagePlan {
   for (const e of rec.evidence) lines.push(`- [${e.type}] ${e.uri}`)
   lines.push('')
   lines.push('---')
-  lines.push('由 `devenv e2e triage` 以 GitHub App 身份创建（bbhl79-agent）。triage 收敛为可执行工单时标题改 `Task-` 前缀（docs/agents/issue-tracker.md）。')
+  lines.push('由 `devenv e2e triage` 以 GitHub App 身份创建（bbhl79-agent）。triage 收敛为可执行工单时标题改 `Task-` 前缀。')
   return { ok: true, title: flat(rec.title), body: lines.join('\n') + '\n' }
 }
 

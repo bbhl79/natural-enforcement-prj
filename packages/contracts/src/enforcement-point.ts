@@ -3,11 +3,14 @@
 // 路由常量前后端共享；响应 schema 全覆盖（含 create 类 {id} 响应，§9）。
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
-import { ConflictErrorSchema, ValidationErrorSchema } from './http-errors.js'
+import { ConflictErrorSchema, HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
+import { CATEGORIES, CLEARANCES } from './permissions.js'
 
 export const ENFORCEMENT_POINT_ROUTES = {
   base: '/enforcement-points',
   nearby: '/enforcement-points/nearby',
+  byId: '/enforcement-points/:id',
+  mark: '/enforcement-points/:id/mark',
 } as const
 
 const latSchema = z.number().min(-90).max(90)
@@ -33,11 +36,32 @@ const nameSchema = z
     message: '名称不能包含控制字符或双向控制符，且首尾不得为空白字符',
   })
 
+// 阶段 3 起，作用域可以是组织归属，也可以是进行中专班的成员关系。
+export const PointScopeKindSchema = z.enum(['orgAffiliation', 'taskforce'])
+export type PointScopeKind = z.infer<typeof PointScopeKindSchema>
+
+// 常规标记的范畴必须为空。受限和受控可以没有范畴，也可以有多个。
+export const SecurityMarkSchema = z
+  .object({
+    clearance: z.enum(CLEARANCES),
+    categories: z.array(z.enum(CATEGORIES)),
+  })
+  .strict()
+  .refine((mark) => mark.clearance !== 'routine' || mark.categories.length === 0, {
+    message: '常规标记的范畴必须为空',
+    path: ['categories'],
+  })
+export type SecurityMark = z.infer<typeof SecurityMarkSchema>
+
 export const CreateEnforcementPointSchema = z
   .object({
     name: nameSchema,
     lat: latSchema,
     lng: lngSchema,
+    scopeKind: PointScopeKindSchema,
+    scopeId: z.string().min(1),
+    orgId: z.string().min(1),
+    mark: SecurityMarkSchema.optional(),
   })
   .strict()
 export type CreateEnforcementPointDto = z.infer<typeof CreateEnforcementPointSchema>
@@ -62,6 +86,24 @@ export const NearbyQuerySchema = z
   .strict()
 export type NearbyQueryDto = z.infer<typeof NearbyQuerySchema>
 
+/** 改标记不是通用修改。正文只带所用作用域和目标标记。 */
+export const AssignMarkSchema = z
+  .object({
+    scopeKind: PointScopeKindSchema,
+    scopeId: z.string().min(1),
+    mark: SecurityMarkSchema,
+  })
+  .strict()
+export type AssignMarkDto = z.infer<typeof AssignMarkSchema>
+
+export const AssignMarkResultSchema = z
+  .object({
+    id: z.union([z.number().int(), z.string().min(1)]),
+    mark: SecurityMarkSchema,
+  })
+  .strict()
+export type AssignMarkResult = z.infer<typeof AssignMarkResultSchema>
+
 export const EnforcementPointDtoSchema = z.object({
   id: z.number().int(),
   name: z.string(),
@@ -69,6 +111,9 @@ export const EnforcementPointDtoSchema = z.object({
   lng: z.number(),
   distanceM: z.number().nullable(),
   createdAt: z.string(),
+  orgId: z.string().min(1),
+  mark: SecurityMarkSchema,
+  createdBy: z.string().min(1).nullable(),
 })
 export type EnforcementPointDto = z.infer<typeof EnforcementPointDtoSchema>
 
@@ -98,20 +143,52 @@ export const ENFORCEMENT_POINT_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'post',
     path: ENFORCEMENT_POINT_ROUTES.base,
+    bearer: true,
     requestBody: CreateEnforcementPointSchema,
     responses: {
       201: CreateEnforcementPointResultSchema,
       400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       409: ConflictErrorSchema,
     },
   },
   {
     method: 'get',
     path: ENFORCEMENT_POINT_ROUTES.nearby,
+    bearer: true,
     query: NearbyQuerySchema,
     responses: {
       200: NearbyResultSchema,
       400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: ENFORCEMENT_POINT_ROUTES.byId,
+    bearer: true,
+    pathParams: z.object({ id: z.string() }).strict(),
+    responses: {
+      200: EnforcementPointDtoSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+      404: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: ENFORCEMENT_POINT_ROUTES.mark,
+    bearer: true,
+    pathParams: z.object({ id: z.string() }).strict(),
+    requestBody: AssignMarkSchema,
+    responses: {
+      200: AssignMarkResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+      404: HttpErrorSchema,
     },
   },
   {

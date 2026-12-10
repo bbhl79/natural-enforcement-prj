@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Badge, Layout, Tabs, Typography } from 'antd'
+import { Tabs } from 'antd'
 import type { TabsProps } from 'antd'
-import type { NearbyQueryDto } from '@ne/contracts'
-import { useHealthQuery } from './api.js'
+import type { CallerScope, NearbyQueryDto } from '@ne/contracts'
 import NearbyPanel from './components/NearbyPanel.js'
 import EvidencePanel from './components/EvidencePanel.js'
 // @gen:page-import
@@ -17,30 +16,40 @@ function resolveInitialTab(items: NonNullable<TabsProps['items']>): string {
   return 'points'
 }
 
-export default function App() {
+export default function App({ scopes = [] }: { scopes?: readonly CallerScope[] }) {
   const [query, setQuery] = useState<NearbyQueryDto>(DEFAULT_QUERY)
-  const { data: health } = useHealthQuery(undefined, { pollingInterval: 10_000 })
+  const [tab, setTab] = useState(() =>
+    resolveInitialTab([
+      { key: 'points', label: '执法点位' },
+      { key: 'evidence', label: '证据文件' },
+    ]),
+  )
 
   const items: NonNullable<TabsProps['items']> = [
-    { key: 'points', label: '执法点位', children: <NearbyPanel query={query} onQueryChange={setQuery} /> },
-    { key: 'evidence', label: '证据文件', children: <EvidencePanel /> },
+    {
+      key: 'points',
+      label: '执法点位',
+      children: (
+        <div hidden={tab !== 'points'}>
+          <NearbyPanel query={query} onQueryChange={setQuery} scopes={scopes} />
+        </div>
+      ),
+    },
+    {
+      key: 'evidence',
+      label: '证据文件',
+      children: tab === 'evidence' ? <EvidencePanel scopes={scopes} /> : null,
+    },
     // @gen:page-item
   ]
 
   return (
-    <Layout className="h-full">
-      <Layout.Header className="flex items-center gap-3">
-        <Typography.Title level={4} style={{ color: 'var(--ant-color-white)', margin: 0 }}>
-          自然执法 · 执法点位
-        </Typography.Title>
-        <Badge
-          status={health?.status === 'ok' ? 'success' : 'error'}
-          text={health?.status === 'ok' ? 'api 在线' : 'api 不可达'}
-        />
-      </Layout.Header>
-      <Layout.Content className="p-4">
-        <Tabs defaultActiveKey={resolveInitialTab(items)} items={items} />
-      </Layout.Content>
-    </Layout>
+    <div className="ne-business">
+      <div className="ne-card">
+        <div className="ne-card__body">
+          <Tabs activeKey={tab} onChange={setTab} items={items} />
+        </div>
+      </div>
+    </div>
   )
 }

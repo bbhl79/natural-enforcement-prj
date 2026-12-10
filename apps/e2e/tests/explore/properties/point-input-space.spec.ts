@@ -9,6 +9,7 @@ import { expect, test } from '@playwright/test'
 import fc from 'fast-check'
 import { CreateEnforcementPointSchema, ENFORCEMENT_POINT_ROUTES } from '@ne/contracts'
 import { API_BASE } from '../../common.js'
+import { authorizationHeader, signInFieldScope } from '../../field-session.js'
 import { runProperty } from './harness.js'
 
 const GZ = { lat: 23.1291, lng: 113.2644 }
@@ -23,10 +24,12 @@ const REF = {
 } as const
 
 test('PT-NAME-01 创建点位输入空间：契约判定一致 + 全量无 5xx（DEF-0001 类）', async ({ request }, testInfo) => {
+  const field = await signInFieldScope(request)
   // 危险字典先行：任何一个引发 5xx 即产出（字典反例，不依赖随机域命中）
   for (const name of DANGEROUS_NAMES) {
     const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-      data: { name, lat: GZ.lat, lng: GZ.lng },
+      headers: authorizationHeader(field.accessToken),
+      data: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
     })
     expect(res.status(), `字典输入 ${JSON.stringify(name)} 不得引发 5xx`).toBeLessThan(500)
   }
@@ -35,9 +38,12 @@ test('PT-NAME-01 创建点位输入空间：契约判定一致 + 全量无 5xx�
     testInfo,
     REF,
     fc.asyncProperty(fc.string({ minLength: 0, maxLength: 250 }), async (name) => {
-      const body = { name, lat: GZ.lat, lng: GZ.lng }
+      const body = { name, lat: GZ.lat, lng: GZ.lng, ...field.scope }
       const accepted = CreateEnforcementPointSchema.safeParse(body).success
-      const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, { data: body })
+      const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
+        headers: authorizationHeader(field.accessToken),
+        data: body,
+      })
       expect(res.status(), '契约输入空间的任何输入不得引发服务器错误（5xx）').toBeLessThan(500)
       if (!accepted) {
         // 契约拒绝（NUL/空/超长）必须在入口 400，而不是落库阶段炸 500（DEF-0001 根因面）
@@ -50,7 +56,12 @@ test('PT-NAME-01 创建点位输入空间：契约判定一致 + 全量无 5xx�
       numRuns: 30,
       requestOf: (counterexample) => {
         const [name] = counterexample as [string]
-        return { method: 'post', path: ENFORCEMENT_POINT_ROUTES.base, body: { name, lat: GZ.lat, lng: GZ.lng } }
+        return {
+          method: 'post',
+          path: ENFORCEMENT_POINT_ROUTES.base,
+          headers: authorizationHeader(field.accessToken),
+          body: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
+        }
       },
     },
   )

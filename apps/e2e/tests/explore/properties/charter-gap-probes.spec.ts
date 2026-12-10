@@ -26,6 +26,7 @@ import { expect, test } from '@playwright/test'
 import fc from 'fast-check'
 import { ENFORCEMENT_POINT_ROUTES } from '@ne/contracts'
 import { API_BASE } from '../../common.js'
+import { authorizationHeader, signInFieldScope } from '../../field-session.js'
 import { whitespaceNameArb } from './arbitraries.js'
 import { runProperty } from './harness.js'
 
@@ -38,12 +39,14 @@ const REF = {
 
 test('GAP-PT-NAME-01 点位名称非空白规则（缺席——charter 发现素材，非默认）', async ({ request }, testInfo) => {
   test.skip(process.env.E2E_CHARTER_GAPS !== '1', '非默认缺口探针：仅 charter 会话启用（E2E_CHARTER_GAPS=1）')
+  const field = await signInFieldScope(request)
   await runProperty(
     testInfo,
     REF,
     fc.asyncProperty(whitespaceNameArb, async (name) => {
       const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-        data: { name, lat: GZ.lat, lng: GZ.lng },
+        headers: authorizationHeader(field.accessToken),
+        data: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
       })
       expect(res.status(), '纯空白名称应被契约拒绝（规则缺席：当前 201 入库）').toBe(400)
     }),
@@ -51,7 +54,12 @@ test('GAP-PT-NAME-01 点位名称非空白规则（缺席——charter 发现素
       numRuns: 10,
       requestOf: (counterexample) => {
         const [name] = counterexample as [string]
-        return { method: 'post', path: ENFORCEMENT_POINT_ROUTES.base, body: { name, lat: GZ.lat, lng: GZ.lng } }
+        return {
+          method: 'post',
+          path: ENFORCEMENT_POINT_ROUTES.base,
+          headers: authorizationHeader(field.accessToken),
+          body: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
+        }
       },
     },
   )
@@ -65,6 +73,7 @@ const REF_DEDUP = {
 
 test('GAP-PT-NAME-02 点位名称查重应规范化首尾空白（缺席——填充名绕过唯一约束）', async ({ request }, testInfo) => {
   test.skip(process.env.E2E_CHARTER_GAPS !== '1', '非默认缺口探针：仅 charter 会话启用（E2E_CHARTER_GAPS=1）')
+  const field = await signInFieldScope(request)
   await runProperty(
     testInfo,
     REF_DEDUP,
@@ -76,12 +85,14 @@ test('GAP-PT-NAME-02 点位名称查重应规范化首尾空白（缺席——�
         const base = `点位查重-${suffix}`
         // 前置：基准点在场（201 新建；409 = 先前收缩轮已建，前置同样满足——幂等）
         const first = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-          data: { name: base, lat: GZ.lat, lng: GZ.lng },
+          headers: authorizationHeader(field.accessToken),
+          data: { name: base, lat: GZ.lat, lng: GZ.lng, ...field.scope },
         })
         expect([201, 409], '基准点位前置建立（201 新建或 409 已在场）').toContain(first.status())
         // 被检验规则：填充名与基准名视觉同名，查重应拒绝（409）
         const second = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-          data: { name: `${base}${pad}`, lat: GZ.lat, lng: GZ.lng },
+          headers: authorizationHeader(field.accessToken),
+          data: { name: `${base}${pad}`, lat: GZ.lat, lng: GZ.lng, ...field.scope },
         })
         expect(second.status(), '首尾空白填充名应被查重拒绝（409）——规则缺席：当前 201 入库，查重失效').toBe(409)
       },
@@ -93,7 +104,8 @@ test('GAP-PT-NAME-02 点位名称查重应规范化首尾空白（缺席——�
         return {
           method: 'post',
           path: ENFORCEMENT_POINT_ROUTES.base,
-          body: { name: `点位查重-${suffix}${pad}`, lat: GZ.lat, lng: GZ.lng },
+          headers: authorizationHeader(field.accessToken),
+          body: { name: `点位查重-${suffix}${pad}`, lat: GZ.lat, lng: GZ.lng, ...field.scope },
         }
       },
     },
@@ -117,6 +129,7 @@ const CTRL_CHARS = ['\x01', '\x07', '\x0e', '\x1b', '\x1f', '\x7f', '\u0080', '\
 
 test('GAP-PT-NAME-03 点位名称应排除控制字符（缺席——输入卫生缺口，charter #130）', async ({ request }, testInfo) => {
   test.skip(process.env.E2E_CHARTER_GAPS !== '1', '非默认缺口探针：仅 charter 会话启用（E2E_CHARTER_GAPS=1）')
+  const field = await signInFieldScope(request)
   await runProperty(
     testInfo,
     REF_CTRL,
@@ -128,7 +141,8 @@ test('GAP-PT-NAME-03 点位名称应排除控制字符（缺席——输入卫�
       async (ctrl, suffix, shape) => {
         const name = shape === 'only' ? ctrl : `点位卫生-${suffix.slice(0, 4)}${ctrl}${suffix.slice(4)}`
         const res = await request.post(`${API_BASE}${ENFORCEMENT_POINT_ROUTES.base}`, {
-          data: { name, lat: GZ.lat, lng: GZ.lng },
+          headers: authorizationHeader(field.accessToken),
+          data: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
         })
         // 409 = 撞名（先前收缩轮同字节已建）——不是「被接受」的证据，跳过该输入
         if (res.status() === 409) return
@@ -140,7 +154,12 @@ test('GAP-PT-NAME-03 点位名称应排除控制字符（缺席——输入卫�
       requestOf: (counterexample) => {
         const [ctrl, suffix, shape] = counterexample as [string, string, string]
         const name = shape === 'only' ? ctrl : `点位卫生-${suffix.slice(0, 4)}${ctrl}${suffix.slice(4)}`
-        return { method: 'post', path: ENFORCEMENT_POINT_ROUTES.base, body: { name, lat: GZ.lat, lng: GZ.lng } }
+        return {
+          method: 'post',
+          path: ENFORCEMENT_POINT_ROUTES.base,
+          headers: authorizationHeader(field.accessToken),
+          body: { name, lat: GZ.lat, lng: GZ.lng, ...field.scope },
+        }
       },
     },
   )

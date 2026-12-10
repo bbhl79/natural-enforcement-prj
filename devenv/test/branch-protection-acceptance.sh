@@ -6,7 +6,7 @@
 # 命令、退出码、GitHub 响应捕获进证据目录（默认 .artifacts/73-branch-protection/，
 # gitignored），并对「应拒」/「应成」做 PASS/FAIL 断言。本 harness 只做 App 身份
 # 能做的部分（经 ./devenv/devenv 唯一入口）；规则集配置、批准、bypass 合入、
-# 直推尝试、rule-suites 管理员读取是指挥者本人步骤，见 docs/agents/branch-protection.md。
+# 直推尝试、rule-suites 管理员读取是指挥者本人步骤，字段值见 devenv/rulesets/*.json。
 #
 # 断言口径（评审整改后）：
 #   - 应拒断言 = rc≠0 且 rc∉20–23（认证入口失败不作反例证据）且 stderr 含拒绝
@@ -300,7 +300,7 @@ YML
          probe_red:  {branch: $rb, pr: $rp, sha: $rs},
          prepared_at: (now | todateiso8601)}' > "$STATE"
   ev_log "state.json 已写入（green PR #$gpr / red PR #${pr}）"
-  human_next "在 GitHub Web UI 按保存配置创建 4 个规则集（字段映射见 docs/agents/branch-protection.md「首次应用」；JSON 即 devenv/rulesets/*.json）：先建 dev 两层（protect-dev-base、protect-dev-approval），再建测试分支 transient 对（protect-bp73-test-base、protect-bp73-test-approval），最后删除旧规则集 protect-dev。应用后运行：./devenv/devenv test:branch-protection verify-config"
+  human_next "在 GitHub Web UI 按保存配置创建 4 个规则集（字段值 = devenv/rulesets/*.json）：先建 dev 两层（protect-dev-base、protect-dev-approval），再建测试分支 transient 对（protect-bp73-test-base、protect-bp73-test-approval），最后删除旧规则集 protect-dev。应用后运行：./devenv/devenv test:branch-protection verify-config"
   [[ "$FAILURES" == 0 ]]
 }
 
@@ -481,7 +481,7 @@ stage_negatives() {
     && pass "negatives 收尾：测试分支全程未动（${tb_after:0:8}）" \
     || fail "negatives" "测试分支 HEAD 变了或读取失败：$tb_before → $tb_after"
 
-  human_next "项 d'/e'/f'（人类步骤，详见 docs/agents/branch-protection.md「验收流程」）：在 PR #${gpr}（绿）合并框以绕过方式合入（应成功，落测试分支）；在 PR #${rpr}（红）尝试绕过合入（应被拒，检查失败不可绕）；在 Web 编辑器直接改 $TEST_BRANCH 上文件提交（应被拒）。完成后运行：./devenv/devenv test:branch-protection probe-audit --pr $gpr 与 --pr $rpr"
+  human_next "项 d'/e'/f'（人类步骤）：在 PR #${gpr}（绿）合并框以绕过方式合入（应成功，落测试分支）；在 PR #${rpr}（红）尝试绕过合入（应被拒，检查失败不可绕）；在 Web 编辑器直接改 $TEST_BRANCH 上文件提交（应被拒）。完成后运行：./devenv/devenv test:branch-protection probe-audit --pr $gpr 与 --pr $rpr"
   [[ "$FAILURES" == 0 ]]
 }
 

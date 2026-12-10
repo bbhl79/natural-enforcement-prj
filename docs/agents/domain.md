@@ -4,56 +4,35 @@
 
 ## 探索前先读
 
-- 根目录的 **`GLOSSARY.md`**；或
-- 根目录的 **`GLOSSARY-MAP.md`**（若存在）：它指向每个 context 的 `GLOSSARY.md`。读取与主题相关的每一个。
-- **`docs/adr/`**：阅读涉及即将工作区域的 ADR。多 context 仓库还需检查 `src/<context>/docs/adr/` 下的 context 级决策。
+- 根目录的 `GLOSSARY.md`（可选）。本仓库当前没有这个文件。
+- `docs/adr/`：阅读涉及即将工作区域的 ADR。
 
-这些文件不存在时**静默继续**。不提示缺失；不建议预先创建。`/domain-modeling` 技能（经 `/grill-with-docs` 与 `/improve-codebase-architecture` 进入）在术语或决策实际落定时才惰性创建它们。
+任一文件不存在时**静默继续**：不提示缺失，不建议预先创建。`/domain-modeling`
+（经 `/grill-with-docs` 与 `/improve-codebase-architecture` 进入）在术语或决策实际落定时才惰性创建它们。
 
-## ADR 命名规则
+## 布局
 
-`docs/adr/` 下文件名格式：`年-月-日-时-分-简体中文描述.md`。
-
-- 时间取 ADR 创建时刻。
-- 描述用简体中文，简明表达决策内容。
-- 示例：`2026-10-05-16-57-事件溯源订单模型.md`。
-
-## 文件结构
-
-单 context 仓库（绝大多数仓库）：
+单 context 仓库：
 
 ```
 /
-├── GLOSSARY.md
+├── GLOSSARY.md        ← 当前不存在
 ├── docs/adr/
-│   ├── 2026-10-05-16-57-事件溯源订单模型.md
-│   └── 2026-10-05-17-20-写模型改用 Postgres.md
 └── src/
 ```
 
-多 context 仓库（根目录存在 `GLOSSARY-MAP.md`）：
+（多 context 仓库在根目录放 `GLOSSARY-MAP.md`，指向每个 context 的术语表；本仓库不是。）
 
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← 全系统决策
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context 级决策
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
+## 使用术语表的词汇
 
-## 使用词汇表的术语
+输出里命名领域概念时（issue 标题、重构提案、假设、测试名），用术语表定义的术语，
+不要漂移到术语表明确避免的同义词。术语表不存在时，以代码与 schema 里的命名为准。
 
-输出中出现领域概念时（issue 标题、重构提案、假设、测试名），使用 `GLOSSARY.md` 定义的术语。不要漂移到词汇表明确规避的同义词。
+需要的概念不在术语表里，是一个信号：要么你在发明项目不用的语言（重新考虑），
+要么确实有缺口（记下来交给 `/domain-modeling`）。
 
-所需概念尚不在词汇表时，这是一个信号：要么你在发明项目不使用的语言（重新考虑），要么存在真实缺口（记下来，交给 `/domain-modeling`）。
+## 指出与 ADR 的冲突
 
-## 标记 ADR 冲突
+输出与现有 ADR 矛盾时明确指出，不要静默覆盖：
 
-输出与现有 ADR 矛盾时，显式指出而不是静默覆盖：
-
-> 与 `docs/adr/2026-10-05-16-57-事件溯源订单模型.md` 矛盾，但值得重开，因为……
+> _与 ADR-0007（事件溯源订单）矛盾，但值得重开，因为…_

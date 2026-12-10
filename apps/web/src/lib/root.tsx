@@ -1,12 +1,14 @@
 // React 根挂载封装（#68，Spec-工程基座 §5）：
 // 始终为 createRoot 传入 identifierPrefix——多 React 根共驻同一文档时，
 // React useId 生成的表单/控件 DOM id 自动带根级前缀，避免跨根 id 与 label 串扰。
-import { StrictMode, type ReactNode } from 'react'
+import { StrictMode, useEffect, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { App as AntApp, ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { Provider } from 'react-redux'
 import { store as defaultStore, type AppStore } from '../store.js'
+import { appTheme } from '../theme/antd.js'
+import { applyDesignVariables } from '../theme/css.js'
 
 export const DEFAULT_ROOT_ID_PREFIX = 'ne-web-'
 
@@ -18,8 +20,12 @@ export interface WebProvidersProps {
 }
 
 export function WebProviders({ store = defaultStore, children }: WebProvidersProps) {
+  useEffect(() => {
+    applyDesignVariables()
+  }, [])
+
   return (
-    <ConfigProvider locale={zhCN}>
+    <ConfigProvider locale={zhCN} theme={appTheme}>
       <AntApp>
         <Provider store={store}>{children}</Provider>
       </AntApp>

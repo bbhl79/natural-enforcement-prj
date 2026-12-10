@@ -9,30 +9,53 @@ import {
   type FetchBaseQueryError,
 } from '@reduxjs/toolkit/query/react'
 import {
+  ADMIN_ROLE_ROUTES,
+  AssignMarkResultSchema,
+  AUTH_ROUTES,
+  CallerScopesSchema,
   CreateEnforcementPointResultSchema,
+  CurrentUserSchema,
   ENFORCEMENT_POINT_ROUTES,
+  EVIDENCE_ROUTES,
   EvidenceRecordDtoSchema,
   evidenceRecordPath,
   HEALTH_ROUTES,
   HealthResultSchema,
   NearbyResultSchema,
+  RoleDefinitionSchema,
+  RoleListSchema,
+  type AssignMarkDto,
+  type AssignMarkResult,
+  type CallerScopes,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
+  type CreateRoleRequest,
+  type CurrentUser,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
+  type RoleDefinition,
+  type RoleList,
+  type UpdateRoleRequest,
 } from '@ne/contracts'
 import { buildEvidenceUploadRequest, type EvidenceUploadInput } from './lib/evidence.js'
 import { validated } from './lib/validate.js'
+import { accessToken } from './session/memory.js'
+import { refreshAccess } from './session/browser-refresh.js'
 
 // 运行时同源基准：浏览器走当前源（经 vite preview proxy → http://api:3000）；
 // jsdom / Node 26 下 fetchBaseQuery 传相对路径会因 new Request('/...') 报错，
 // 故解析为 window.location.origin；容器内真实端到端测试可通过覆盖函数指向 http://web:4173。
 let apiBaseUrlOverride: string | undefined
+let apiFetch: typeof fetch = fetch
 
 export function setApiBaseUrlOverride(url: string | undefined): void {
   apiBaseUrlOverride = url
+}
+
+export function setApiFetch(next: typeof fetch | undefined): void {
+  apiFetch = next ?? fetch
 }
 
 export function resolveApiBaseUrl(): string {
@@ -47,20 +70,71 @@ export function resolveApiBaseUrl(): string {
   return 'http://localhost'
 }
 
-const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = (
+const rawBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = (
   args,
   api,
   extraOptions,
-) => fetchBaseQuery({ baseUrl: resolveApiBaseUrl() })(args, api, extraOptions)
+) => {
+  const token = accessToken()
+  const request = typeof args === 'string' ? { url: args } : { ...args }
+  const url = request.url
+  const anonymous = url === HEALTH_ROUTES.base || url === AUTH_ROUTES.refresh
+  if (token && !anonymous) {
+    const headers = new Headers()
+    const existing = request.headers
+    if (existing instanceof Headers) {
+      existing.forEach((value, key) => headers.set(key, value))
+    } else if (Array.isArray(existing)) {
+      for (const [key, value] of existing) {
+        if (typeof key === 'string' && typeof value === 'string') headers.set(key, value)
+      }
+    } else if (existing) {
+      for (const [key, value] of Object.entries(existing)) {
+        if (value !== undefined) headers.set(key, String(value))
+      }
+    }
+    if (!headers.has('authorization')) headers.set('authorization', `Bearer ${token}`)
+    request.headers = Object.fromEntries(headers.entries())
+  }
+  return fetchBaseQuery({ baseUrl: resolveApiBaseUrl(), fetchFn: apiFetch })(
+    request,
+    api,
+    extraOptions,
+  )
+}
+
+const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
+  args,
+  api,
+  extraOptions,
+) => {
+  const result = await rawBaseQuery(args, api, extraOptions)
+  const url = typeof args === 'string' ? args : args.url
+  if (result.error?.status !== 401) return result
+  if (url === HEALTH_ROUTES.base || url === AUTH_ROUTES.refresh) return result
+  const renewed = await refreshAccess(apiFetch)
+  if (!renewed.ok) return result
+  return rawBaseQuery(args, api, extraOptions)
+}
 
 export const neApi = createApi({
   reducerPath: 'neApi',
   baseQuery: dynamicBaseQuery,
-  tagTypes: ['Points', 'Evidence'],
+  tagTypes: ['Points', 'Evidence', 'Roles'],
   endpoints: (b) => ({
     health: b.query<HealthResult, void>({
       query: () => HEALTH_ROUTES.base,
       transformResponse: validated(HealthResultSchema),
+    }),
+
+    currentUser: b.query<CurrentUser, void>({
+      query: () => AUTH_ROUTES.me,
+      transformResponse: validated(CurrentUserSchema),
+    }),
+
+    callerScopes: b.query<CallerScopes, void>({
+      query: () => AUTH_ROUTES.scopes,
+      transformResponse: validated(CallerScopesSchema),
     }),
 
     nearby: b.query<NearbyResult, NearbyQueryDto>({
@@ -86,15 +160,86 @@ export const neApi = createApi({
     getEvidence: b.query<EvidenceRecordDto, string>({
       query: (id) => evidenceRecordPath(id),
       transformResponse: validated(EvidenceRecordDtoSchema),
-      providesTags: ['Evidence'],
+      providesTags: (_result, _error, id) => [{ type: 'Evidence', id }],
+    }),
+
+    roles: b.query<RoleList, void>({
+      query: () => ADMIN_ROLE_ROUTES.base,
+      transformResponse: validated(RoleListSchema),
+      providesTags: ['Roles'],
+    }),
+
+    createRole: b.mutation<RoleDefinition, CreateRoleRequest>({
+      query: (body) => ({ url: ADMIN_ROLE_ROUTES.base, method: 'POST', body }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    updateRole: b.mutation<RoleDefinition, { code: string; body: UpdateRoleRequest }>({
+      query: ({ code, body }) => ({
+        url: ADMIN_ROLE_ROUTES.one.replace(':code', encodeURIComponent(code)),
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    disableRole: b.mutation<RoleDefinition, string>({
+      query: (code) => ({
+        url: ADMIN_ROLE_ROUTES.disable.replace(':code', encodeURIComponent(code)),
+        method: 'POST',
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    enableRole: b.mutation<RoleDefinition, string>({
+      query: (code) => ({
+        url: ADMIN_ROLE_ROUTES.enable.replace(':code', encodeURIComponent(code)),
+        method: 'POST',
+      }),
+      transformResponse: validated(RoleDefinitionSchema),
+      invalidatesTags: ['Roles'],
+    }),
+
+    // 改标记（#177，规格 §22）：附近点位行上的 point-mark 控件
+    assignPointMark: b.mutation<AssignMarkResult, { id: number; body: AssignMarkDto }>({
+      query: ({ id, body }) => ({
+        url: ENFORCEMENT_POINT_ROUTES.mark.replace(':id', encodeURIComponent(String(id))),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(AssignMarkResultSchema),
+      invalidatesTags: ['Points'],
+    }),
+
+    // 证据面板上的 evidence-mark 控件
+    assignEvidenceMark: b.mutation<AssignMarkResult, { id: string; body: AssignMarkDto }>({
+      query: ({ id, body }) => ({
+        url: EVIDENCE_ROUTES.mark.replace(':id', encodeURIComponent(id)),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(AssignMarkResultSchema),
+      invalidatesTags: ['Evidence'],
     }),
   }),
 })
 
 export const {
   useHealthQuery,
+  useCurrentUserQuery,
+  useCallerScopesQuery,
   useNearbyQuery,
   useCreatePointMutation,
   useUploadEvidenceMutation,
   useGetEvidenceQuery,
+  useRolesQuery,
+  useCreateRoleMutation,
+  useUpdateRoleMutation,
+  useDisableRoleMutation,
+  useEnableRoleMutation,
+  useAssignPointMarkMutation,
+  useAssignEvidenceMarkMutation,
 } = neApi

@@ -1,6 +1,6 @@
 # worktree 配置分类（项目约定，不是 Git 原生 include 文件）
 #
-# 权威说明：docs/agents/worktree-guide.md
+# 权威说明：devenv/COMMANDS.md「per-worktree 运行资源隔离」
 # 目的：防止把另一 worktree 的运行身份、凭据或证据复制进来。
 
 ## 可复制

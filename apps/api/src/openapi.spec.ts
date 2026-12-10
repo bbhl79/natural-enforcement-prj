@@ -52,8 +52,23 @@ describe('OpenAPI 契约派生（zod 唯一事实源）', () => {
         name: { type: 'string', minLength: 1, maxLength: 200, pattern: '^(?!\\s)[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029\\u202A-\\u202E\\u2066-\\u2069]*(?<!\\s)$' },
         lat: { type: 'number', minimum: -90, maximum: 90 },
         lng: { type: 'number', minimum: -180, maximum: 180 },
+        scopeKind: { type: 'string', enum: ['orgAffiliation', 'taskforce'] },
+        scopeId: { type: 'string', minLength: 1 },
+        orgId: { type: 'string', minLength: 1 },
+        mark: {
+          type: 'object',
+          properties: {
+            clearance: { type: 'string', enum: ['routine', 'restricted', 'controlled'] },
+            categories: {
+              type: 'array',
+              items: { type: 'string', enum: ['informant', 'clue', 'parcel'] },
+            },
+          },
+          required: ['clearance', 'categories'],
+          additionalProperties: false,
+        },
       },
-      required: ['name', 'lat', 'lng'],
+      required: ['name', 'lat', 'lng', 'scopeKind', 'scopeId', 'orgId'],
       additionalProperties: false,
     })
 
@@ -153,6 +168,11 @@ describe('OpenAPI 文件证据端点（#69：非 JSON 媒体类型 / header / pa
       schema: expectedOpenApiSchema(EvidenceUploadHeadersSchema.shape[ORIGINAL_NAME_HEADER]!, 'input'),
     })
     expect(byName[POINT_ID_HEADER]).toMatchObject({ in: 'header', required: false })
+    expect(byName['x-scope-kind']).toMatchObject({ in: 'header', required: true })
+    expect(byName['x-scope-id']).toMatchObject({ in: 'header', required: true })
+    expect(byName['x-org-id']).toMatchObject({ in: 'header', required: true })
+    const security = (op!.security ?? []) as Array<Record<string, unknown>>
+    expect(security.some((item) => Object.keys(item).includes('bearer'))).toBe(true)
   })
 
   it('GET /evidence/:id 与 /content：路径参数 + JSON DTO 响应 + 二进制下载响应', () => {

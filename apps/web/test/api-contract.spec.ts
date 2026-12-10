@@ -13,8 +13,28 @@ const NEARBY_SAMPLE = {
   center: { lat: 23.1291, lng: 113.2644 },
   radiusM: 8000,
   points: [
-    { id: 1, name: '越秀公园执法点', lat: 23.136, lng: 113.265, distanceM: 770.5, createdAt: '2026-11-25T00:00:00.000Z' },
-    { id: 2, name: '沙面执法点', lat: 23.109, lng: 113.243, distanceM: 2930.1, createdAt: '2026-11-25T00:00:00.000Z' },
+    {
+      id: 1,
+      name: '越秀公园执法点',
+      lat: 23.136,
+      lng: 113.265,
+      distanceM: 770.5,
+      createdAt: '2026-11-25T00:00:00.000Z',
+      orgId: 'org-root',
+      mark: { clearance: 'routine', categories: [] },
+      createdBy: null,
+    },
+    {
+      id: 2,
+      name: '沙面执法点',
+      lat: 23.109,
+      lng: 113.243,
+      distanceM: 2930.1,
+      createdAt: '2026-11-25T00:00:00.000Z',
+      orgId: 'org-root',
+      mark: { clearance: 'routine', categories: [] },
+      createdBy: null,
+    },
   ],
 }
 
@@ -50,6 +70,9 @@ describe('契约 schema 在 web 侧解析', () => {
       status: 'ready',
       error: null,
       createdAt: '2026-11-28T00:00:00.000Z',
+      orgId: 'org-root',
+      createdBy: 'user-1',
+      mark: { clearance: 'routine', categories: [] },
       contentPath: `/evidence/${id}/content`,
     }
     expect(EvidenceRecordDtoSchema.parse(dto)).toEqual(dto)

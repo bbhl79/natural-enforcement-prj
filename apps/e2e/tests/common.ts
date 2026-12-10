@@ -60,15 +60,18 @@ export function s3TestConfig(): S3TestConfig {
   }
 }
 
-/** 轮询证据记录直到终态（pending 由本 run worker 消费）。 */
+/** 轮询证据记录直到终态（pending 由本 run worker 消费）。查询必须带访问令牌。 */
 export async function waitForEvidenceTerminal(
   request: APIRequestContext,
   id: string,
+  accessToken: string,
   timeoutMs = 30_000,
 ): Promise<EvidenceRecordDto> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const res = await request.get(`${API_BASE}/evidence/${encodeURIComponent(id)}`)
+    const res = await request.get(`${API_BASE}/evidence/${encodeURIComponent(id)}`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    })
     if (res.status() !== 200) throw new Error(`证据记录查询失败（HTTP ${res.status()}，id=${id}）`)
     const record = (await res.json()) as EvidenceRecordDto
     if (record.status === 'ready' || record.status === 'failed') return record

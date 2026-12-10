@@ -6,6 +6,7 @@ export const HttpErrorSchema = z.object({
   message: z.string(),
   error: z.string().optional(),
   statusCode: z.number().int().optional(),
+  code: z.string().optional(),
 })
 export type HttpError = z.infer<typeof HttpErrorSchema>
 

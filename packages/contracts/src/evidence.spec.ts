@@ -18,6 +18,8 @@ import {
   OriginalNameHeaderSchema,
   POINT_ID_HEADER,
   ORIGINAL_NAME_HEADER,
+  MARK_HEADER,
+  parseMarkHeader,
   validateOriginalName,
 } from './evidence.js'
 import { isMediaType } from './api-contract.js'
@@ -173,6 +175,9 @@ describe('HTTP 契约 schema', () => {
       status: 'ready',
       error: null,
       createdAt: '2026-11-28T00:00:00.000Z',
+      orgId: 'org-root',
+      createdBy: null,
+      mark: { clearance: 'routine', categories: [] },
       contentPath: '/evidence/0b6c1f60-1f1e-4c55-9a70-1b8e3a7e9d21/content',
     }
     expect(EvidenceRecordDtoSchema.parse(dto)).toEqual(dto)
@@ -191,6 +196,7 @@ describe('HTTP 契约 schema', () => {
       `POST ${EVIDENCE_ROUTES.base}`,
       `GET ${EVIDENCE_ROUTES.detail}`,
       `GET ${EVIDENCE_ROUTES.content}`,
+      `POST ${EVIDENCE_ROUTES.mark}`,
     ])
 
     const upload = EVIDENCE_ENDPOINTS[0]!
@@ -198,7 +204,30 @@ describe('HTTP 契约 schema', () => {
     if (isMediaType(upload.requestBody)) {
       expect(upload.requestBody.contentType).toBe(EVIDENCE_CONTENT_TYPE)
     }
-    expect(Object.keys(upload.headers?.shape ?? {})).toEqual([ORIGINAL_NAME_HEADER, POINT_ID_HEADER])
+    expect(Object.keys(upload.headers?.shape ?? {})).toEqual([
+      ORIGINAL_NAME_HEADER,
+      POINT_ID_HEADER,
+      'x-scope-kind',
+      'x-scope-id',
+      'x-org-id',
+      MARK_HEADER,
+    ])
+    expect(parseMarkHeader(undefined)).toBeUndefined()
+    expect(parseMarkHeader(JSON.stringify({ clearance: 'restricted', categories: ['clue'] }))).toEqual({
+      clearance: 'restricted',
+      categories: ['clue'],
+    })
+    expect(parseMarkHeader(JSON.stringify({ clearance: 'routine', categories: ['clue'] }))).toBeUndefined()
+    expect(parseMarkHeader('{')).toBeUndefined()
+    expect(upload.bearer).toBe(true)
+    expect(
+      upload.headers?.safeParse({
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName('名单内.bin'),
+        'x-scope-kind': 'taskforce',
+        'x-scope-id': 'a',
+        'x-org-id': 'b',
+      }).success,
+    ).toBe(true)
 
     const download = EVIDENCE_ENDPOINTS[2]!
     const response = download.responses[200]

@@ -124,7 +124,7 @@ describe('transcribeMechanical（反例 → API 复现用例）', () => {
     expect(spec).toContain('// seed: 1590727704')
     expect(countFailLines(spec)).toBe(1)
     expect(spec).toContain('request.post("/enforcement-points"')
-    expect(spec).toContain(`data: ${JSON.stringify({ name: ' ', lat: 23.1291, lng: 113.2644 })}`)
+    expect(spec).toContain(`...field.scope, ${JSON.stringify({ name: ' ', lat: 23.1291, lng: 113.2644 }).slice(1)}`)
     expect(spec).toContain('testInfo.attach("execution-receipt"')
     expect(headerDefectId(spec)).toBe('DEF-0001')
   })
@@ -150,6 +150,56 @@ describe('transcribeMechanical（反例 → API 复现用例）', () => {
       },
     }
     expect(transcribeMechanical(d, true)).toContain('.toBeLessThan(500)')
+  })
+  it('阶段 2 之后的机械转写带访问令牌和种子一线作用域，反例请求仍发出', () => {
+    const spec = transcribeMechanical(mechanical, true)
+    expect(spec).toContain("import { signInFieldScope } from '../field-session.js'")
+    expect(spec).toContain('const field = await signInFieldScope(request)')
+    expect(spec).toContain('"authorization":`Bearer ${field.accessToken}`')
+    expect(spec).toContain(`...field.scope, ${JSON.stringify({ name: ' ', lat: 23.1291, lng: 113.2644 }).slice(1)}`)
+    expect(spec).not.toMatch(/1380000000[1-4]/)
+    expect(spec).not.toContain("'field'")
+    const get = transcribeMechanical(
+      {
+        ...mechanical,
+        id: 'DEF-0099',
+        reproducibility: {
+          ...mechanical.reproducibility,
+          counterexample: {
+            property: 'P0/GAP-PT-NAME-04/nearby-auth',
+            request: { method: 'GET', path: '/enforcement-points/nearby' },
+          },
+        },
+      },
+      true,
+    )
+    expect(get).toContain('request.get("/enforcement-points/nearby"')
+    expect(get).toContain('"authorization":`Bearer ${field.accessToken}`')
+    expect(get).not.toContain('...field.scope')
+    const upload = transcribeMechanical(
+      {
+        ...mechanical,
+        id: 'DEF-0098',
+        reproducibility: {
+          ...mechanical.reproducibility,
+          counterexample: {
+            property: 'P0/EV-BYTES-01/upload-byte-provenance',
+            request: {
+              method: 'POST',
+              path: '/evidence',
+              headers: { 'content-type': 'application/octet-stream', 'x-original-name': 'a' },
+              bodyBase64: 'YQ==',
+            },
+          },
+        },
+      },
+      true,
+    )
+    expect(upload).toContain('"x-scope-kind":field.scope.scopeKind')
+    expect(upload).toContain('"x-scope-id":field.scope.scopeId')
+    expect(upload).toContain('"x-org-id":field.scope.orgId')
+    expect(upload).toContain('"content-type":"application/octet-stream"')
+    expect(upload).toContain("Buffer.from(\"YQ==\", 'base64')")
   })
   it('缺 request 的机械记录转写报错（输入不可机械转写）', () => {
     const d: DefectRecord = {

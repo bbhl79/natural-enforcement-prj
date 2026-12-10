@@ -3,11 +3,15 @@
 # 文档一致性门禁库（#76；被 devenv/devenv source，不直接执行）
 #
 # COMMANDS.md 是命令面唯一权威。本库独立解析：
-#   - 手册 Action/Command/退出码表中的命令路径与选项；
-#   - devenv --help 的命令路径与选项；
+#   - 手册 Action/Command/退出码/用途表中的命令路径与选项；
+#   - devenv --help 的命令路径与选项（帮助描述由「用途」列渲染，见 usage_render）；
+#   - 「命令速查」生成区与命令表的同源（`devenv docs --write` 重写）；
 #   - 全局退出码枚举与输出协议/JSON schema 章节；
-#   - AGENTS 入口预算、worktree 三分类、会话协议与状态事实源指针。
-# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读，不生成第二份命令表。
+#   - AGENTS 入口阅读预算；
+#   - 智能体界面静态门禁（devenv/lib/agent-surface.sh：指针完整性 / ADR 命名 /
+#     证据目录约定 / compose 无 bind / 供应链补充声明 / 版本矩阵 / worktree 三分类）。
+# 任一漂移 → exit 4 + categories=docs（7–10 为 e2e 保留码段）。校验只读；命令速查与
+# 帮助描述都是命令表的生成视图，不是第二份事实源。
 # ============================================================================
 
 DOCS_VIOLATIONS=""
@@ -44,7 +48,7 @@ _docs_manual_commands() { # <COMMANDS.md>
   ' "$1"
 }
 
-# 命令表逐行结构校验：三列必须在反引号/数字过滤前独立存在且非空白。
+# 命令表逐行结构校验：四列必须在反引号/数字过滤前独立存在且非空白。
 _docs_manual_row_errors() { # <COMMANDS.md>
   awk '
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
@@ -57,18 +61,22 @@ _docs_manual_row_errors() { # <COMMANDS.md>
         next
       }
       if (in_table) {
-        if (n < 5) {
-          printf "line %d: 命令表列数不足/缺退出码列：%s\n", NR, line
+        if (n < 6) {
+          printf "line %d: 命令表列数不足/缺退出码或用途列：%s\n", NR, line
           next
         }
         if (cells[2] ~ /^[[:space:]]*:?-+:?[[:space:]]*$/) next
-        action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4])
-        if (action == "" || command == "" || exits == "")
-          printf "line %d: blank Action/Command/退出码（action=%s command=%s exits=%s）\n", NR, action, command, exits
+        action = trim(cells[2]); command = trim(cells[3]); exits = trim(cells[4]); use = trim(cells[5])
+        if (action == "" || command == "" || exits == "" || use == "")
+          printf "line %d: blank Action/Command/退出码/用途（action=%s command=%s exits=%s use=%s）\n", NR, action, command, exits, use
         else if (command !~ /`devenv[[:space:]]/)
           printf "line %d: Command 缺 devenv 命令：%s\n", NR, command
         else if (exits !~ /[0-9]/)
           printf "line %d: 退出码字段无数字：%s\n", NR, exits
+        else if (length(use) > 240)
+          printf "line %d: 用途超过 240（字节或字符，随 awk 实现）：%s\n", NR, use
+        else if (substr(use, 1, 1) == "[")
+          printf "line %d: 用途不得以 [ 开头（帮助解析器会把它当作语法折行）：%s\n", NR, use
       }
       next
     }
@@ -76,8 +84,8 @@ _docs_manual_row_errors() { # <COMMANDS.md>
   ' "$1"
 }
 
-# 从手册命令表提取同源机器字段：raw command <TAB> Action <TAB> exit cell。
-# devenv --help 尾部由这些字段生成，避免自然语言帮助与权威表各自漂移。
+# 从手册命令表提取机器字段：raw command <TAB> Action <TAB> exit cell。
+# 只供门禁核对（字段非空、逐命令退出码 ⊆ 全局枚举）；帮助不再复制这份索引。
 _docs_manual_field_records() { # <COMMANDS.md>
   awk '
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
@@ -106,16 +114,153 @@ _docs_manual_field_records() { # <COMMANDS.md>
   ' "$1" | sort -u
 }
 
-# 帮助尾部的同源字段索引（人读；verify 再独立解析回比）。
-usage_command_fields() {
-  local root="${REPO_ROOT:-.}"
-  if [[ ! -f "$root/devenv/COMMANDS.md" ]]; then
-    printf '  [field] ERROR: COMMANDS.md 缺失\n'
-    return 0
+# 命令表逐命令速查记录（保持表内顺序）：raw command <TAB> 用途 <TAB> 退出码。
+# 「命令速查」生成区由它生成；命令描述只在命令表里手写一份。
+_docs_manual_quick_records() { # <COMMANDS.md>
+  awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    function emit(command_cell, exit_cell, use_cell,    rest, span) {
+      rest = command_cell
+      while (match(rest, /`[^`]+`/)) {
+        span = substr(rest, RSTART + 1, RLENGTH - 2)
+        gsub(/@@PIPE@@/, "|", span)
+        if (span ~ /^devenv[[:space:]]/) print span "\t" trim(use_cell) "\t" trim(exit_cell)
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+    }
+    /^\|/ {
+      line = $0
+      gsub(/\\\|/, "@@PIPE@@", line)
+      n = split(line, cells, "|")
+      if (cells[2] ~ /Action/ && cells[3] ~ /Command/ && cells[4] ~ /退出码/) {
+        in_table = 1
+        next
+      }
+      if (in_table && n >= 6 && cells[4] ~ /[0-9]/) emit(cells[3], cells[4], cells[5])
+      next
+    }
+    { in_table = 0 }
+  ' "$1"
+}
+
+# 「命令速查」生成区整块（含 BEGIN/END 标记行）。表格单元格里的 | 必须写成 \|。
+_docs_quick_index_block() { # <COMMANDS.md>
+  printf '<!-- BEGIN 命令速查 -->\n'
+  printf '| 命令 | 用途 | 退出码 |\n'
+  printf '|---|---|---|\n'
+  _docs_manual_quick_records "$1" | LC_ALL=C awk -F '\t' '
+    function esc(s,    out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); out = out (c == "|" ? "\\|" : c) }
+      return out
+    }
+    function unpipe(s,    out, i) {
+      out = ""
+      while ((i = index(s, "@@PIPE@@")) > 0) { out = out substr(s, 1, i - 1) "\\|"; s = substr(s, i + 10) }
+      return out s
+    }
+    { printf "| `%s` | %s | %s |\n", esc($1), unpipe($2), unpipe($3) }
+  '
+  printf '<!-- END 命令速查 -->\n'
+}
+
+# 生成区与命令表一致返回 0；缺标记或内容不同返回 1。
+_docs_quick_index_matches() { # <COMMANDS.md>
+  local manual="$1" tmp rc=0
+  tmp="$(mktemp -d /tmp/devenv-quick-check.XXXXXX)" || return 1
+  _docs_quick_index_block "$manual" > "$tmp/expected"
+  awk '
+    /^<!-- BEGIN 命令速查 -->$/ { inblock = 1 }
+    inblock { print }
+    /^<!-- END 命令速查 -->$/ { inblock = 0; seen = 1 }
+    END { if (!seen) exit 1 }
+  ' "$manual" > "$tmp/actual" || { rm -rf "$tmp"; return 1; }
+  cmp -s "$tmp/expected" "$tmp/actual" || rc=1
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# 用生成内容替换 BEGIN/END 之间的整块；缺标记即失败（不猜测插入位置）。
+docs_write_quick_index() { # <COMMANDS.md>
+  local manual="$1" tmp
+  grep -q '^<!-- BEGIN 命令速查 -->$' "$manual" || return 1
+  grep -q '^<!-- END 命令速查 -->$' "$manual" || return 1
+  tmp="$(mktemp -d /tmp/devenv-quick-write.XXXXXX)" || return 1
+  _docs_quick_index_block "$manual" > "$tmp/block" || { rm -rf "$tmp"; return 1; }
+  awk -v block="$tmp/block" '
+    /^<!-- BEGIN 命令速查 -->$/ {
+      inblock = 1
+      while ((getline l < block) > 0) print l
+      close(block)
+      next
+    }
+    /^<!-- END 命令速查 -->$/ { inblock = 0; next }
+    !inblock { print }
+  ' "$manual" > "$tmp/out" || { rm -rf "$tmp"; return 1; }
+  cat "$tmp/out" > "$manual" || { rm -rf "$tmp"; return 1; }
+  rm -rf "$tmp"
+  return 0
+}
+
+# 帮助渲染：模板只列语法（段标题 + 用法行 + 退出码图例），用法行的描述取自
+# COMMANDS.md 命令表「用途」列，按归一化语法键连接。模板里有表里没有的语法、或
+# 表里有模板没列的命令，都在帮助里留下诊断标记（docs_check 据此判漂移）。
+usage_render() { # <template-file>
+  local root="${REPO_ROOT:-.}" template="$1" tmp manual
+  manual="$root/devenv/COMMANDS.md"
+  tmp="$(mktemp -d /tmp/devenv-usage.XXXXXX)" || return 1
+  _docs_help_commands "$template" \
+    | LC_ALL=C awk -F '\t' '{ printf "%s\t%s\tH%d\n", $1, $2, NR }' > "$tmp/help.in"
+  if [[ -f "$manual" ]]; then
+    _docs_manual_quick_records "$manual" \
+      | LC_ALL=C awk -F '\t' '{ printf "%s\t%s\tM%d\n", $1, $2, NR }' > "$tmp/manual.in"
+  else
+    : > "$tmp/manual.in"
   fi
-  _docs_manual_field_records "$root/devenv/COMMANDS.md" | while IFS=$'\t' read -r command action exits; do
-    printf '  [field] %s | action=%s | exits=%s\n' "$command" "$action" "$exits"
-  done
+  cat "$tmp/help.in" "$tmp/manual.in" | _docs_normalize_commands > "$tmp/keys"
+  # LC_ALL=C：按字节算宽度（各平台 awk 的 length 语义一致），多字节字符原样透传。
+  LC_ALL=C awk -F '\t' '
+    function matched(hid, mi,    i, j, a, b, na, nb) {
+      # 每个键后带换行，split 的末元素为空串——空串不得算相等
+      na = split(keys[hid], a, "\n"); nb = split(keys[mi], b, "\n")
+      for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) if (a[i] != "" && a[i] == b[j]) return 1
+      return 0
+    }
+    function render(raw, use) {
+      if (length("  " raw) < 26) printf "  %-26s%s\n", raw, use
+      else printf "  %s\n%28s%s\n", raw, "", use
+    }
+    function unpipe(s,    out, i) {
+      out = ""
+      while ((i = index(s, "@@PIPE@@")) > 0) { out = out substr(s, 1, i - 1) "|"; s = substr(s, i + 10) }
+      return out s
+    }
+    FILENAME == ARGV[1] { keys[$5] = keys[$5] $1 "\t" $2 "\t" $3 "\t" $4 "\n"; next }
+    FILENAME == ARGV[2] { mraw[++mcount] = unpipe($1); muse[mcount] = unpipe($2); mid[mcount] = $3; next }
+    FILENAME == ARGV[3] { hraw[++hcount] = $1; hid[hcount] = $3; hline[hcount] = $2; lines[$2] = 1; next }
+    /^  +\[/ { next }   # 语法折行已由 _docs_help_commands 并入上一条用法行
+    {
+      # FNR：模板内的行号（NR 跨文件累计，不能用来对模板行）
+      if (FNR in lines) {
+        for (hi = 1; hi <= hcount; hi++) if (hline[hi] == FNR) {
+          use = ""
+          # 一条语法可对应多行（e2e graduate 两段式）：全部记为已引用，描述取表内首行
+          for (mi = 1; mi <= mcount; mi++) if (matched(hid[hi], mid[mi])) {
+            used[mi] = 1
+            if (use == "") use = muse[mi]
+          }
+          if (use == "") render(hraw[hi], "【无表项：" hraw[hi] "】")
+          else render(hraw[hi], use)
+        }
+        next
+      }
+      print $0
+    }
+    END {
+      for (mi = 1; mi <= mcount; mi++) if (!(mi in used)) printf "【未引用：%s】\n", mraw[mi]
+    }
+  ' "$tmp/keys" "$tmp/manual.in" "$tmp/help.in" "$template"
+  rm -rf "$tmp"
 }
 
 # 从帮助文本提取命令语法（含折行选项），输出：raw command <TAB> help line。
@@ -171,7 +316,9 @@ _docs_help_commands() { # <help-file>
 
 # 命令语法归一化：保留位置参数数量/顺序/必填性、-- 分隔符，以及每个选项的
 # required/optional 与是否带值；只归一占位符名称和描述文案。
-# 输出：V <TAB> path <TAB> positional-signature <TAB> sorted-options。
+# 输出：V <TAB> path <TAB> positional-signature <TAB> sorted-options [<TAB> id]。
+# 第 3 个输入字段（可选）原样带到输出行尾，供 usage_render 把归一化结果连回原始命令；
+# 门禁调用只传两个字段，输出与此前逐字节相同。
 _docs_normalize_commands() {
   awk -F '\t' '
     function add_opt(opt, req, hasval,    item) {
@@ -213,6 +360,7 @@ _docs_normalize_commands() {
     }
     {
       raw = $1
+      id = ($3 == "" ? "" : "\t" $3)
       gsub(/\\\|/, "|", raw)
       sub(/^devenv[[:space:]]+/, "", raw)
       gsub(/<[^>]*>/, "_", raw)
@@ -256,11 +404,11 @@ _docs_normalize_commands() {
       if (path == "") path = "_unknown"
       opts = sort_options(opts)
       if (path == "e2e graduate" && opts ~ /--confirm:0:/ && (opts ~ /--fixed:/ || opts ~ /--run-id:/)) {
-        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" without_option(opts, "--confirm")
-        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" graduate_stage2(opts)
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" without_option(opts, "--confirm") id
+        print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" graduate_stage2(opts) id
         next
       }
-      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" opts
+      print "V\t" path "\t" (pos == "" ? "-" : pos) "\t" opts id
     }
   ' | sort -u
 }
@@ -341,23 +489,13 @@ docs_check() { # <help-file>
     _docs_add_violation "命令字段仅帮助存在：${path} pos=${pos:-empty} opts=${opts}（手册缺失或漂移）"
   done < "$tmp/help-only"
 
-  # 1b) Action 与逐命令期望退出码：帮助尾部必须保留同源字段索引。
+  # 1b) Action 与逐命令期望退出码：表内字段必须齐全非空（帮助不再复制这份索引；
+  #     逐命令退出码 ⊆ 全局枚举/帮助图例见第 2 段）。
   _docs_manual_field_records "$root/devenv/COMMANDS.md" > "$tmp/manual.fields"
-  awk '
-    /^  \[field\] / {
-      line = $0
-      sub(/^  \[field\] /, "", line)
-      n = split(line, head, / \| action=/)
-      if (n != 2) next
-      m = split(head[2], tail, / \| exits=/)
-      if (m != 2) next
-      print head[1] "\t" tail[1] "\t" tail[2]
-    }
-  ' "$help_file" | sort -u > "$tmp/help.fields"
   local field_count
   field_count="$(wc -l < "$tmp/manual.fields" | tr -d ' ')"
   if (( field_count < 20 )); then
-    _docs_add_violation "Action/退出码同源字段索引解析结果异常（$field_count 条，拒绝空集假通过）"
+    _docs_add_violation "命令表 Action/退出码字段解析结果异常（$field_count 条，拒绝空集假通过）"
   fi
   awk -F '\t' 'NF < 3 || $1 ~ /^[[:space:]]*$/ || $2 ~ /^[[:space:]]*$/ || $3 ~ /^[[:space:]]*$/ { print }' \
     "$tmp/manual.fields" > "$tmp/empty-fields"
@@ -365,17 +503,19 @@ docs_check() { # <help-file>
     [[ -n "$empty_field" ]] || continue
     _docs_add_violation "命令字段存在空白 Command/Action/退出码：${empty_field}"
   done < "$tmp/empty-fields"
-  comm -23 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/manual-field-only"
-  comm -13 "$tmp/manual.fields" "$tmp/help.fields" > "$tmp/help-field-only"
-  local field_command field_action field_exits
-  while IFS=$'\t' read -r field_command field_action field_exits; do
-    [[ -n "$field_command" ]] || continue
-    _docs_add_violation "Action/退出码字段仅手册存在：${field_command} | action=${field_action} | exits=${field_exits}"
-  done < "$tmp/manual-field-only"
-  while IFS=$'\t' read -r field_command field_action field_exits; do
-    [[ -n "$field_command" ]] || continue
-    _docs_add_violation "Action/退出码字段仅帮助存在：${field_command} | action=${field_action} | exits=${field_exits}"
-  done < "$tmp/help-field-only"
+
+  # 1c) 「命令速查」生成区必须与命令表同源（`devenv docs --write` 重写）。
+  if ! _docs_quick_index_matches "$root/devenv/COMMANDS.md"; then
+    _docs_add_violation "命令速查区与命令表不同步或缺失：运行 ./devenv/devenv docs --write 重写"
+  fi
+
+  # 1d) 帮助不得含渲染诊断标记：模板里有表里没有的语法、或表里有模板没列的命令，
+  #     usage_render 都会留下标记（与 1 的字段级比较互为独立信号）。
+  local render_diag
+  render_diag="$(grep -n '【无表项：\|【未引用：' "$help_file" | head -5 || true)"
+  if [[ -n "$render_diag" ]]; then
+    _docs_add_violation "帮助含渲染诊断标记（帮助模板与命令表未对齐）：${render_diag//$'\n'/ ；}"
+  fi
 
   # 2) 全局退出码枚举：手册逐码登记，帮助末行必须覆盖同一码集合。
   awk '
@@ -480,42 +620,33 @@ docs_check() { # <help-file>
     _docs_add_violation "devenv --help 未说明 --json 输出协议"
   fi
 
-  # 4) 短入口文档：阅读预算 + 权威指针（不以行数替代指针质量）。
+  # 4) 短入口文档：阅读预算（指针完整性与 worktree 三分类见 agent_surface_check）。
   local agents_lines
   agents_lines="$(wc -l < "$root/AGENTS.md" 2>/dev/null | tr -d ' ' || printf '0')"
   if (( agents_lines >= 200 )); then
     _docs_add_violation "AGENTS.md 达到 ${agents_lines} 行，超出 <200 行阅读预算"
   fi
-  local pointer
-  for pointer in \
-    'devenv/COMMANDS.md' \
-    'docs/agents/worktree-guide.md' \
-    'docs/agents/session-protocol.md' \
-    'docs/agents/issue-tracker.md'; do
-    grep -q "$pointer" "$root/AGENTS.md" 2>/dev/null \
-      || _docs_add_violation "AGENTS.md 缺权威指针：${pointer}"
-  done
 
-  # 5) worktree 三分类与手工步骤；会话协议仅文档化。
-  if [[ ! -f "$root/.worktreeinclude" ]] \
-    || ! grep -q '^## 可复制' "$root/.worktreeinclude" \
-    || ! grep -q '^## 每 worktree 必须重新生成' "$root/.worktreeinclude" \
-    || ! grep -q '^## 不得复制' "$root/.worktreeinclude"; then
-    _docs_add_violation ".worktreeinclude 缺可复制/每 worktree 必须重新生成/不得复制三分类"
+  # 5) 智能体界面静态门禁（指针完整性 / ADR 命名 / 证据目录 / compose 无 bind /
+  #    供应链补充声明 / 版本矩阵 / .worktreeinclude 三分类）。
+  if ! declare -F agent_surface_check >/dev/null 2>&1; then
+    local _docs_lib_dir
+    _docs_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # shellcheck source=agent-surface.sh
+    if [[ -f "$_docs_lib_dir/agent-surface.sh" ]]; then
+      source "$_docs_lib_dir/agent-surface.sh"
+    fi
   fi
-  if [[ ! -f "$root/docs/agents/worktree-guide.md" ]] \
-    || ! grep -q 'git worktree add' "$root/docs/agents/worktree-guide.md" \
-    || ! grep -q '保证边界' "$root/docs/agents/worktree-guide.md" \
-    || ! grep -q '.worktreeinclude' "$root/docs/agents/worktree-guide.md"; then
-    _docs_add_violation "worktree 指引缺手工步骤、保证边界或 .worktreeinclude 指针"
-  fi
-  if [[ ! -f "$root/docs/agents/session-protocol.md" ]] \
-    || ! grep -q 'doctor' "$root/docs/agents/session-protocol.md" \
-    || ! grep -q 'verify' "$root/docs/agents/session-protocol.md"; then
-    _docs_add_violation "会话首尾协议缺 doctor/verify 文档化步骤"
-  fi
-  if ! grep -q '状态事实源' "$root/docs/agents/issue-tracker.md" 2>/dev/null; then
-    _docs_add_violation "issue tracker 未明确为状态事实源"
+  if declare -F agent_surface_check >/dev/null 2>&1; then
+    if ! agent_surface_check "$root"; then
+      local surface_violation
+      while IFS= read -r surface_violation; do
+        [[ -n "$surface_violation" ]] || continue
+        _docs_add_violation "$surface_violation"
+      done <<< "$AGENT_SURFACE_VIOLATIONS"
+    fi
+  else
+    _docs_add_violation "devenv/lib/agent-surface.sh 缺失（智能体界面静态门禁不可用）"
   fi
 
   if [[ -n "$DOCS_VIOLATIONS" ]]; then

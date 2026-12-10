@@ -3,12 +3,17 @@
 // 默认跳过；devenv/test/evidence-ui-smoke.sh 在 `devenv up` + `devenv web` 后以
 // EVIDENCE_UI_BASE_URL=http://web:4173 启用（浏览器同源路径经 vite preview proxy）。
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { setApiBaseUrlOverride } from '../src/api.js'
+import { signInField } from '@ne/auth-testkit'
+import { setApiBaseUrlOverride, setApiFetch } from '../src/api.js'
 import EvidencePanel from '../src/components/EvidencePanel.js'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
 
 const BASE_URL = process.env.EVIDENCE_UI_BASE_URL
 const describeLive = BASE_URL ? describe : describe.skip
@@ -17,10 +22,31 @@ beforeAll(() => {
   if (BASE_URL) setApiBaseUrlOverride(BASE_URL)
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  forgetAccessToken()
+  setApiFetch(undefined)
+})
 
 describeLive('真实 UI 同源证据往返（浏览器路径）', () => {
-  it('选择 unicode 文件 → 上传 → worker ready → 同源下载链接与 sha256 一致', async () => {
+  it('选择 unicode 文件 → 上传 → worker ready → 页面带访问令牌保存字节且 sha256 一致', async () => {
+    const sessionDir = await mkdtemp(join(tmpdir(), 'ne-evidence-ui-'))
+    const session = await signInField({
+      baseUrl: BASE_URL!,
+      database: 'evidence-ui',
+      fetch: (input, init) => fetch(input, init),
+      clock: { now: () => Date.now() },
+      sessionDir,
+    })
+    rememberAccessToken(session.accessToken)
+    setApiFetch(async (input, init) => {
+      const request = new Request(input, init)
+      if (!request.headers.has('authorization')) {
+        request.headers.set('authorization', `Bearer ${session.accessToken}`)
+      }
+      return fetch(request)
+    })
+
     const store = createAppStore()
     const { container } = render(
       <WebProviders store={store}>
@@ -48,18 +74,33 @@ describeLive('真实 UI 同源证据往返（浏览器路径）', () => {
       { timeout: 20_000 },
     )
 
-    const link = screen.getByTestId('evidence-download')
-    const href = link.getAttribute('href') ?? ''
-    expect(href).toMatch(/^\/evidence\/[^/]+\/content$/) // 同源相对路径
-    expect(href).not.toMatch(/^[a-z]+:\/\//i)
+    const control = screen.getByTestId('evidence-download')
+    expect(control.getAttribute('href')).not.toMatch(/\/evidence\/[^/]+\/content/)
     expect(container.innerHTML).not.toContain('rustfs')
     expect(container.innerHTML).not.toContain('9000')
+    expect(container.innerHTML).not.toContain(session.accessToken)
 
-    // 同源下载字节与上传一致（浏览器可观察行为）
-    const downloaded = new Uint8Array(await (await fetch(`${BASE_URL}${href}`)).arrayBuffer())
+    const saved: Blob[] = []
+    const realClick = HTMLAnchorElement.prototype.click
+    const realCreate = URL.createObjectURL
+    URL.createObjectURL = (blob: Blob) => {
+      saved.push(blob)
+      return 'blob:evidence-ui'
+    }
+    HTMLAnchorElement.prototype.click = function click() {}
+    try {
+      fireEvent.click(control)
+      await waitFor(() => expect(saved).toHaveLength(1))
+    } finally {
+      HTMLAnchorElement.prototype.click = realClick
+      URL.createObjectURL = realCreate
+      await rm(sessionDir, { recursive: true, force: true })
+    }
+    const downloaded = new Uint8Array(await saved[0]!.arrayBuffer())
     expect(createHash('sha256').update(downloaded).digest('hex')).toBe(expectedSha)
 
-    // 供 smoke 脚本在容器退出后按 id 自清理
-    console.log(JSON.stringify({ recordId: href.split('/')[2] ?? '', contentPath: href }))
+    const recordId =
+      container.textContent?.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? ''
+    console.log(JSON.stringify({ recordId, contentPath: `/evidence/${recordId}/content` }))
   }, 30_000)
 })

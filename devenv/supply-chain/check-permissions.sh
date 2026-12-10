@@ -2,7 +2,7 @@
 # ============================================================================
 # 容器内供应链权限门禁（#63；workspace.Dockerfile deps 层在 frozen install 后调用）
 #
-# 规则（Spec-工程基座 §8；docs/agents/supply-chain.md）：
+# 规则（Spec-工程基座 §8；devenv/COMMANDS.md「供应链门禁」）：
 #   - allowBuilds 版本化审批：pnpm 对未批准的构建脚本直接失败（ERR_PNPM_IGNORED_BUILDS）。
 #   - 包内 agent skills 默认不自动采纳：pnpm 仅链接显式批准（permissions.<pkg>.skills）
 #     的依赖技能；任何待审批项必须视为待审并停止构建，不允许静默通过。
@@ -44,7 +44,7 @@ pending="$(printf '%s\n' "$out" | awk '
 
 if [[ -n "$pending" ]]; then
   printf 'ERROR: 依赖待审批（包内 agent skills / 构建脚本默认不自动采纳，告警视为待审）：\n%s\n' "$pending" >&2
-  printf '修复：审查来源与内容后显式批准或拒绝（pnpm approve，或在 pnpm-workspace.yaml 写 permissions.*）；规则见 docs/agents/supply-chain.md\n' >&2
+  printf '修复：审查来源与内容后显式批准或拒绝（pnpm approve，或在 pnpm-workspace.yaml 写 permissions.*）；规则见 devenv/COMMANDS.md「供应链门禁」\n' >&2
   exit 1
 fi
 

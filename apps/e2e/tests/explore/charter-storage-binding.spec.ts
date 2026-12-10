@@ -12,16 +12,20 @@ import {
 } from '@ne/contracts'
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { API_BASE, RUN_ID, s3TestConfig, uniqueName, waitForEvidenceTerminal } from '../common.js'
+import { authorizationHeader, evidenceScopeHeaders, signInFieldScope } from '../field-session.js'
 
 test('证据对象只写入本 run 注入的 bucket（服务绑定实证）', async ({ request }, testInfo) => {
   const cfg = s3TestConfig()
   const label = uniqueName(testInfo, '存储')
   const payload = new TextEncoder().encode(`${label}-${RUN_ID}`)
 
+  const field = await signInFieldScope(request)
   const uploaded = await request.post(`${API_BASE}${EVIDENCE_ROUTES.base}`, {
     headers: {
       'content-type': EVIDENCE_CONTENT_TYPE,
       [ORIGINAL_NAME_HEADER]: encodeOriginalName(`存储-${RUN_ID}.bin`),
+      ...authorizationHeader(field.accessToken),
+      ...evidenceScopeHeaders(field.scope),
     },
     data: Buffer.from(payload),
   })
@@ -29,7 +33,7 @@ test('证据对象只写入本 run 注入的 bucket（服务绑定实证）', as
   const record = (await uploaded.json()) as EvidenceRecordDto
 
   // worker 必须能经本 run bucket 读到对象并回写 ready（读取路径同样按 run 绑定）。
-  const terminal = await waitForEvidenceTerminal(request, record.id)
+  const terminal = await waitForEvidenceTerminal(request, record.id, field.accessToken)
   expect(terminal.status).toBe('ready')
 
   const client = new S3Client({

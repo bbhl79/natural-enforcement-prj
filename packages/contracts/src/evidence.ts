@@ -8,15 +8,22 @@
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
 import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
+import { AssignMarkResultSchema, AssignMarkSchema, PointScopeKindSchema, SecurityMarkSchema } from './enforcement-point.js'
 
 export const EVIDENCE_ROUTES = {
   base: '/evidence',
   detail: '/evidence/:id',
   content: '/evidence/:id/content',
+  mark: '/evidence/:id/mark',
 } as const
+
+export const MARK_HEADER = 'x-mark'
 
 export const ORIGINAL_NAME_HEADER = 'x-original-name'
 export const POINT_ID_HEADER = 'x-point-id'
+export const SCOPE_KIND_HEADER = 'x-scope-kind'
+export const SCOPE_ID_HEADER = 'x-scope-id'
+export const ORG_ID_HEADER = 'x-org-id'
 export const EVIDENCE_CONTENT_TYPE = 'application/octet-stream'
 
 /** 解码后展示名的最大码点数（不是 UTF-16 单元数——emoji 按字符计） */
@@ -158,12 +165,30 @@ export const OriginalNameHeaderSchema = z
 /** 关联点位 id：header 一律以字符串到达；运行时再解析为 int 并校验存在性 */
 export const PointIdHeaderSchema = z.string().regex(/^[1-9][0-9]{0,9}$/, '点位 id 必须是正整数')
 
+/** 创建证据的作用域与所属组织。取值与点位 JSON 相同。省略标记即常规。 */
 export const EvidenceUploadHeadersSchema = z
   .object({
     [ORIGINAL_NAME_HEADER]: OriginalNameHeaderSchema,
     [POINT_ID_HEADER]: PointIdHeaderSchema.optional(),
+    [SCOPE_KIND_HEADER]: PointScopeKindSchema,
+    [SCOPE_ID_HEADER]: z.string().min(1),
+    [ORG_ID_HEADER]: z.string().min(1),
+    [MARK_HEADER]: z.string().min(1).optional(),
   })
   .strict()
+
+/** 请求头里的标记是 JSON 文本。缺省或无法解析都不是一份合法标记。 */
+export function parseMarkHeader(raw: string | undefined): z.infer<typeof SecurityMarkSchema> | undefined {
+  if (raw === undefined || raw.length === 0) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  const mark = SecurityMarkSchema.safeParse(parsed)
+  return mark.success ? mark.data : undefined
+}
 
 export const EvidenceIdParamsSchema = z.object({ id: z.string() }).strict()
 
@@ -194,6 +219,10 @@ export const EvidenceRecordDtoSchema = z
     status: EvidenceStatusSchema,
     error: z.string().nullable(),
     createdAt: z.string(),
+    // 与点位 DTO 同口径：所属组织与创建人（创建人允许空：迁移前旧记录不回填）
+    orgId: z.string().min(1),
+    createdBy: z.string().min(1).nullable(),
+    mark: SecurityMarkSchema,
     // 同源下载路径（契约内即相对路径；浏览器拿不到内部存储地址）
     contentPath: z.string().regex(/^\/evidence\/[^/]+\/content$/),
   })
@@ -204,11 +233,14 @@ export const EVIDENCE_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'post',
     path: EVIDENCE_ROUTES.base,
+    bearer: true,
     requestBody: EvidenceFileMediaContract,
     headers: EvidenceUploadHeadersSchema,
     responses: {
       201: EvidenceRecordDtoSchema,
       400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       413: HttpErrorSchema,
       415: HttpErrorSchema,
       503: HttpErrorSchema,
@@ -217,21 +249,41 @@ export const EVIDENCE_ENDPOINTS: readonly ApiContractEndpoint[] = [
   {
     method: 'get',
     path: EVIDENCE_ROUTES.detail,
+    bearer: true,
     pathParams: EvidenceIdParamsSchema,
     responses: {
       200: EvidenceRecordDtoSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       404: HttpErrorSchema,
     },
   },
   {
     method: 'get',
     path: EVIDENCE_ROUTES.content,
+    bearer: true,
     pathParams: EvidenceIdParamsSchema,
     responseHeaders: { 200: EvidenceContentResponseHeadersSchema },
     responses: {
       200: EvidenceFileMediaContract,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
       404: HttpErrorSchema,
       503: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: EVIDENCE_ROUTES.mark,
+    bearer: true,
+    pathParams: EvidenceIdParamsSchema,
+    requestBody: AssignMarkSchema,
+    responses: {
+      200: AssignMarkResultSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: HttpErrorSchema,
+      404: HttpErrorSchema,
     },
   },
 ] as const

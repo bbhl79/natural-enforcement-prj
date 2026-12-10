@@ -29,8 +29,14 @@ describe('EnforcementPointRepo 空间读写', () => {
     const near = `${PREFIX}near`
     const far = `${PREFIX}far`
     // 近点：中心东北 ~0.7km（越秀区东部）；远点：西南 ~34km 外（佛山方向）
-    await repo.create(near, { lat: CENTER.lat + 0.005, lng: CENTER.lng + 0.005 })
-    await repo.create(far, { lat: CENTER.lat - 0.2, lng: CENTER.lng - 0.25 })
+    // 直接写库，不是 HTTP 创建：归根，没有创建人。
+    const root = await db.organization.findFirstOrThrow({
+      where: { isRoot: true },
+      select: { id: true },
+    })
+    const owner = { organizationId: root.id, createdById: null }
+    await repo.create(near, { lat: CENTER.lat + 0.005, lng: CENTER.lng + 0.005 }, owner)
+    await repo.create(far, { lat: CENTER.lat - 0.2, lng: CENTER.lng - 0.25 }, owner)
 
     const rows = await repo.findNearby(CENTER, 2_000)
     const names = rows.map((r) => r.name)

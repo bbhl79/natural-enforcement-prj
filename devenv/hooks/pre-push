@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# git pre-push：推送只允许经 ./devenv/devenv git-push（GitHub App 身份）。
+#
+# 启用方式（每个克隆/worktree 一次）：git config core.hooksPath devenv/hooks
+# `devenv doctor` 会核对本项；`devenv git-push` 自身按调用强制挂载本目录并注入
+# DEVENV_GIT_PUSH=1，因此入口不依赖克隆是否已配置。
+#
+# 口径：这是合规路径默认化，不是安全隔离——本机用户仍可改配置或绕过。
+set -uo pipefail
+
+if [[ "${DEVENV_GIT_PUSH:-}" != "1" ]]; then
+  cat >&2 <<'EOF'
+[pre-push] 拒绝：推送必须经 GitHub App 入口
+    ./devenv/devenv git-push <remote> <refspec...>
+本仓库禁止以个人凭据直接 git push（见 AGENTS.md「唯一入口」与 devenv/COMMANDS.md 的 `devenv git-push`）。
+EOF
+  exit 1
+fi
+exit 0
