@@ -37,6 +37,12 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
 
   await page.getByTestId('menu-users').click()
   await expect(page.getByTestId('user-create-login-name')).toBeVisible()
+  // 首屏列表没到之前表单停在「暂无用户」上方：等种子用户行出现再填表，
+  // 否则列表一渲染表单就被推下去，按下和抬起落在不同元素上，提交不会触发。
+  await expect(
+    page.locator(`[data-testid^="user-row-"][data-login-name="${SEED_LOGINS.join(',')}"]`),
+  ).toHaveCount(0)
+  await expect(page.locator(`[data-testid^="user-row-"][data-login-name="${SEED_LOGINS[0]}"]`)).toBeVisible()
   await page.getByTestId('user-create-login-name').fill(loginName)
   await page.getByTestId('user-create-display-name').fill(`${RUN_ID}u1`)
   await page.getByTestId('user-create-password').fill(FIELD_PASSWORD)
