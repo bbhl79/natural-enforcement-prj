@@ -1,5 +1,5 @@
 // 越权拒绝的尽力追加审计（规格 §20）。
-// 没有权限点、端不对、数据范围或安全标记不通过而对外拒绝的，都要留下一条 success: false；
+// 没有权限点、端不对、免问窗口未开、数据范围或安全标记不通过而对外拒绝的，都要留下一条 success: false；
 // 审计写不进去只记服务日志，不改变拒绝本身。事件类型与字段沿用 login.failed、step-up.failed、
 // point.denied / evidence.denied 这一套：操作者当时的登录名和显示名，原因写进快照。
 import { randomInt, randomUUID } from 'node:crypto'
@@ -205,6 +205,60 @@ describe('端不对的 403', () => {
   })
 })
 
+describe('免问窗口未开的 403', () => {
+  it('留下一条 authz.denied，原因记为 step-up 并写明清单项；目标用户仍启用', async () => {
+    const app = ctx.app!
+    const baseUrl = ctx.baseUrl!
+    const db = app.get(PrismaService)
+    const nowMs = Date.now()
+    const sysadmin = await temporaryAdmin(db, nowMs, 'sysadmin')
+    // 只登录，不打开免问窗口。
+    const sys = await temporaryAdminLogin(baseUrl, sysadmin, nowMs)
+    const target = await plainUser(db)
+    const started = new Date()
+
+    const denied = await send(baseUrl, 'POST', `/api/admin/users/${target.id}/disable`, sys.accessToken, null)
+    expect(denied.status).toBe(403)
+    expect(((await denied.json()) as { code?: string }).code).toBe('STEP_UP_REQUIRED')
+
+    const rows = await db.auditRecord.findMany({
+      where: { actorLogin: sysadmin.loginName, eventType: 'authz.denied', occurredAt: { gte: started } },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      success: false,
+      afterSnapshot: { reason: 'step-up', operation: 'user.disable', permission: 'user:manage' },
+    })
+    expect(await db.user.findUniqueOrThrow({ where: { id: target.id }, select: { enabled: true } })).toEqual({
+      enabled: true,
+    })
+  })
+})
+
+describe('刷新声明的端与会话不符', () => {
+  it('401 留下一条 authz.denied，原因记为 portal；刷新令牌没有旋转', async () => {
+    const app = ctx.app!
+    const baseUrl = ctx.baseUrl!
+    const db = app.get(PrismaService)
+    const field = await fieldCaller(['business:enter'])
+    const started = new Date()
+
+    const denied = await refresh(baseUrl, field.refreshCookie, 'admin')
+    expect(denied.status).toBe(401)
+    expect(((await denied.json()) as { message?: string }).message).toBe('端不符')
+
+    const rows = await db.auditRecord.findMany({
+      where: { actorLogin: field.loginName, eventType: 'authz.denied', occurredAt: { gte: started } },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ success: false, afterSnapshot: { reason: 'portal', portal: 'business' } })
+
+    const accepted = await refresh(baseUrl, field.refreshCookie, 'business')
+    expect(accepted.status).toBe(200)
+    expect(typeof ((await accepted.json()) as { accessToken?: string }).accessToken).toBe('string')
+  })
+})
+
 describe('点位与证据的权限点、范围、标记拒绝', () => {
   it('权限点不够是 403 并记 point.denied / evidence.denied；标记不通过对外 404，审计记真实原因', async () => {
     const app = ctx.app!
@@ -397,10 +451,18 @@ function sameSnapshot(actual: unknown, expected: Record<string, unknown>): boole
   })
 }
 
+function refresh(baseUrl: string, refreshCookie: string, portal: string): Promise<Response> {
+  return fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: `ne_refresh=${refreshCookie}` },
+    body: JSON.stringify({ portal }),
+  })
+}
+
 async function fieldCaller(
   permissions: readonly string[],
   clearance: 'routine' | 'restricted' | 'controlled' = 'routine',
-): Promise<{ id: string; loginName: string; scopeId: string; orgId: string; token: string }> {
+): Promise<{ id: string; loginName: string; scopeId: string; orgId: string; token: string; refreshCookie: string }> {
   const db = ctx.app!.get(PrismaService)
   const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
   const { id, loginName } = await plainUser(db)
@@ -435,11 +497,15 @@ async function fieldCaller(
   expect(login.status).toBe(200)
   const body = (await login.json()) as { accessToken?: string }
   expect(typeof body.accessToken).toBe('string')
+  const cookie = login.headers.getSetCookie().find((line) => line.startsWith('ne_refresh='))
+  const [refreshCookie] = cookie ? cookie.slice('ne_refresh='.length).split(';') : []
+  if (!refreshCookie) throw new Error('登录没有设置刷新 Cookie')
   return {
     id,
     loginName,
     scopeId: affiliation.id,
     orgId: affiliation.organizationId,
     token: body.accessToken!,
+    refreshCookie,
   }
 }

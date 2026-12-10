@@ -25,7 +25,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | `devenv web [--port N] [--down]` | 启动前端并发布宿主端口（零端口不变量唯一例外；与栈命令互斥） | 0 或 2/3/4/5/6 |
 | `devenv ps [-a]` | 容器状态（含发布端口；--json 输出 JSONL） | 0 或 3 |
 | `devenv logs [svc] [-f] [--tail N]` | 跟随日志（透传原始流） | 0 或 3 或子进程码 |
-| `devenv exec [svc] -- cmd...` | 在容器内执行（默认 tools；透传原始流） | 0 或 2/3 或子进程码 |
+| `devenv exec [svc] -- cmd...` | 在容器内执行（默认 tools；透传原始流；不刷新 workspace 镜像，跑的是上一次 `devenv build` 的代码，改过源码先 build） | 0 或 2/3 或子进程码 |
 | `devenv shell [svc]` | 交互 shell（默认 tools；透传原始流） | 0 或 3 或子进程码 |
 | `devenv test [pattern...]` | 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs） | 0 或 3/4/6 |
 | `devenv test:unit` | 仅单元测试（零数据库基础设施） | 0 或 3/4/6 |
@@ -99,7 +99,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 启动前端并发布宿主端口（零端口不变量的唯一例外；省略 --port 由引擎运行时分配空闲端口并回读实际端口进终值/status，--port N 显式固定发布；up 与 --down 路径均持栈排他锁） | `devenv web [--port N] [--down]` | 0 或 2/3/4/5/6 | 启动前端并发布宿主端口（零端口不变量唯一例外；与栈命令互斥） |
 | 容器状态（人读表含发布端口） | `devenv ps [-a]` | 0 或 3 | 容器状态（含发布端口；--json 输出 JSONL） |
 | 跟随日志（透传原始流） | `devenv logs [svc] [-f] [--tail N]` | 0 或 3 或子进程码 | 跟随日志（透传原始流） |
-| 容器内执行（默认 tools；透传原始流） | `devenv exec [svc] -- cmd...` | 0 或 2/3 或子进程码 | 在容器内执行（默认 tools；透传原始流） |
+| 容器内执行（默认 tools；透传原始流） | `devenv exec [svc] -- cmd...` | 0 或 2/3 或子进程码 | 在容器内执行（默认 tools；透传原始流；不刷新 workspace 镜像，跑的是上一次 `devenv build` 的代码，改过源码先 build） |
 | 交互 shell（默认 tools；透传原始流） | `devenv shell [svc]` | 0 或 3 或子进程码 | 交互 shell（默认 tools；透传原始流） |
 | 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs；worker 由测试进程内独立上下文启动；运行期持共享栈使用租约） | `devenv test [pattern...]` | 0 或 3/4/6 | 单元+集成测试（需先 up；连真实 PostGIS/Redis/rustfs） |
 | 仅单元测试（零数据库基础设施；仍使用 tools 容器/项目网络，运行期持共享栈使用租约） | `devenv test:unit` | 0 或 3/4/6 | 仅单元测试（零数据库基础设施） |

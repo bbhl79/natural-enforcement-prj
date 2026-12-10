@@ -2,6 +2,7 @@
 // 种子用户只做登录。停用、重置口令和锁定都用临时用户。拨过的时钟在用例结束前恢复。
 import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Redis } from 'ioredis'
 import {
   Controller,
   Get,
@@ -171,6 +172,42 @@ describe('POST /auth/login/second-factor', () => {
       expect(replayed.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
     } finally {
       clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('已用时间步的键带回收期；回收期只作垃圾回收，窗口内同一枚仍被拒绝', async () => {
+    const issuedAt = freshStep()
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    const prefix = process.env.AUTH_REDIS_PREFIX
+    if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const admin = seedSysadmin()
+      const code = totpCode(admin.secret, totpStep(issuedAt))
+      const first = await loginStep(baseUrl, admin)
+      const accepted = await submitFactor(baseUrl, first.stepToken, code)
+      expect(accepted.status).toBe(200)
+
+      const { id } = await app
+        .get(PrismaService)
+        .user.findUniqueOrThrow({ where: { loginName: admin.loginName }, select: { id: true } })
+      const ttl = await redis.ttl(`${prefix}:auth:totp-used:${id}:${totpStep(issuedAt)}`)
+      // 一枚时间步记下之后至多 90 秒还能被重放（当前步的前后各一步）；回收期必须更长。
+      expect(ttl).toBeGreaterThan(90)
+
+      // 拨钟一步，仍在允许窗口内：同一枚照样被拒绝。
+      clock.set({ epochMs: issuedAt + 30_000 })
+      const again = await loginStep(baseUrl, admin)
+      const replayed = await submitFactor(baseUrl, again.stepToken, code)
+      expect(replayed.status).toBe(401)
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
       await app.close()
     }
   })

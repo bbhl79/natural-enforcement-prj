@@ -96,6 +96,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: HttpErrorSchema,
+      404: HttpErrorSchema,
       409: ConflictErrorSchema,
     },
   },
@@ -124,6 +125,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
       401: HttpErrorSchema,
       403: HttpErrorSchema,
       404: HttpErrorSchema,
+      409: ConflictErrorSchema,
     },
   },
   {
@@ -136,6 +138,7 @@ export const ORGANIZATION_ENDPOINTS: readonly ApiContractEndpoint[] = [
       401: HttpErrorSchema,
       403: HttpErrorSchema,
       404: HttpErrorSchema,
+      409: ConflictErrorSchema,
     },
   },
 ]

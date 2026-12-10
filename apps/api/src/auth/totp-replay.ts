@@ -4,6 +4,12 @@ import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common'
 import { Redis } from 'ioredis'
 import { redisUrl } from '../queue/evidence-queue.constants.js'
 
+/**
+ * 已用时间步的回收期，只作垃圾回收。一枚时间步在当前时间步的前后各 1 步内还能被重放，
+ * 也就是记下之后至多 90 秒仍然算数；10 分钟远长于它。
+ */
+const USED_STEP_TTL_SECONDS = 10 * 60
+
 @Injectable()
 export class TotpReplay implements OnModuleDestroy {
   private readonly logger = new Logger(TotpReplay.name)
@@ -13,7 +19,13 @@ export class TotpReplay implements OnModuleDestroy {
   async claim(userId: string, step: number): Promise<boolean> {
     const prefix = process.env.AUTH_REDIS_PREFIX
     if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
-    const claimed = await this.redis().set(`${prefix}:auth:totp-used:${userId}:${step}`, '1', 'NX')
+    const claimed = await this.redis().set(
+      `${prefix}:auth:totp-used:${userId}:${step}`,
+      '1',
+      'EX',
+      USED_STEP_TTL_SECONDS,
+      'NX',
+    )
     return claimed === 'OK'
   }
 

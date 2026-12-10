@@ -219,7 +219,8 @@ export class SessionService implements OnModuleDestroy {
   }
 
   /**
-   * 越权拒绝的尽力追加（规格 §20）：没有权限点、端不对而对外 403 的，都留一条 authz.denied。
+   * 越权拒绝的尽力追加（规格 §20）：没有权限点、端不对、免问窗口未开而对外拒绝的，
+   * 都留一条 authz.denied。
    * 写不进去只记服务日志，不改变这次拒绝。
    */
   async noteAuthzDenied(authorization: string | undefined, snapshot: DenialSnapshot): Promise<void> {
@@ -315,7 +316,7 @@ export class SessionService implements OnModuleDestroy {
   }
 
   /**
-   * 只认刷新 Cookie。声明的端不符时在旋转之前拒绝：哈希不变，会话仍可用。
+   * 只认刷新 Cookie。声明的端不符时在旋转之前拒绝并留一条 authz.denied：哈希不变，会话仍可用。
    * 访问令牌不参与这次判定。
    */
   async refresh(
@@ -348,7 +349,7 @@ export class SessionService implements OnModuleDestroy {
         generation: true,
         idleExpiresAt: true,
         absoluteExpiresAt: true,
-        user: { select: { enabled: true, generation: true } },
+        user: { select: { enabled: true, generation: true, loginName: true, displayName: true } },
       },
     })
     if (
@@ -359,7 +360,14 @@ export class SessionService implements OnModuleDestroy {
     ) {
       throw new UnauthorizedException('刷新令牌无效')
     }
-    if (session.portal !== portal) throw new UnauthorizedException('端不符')
+    if (session.portal !== portal) {
+      // 令牌有效但端不对：和登出、管理接口的端不符同一类，留一条 authz.denied。
+      await writeAuthzDenied(this.db, this.auditFailure, this.clock, this.logger, session.user, {
+        reason: 'portal',
+        portal: session.portal,
+      })
+      throw new UnauthorizedException('端不符')
+    }
 
     const now = this.clock.now()
     if (session.idleExpiresAt.getTime() <= now || session.absoluteExpiresAt.getTime() <= now) {

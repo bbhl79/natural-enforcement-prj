@@ -8,6 +8,7 @@ import { Redis } from 'ioredis'
 import { createApp } from '../src/bootstrap.js'
 import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { CLOCK, MutableClock } from '../src/auth/clock.js'
+import { FailureCounter } from '../src/auth/failure-counter.js'
 import { LoginService } from '../src/auth/login.service.js'
 import { StepCredentialGuard } from '../src/auth/step-credential.guard.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
@@ -388,6 +389,92 @@ describe('连续鉴别失败锁定', () => {
       })
       expect(submitted.status).toBe(401)
       expect(((await submitted.json()) as { accessToken?: string }).accessToken).toBeUndefined()
+    } finally {
+      clock.set({ epochMs: null })
+      redis.disconnect()
+      await app.close()
+    }
+  })
+})
+
+describe('地址计数是原子的', () => {
+  const prefix = process.env.AUTH_REDIS_PREFIX
+  if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+
+  it('同一地址的并发失败逐个计数：恰好第 60 次触发退避，其余全部落在退避里', async () => {
+    const counter = new FailureCounter()
+    const address = `198.51.100.${randomInt(64, 250)}`
+    const nowMs = 1_700_200_000_000
+    try {
+      const outcomes = await Promise.all(Array.from({ length: 80 }, () => counter.noteAddress(address, nowMs)))
+      expect(outcomes.filter((outcome) => outcome === 'count-user')).toHaveLength(59)
+      expect(outcomes.filter((outcome) => outcome === 'backoff')).toHaveLength(21)
+      expect(await counter.backingOff(address, nowMs)).toBe(true)
+    } finally {
+      await counter.onModuleDestroy()
+    }
+  })
+
+  it('回收期只作垃圾回收：键带回收期且远长于窗口，到期判定仍只比记下的时刻', async () => {
+    const counter = new FailureCounter()
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    const address = `198.51.100.${randomInt(64, 250)}`
+    const rolled = `198.51.100.${randomInt(64, 250)}`
+    const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+    const windowKey = `${prefix}:auth:address-failures:${address}`
+    const untilKey = `${prefix}:auth:address-backoff:${address}`
+    const loginKey = `${prefix}:auth:login-failures:${loginName}`
+    const t0 = 1_700_200_100_000
+    const minute = 60 * 1000
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) await counter.increment(loginName)
+      expect(await counter.increment(loginName)).toBe(4)
+      expect(await redis.ttl(loginKey)).toBeGreaterThan((LOCK_MS / 1000) * 4)
+
+      for (let attempt = 0; attempt < 59; attempt += 1) {
+        expect(await counter.noteAddress(address, t0)).toBe('count-user')
+      }
+      expect(await redis.ttl(windowKey)).toBeGreaterThan((15 * minute) / 1000)
+
+      // 14 分钟后仍在 15 分钟的窗口里：这一次第 60 次，触发退避。
+      expect(await counter.noteAddress(address, t0 + 14 * minute)).toBe('backoff')
+      expect(await counter.backingOff(address, t0 + 14 * minute + 1)).toBe(true)
+      expect(await redis.ttl(untilKey)).toBeGreaterThan((15 * minute) / 1000)
+      // 退避到期只比记下的时刻：15 分钟后不再退避。
+      expect(await counter.backingOff(address, t0 + 29 * minute)).toBe(false)
+
+      // 窗口滚动：超过 15 分钟的旧事件不再计入。
+      expect(await counter.noteAddress(rolled, t0)).toBe('count-user')
+      expect(await counter.noteAddress(rolled, t0 + 15 * minute)).toBe('count-user')
+
+      await counter.clear(loginName)
+      expect(await redis.exists(loginKey)).toBe(0)
+    } finally {
+      await counter.onModuleDestroy()
+      redis.disconnect()
+    }
+  })
+
+  it('锁定不依赖计数键：计数键被回收，窗口内的锁定照旧，到期后照常解开', async () => {
+    const issuedAt = 1_700_200_200_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      await redis.del(`${prefix}:auth:login-failures:${user.loginName}`)
+      expect(await failureCount(redis, user.loginName)).toBe(0)
+
+      clock.set({ epochMs: issuedAt + LOCK_MS - 1 })
+      expect((await postLogin(baseUrl, user.loginName, user.password)).status).toBe(401)
+      clock.set({ epochMs: issuedAt + LOCK_MS })
+      expect((await postLogin(baseUrl, user.loginName, user.password)).status).toBe(200)
     } finally {
       clock.set({ epochMs: null })
       redis.disconnect()

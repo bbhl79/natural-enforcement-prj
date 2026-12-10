@@ -63,6 +63,7 @@ export class AdminUserController {
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '没有这个权限', standardSchema: HttpErrorSchema })
   @ApiConflictResponse({ description: '登录名已存在', standardSchema: HttpErrorSchema })
+  @ApiResponse({ status: 422, description: '登录名不合规，或口令不符合一线档', standardSchema: HttpErrorSchema })
   async create(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: CreateAdminUserSchema, pipes: [zodPipe] }) body: CreateAdminUser,
@@ -120,6 +121,7 @@ export class AdminUserController {
   @ApiBadRequestResponse({ description: '请求体不合契约', standardSchema: ValidationErrorSchema })
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '免问窗口未开或没有这个权限', standardSchema: HttpErrorSchema })
+  @ApiNotFoundResponse({ description: '用户不存在', standardSchema: HttpErrorSchema })
   @ApiResponse({ status: 422, description: '口令不符合当前档位', standardSchema: HttpErrorSchema })
   async resetPassword(
     @Headers('authorization') authorization: string | undefined,

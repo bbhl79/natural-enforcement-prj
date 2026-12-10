@@ -5,6 +5,7 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiForbiddenResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
@@ -41,6 +42,7 @@ export class AuditController {
   @ApiBadRequestResponse({ description: '筛选不合契约', standardSchema: ValidationErrorSchema })
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '不能查询审计', standardSchema: HttpErrorSchema })
+  @ApiServiceUnavailableResponse({ description: '这次查询自己的审计写不进去', standardSchema: HttpErrorSchema })
   query(
     @Headers('authorization') authorization: string | undefined,
     @Query({ schema: AuditQuerySchema, pipes: [zodPipe] }) filter: AuditQuery,
@@ -60,6 +62,7 @@ export class AuditController {
   @ApiBadRequestResponse({ description: '筛选不合契约', standardSchema: ValidationErrorSchema })
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '不能导出审计', standardSchema: HttpErrorSchema })
+  @ApiServiceUnavailableResponse({ description: '这次导出自己的审计写不进去', standardSchema: HttpErrorSchema })
   async exportRecords(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: AuditQuerySchema, pipes: [zodPipe] }) filter: AuditQuery,

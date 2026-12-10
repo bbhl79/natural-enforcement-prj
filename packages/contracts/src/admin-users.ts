@@ -144,6 +144,7 @@ export const ADMIN_USER_ENDPOINTS: readonly ApiContractEndpoint[] = [
       401: HttpErrorSchema,
       403: HttpErrorSchema,
       409: HttpErrorSchema,
+      422: HttpErrorSchema,
     },
   },
   {
@@ -183,6 +184,7 @@ export const ADMIN_USER_ENDPOINTS: readonly ApiContractEndpoint[] = [
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: HttpErrorSchema,
+      404: HttpErrorSchema,
       422: HttpErrorSchema,
     },
   },

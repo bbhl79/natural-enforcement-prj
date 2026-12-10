@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { afterAll } from 'vitest'
 import { Redis } from 'ioredis'
 import { redisUrl } from '../src/queue/evidence-queue.constants.js'
-import { SANDBOX_PREFIX, createSandbox, dropSandbox, ensureTemplate, openAdmin, withDatabase } from './fixture-db.js'
+import { SANDBOX_PREFIX, dropSandbox, openAdmin, provisionSandbox, withDatabase } from './fixture-db.js'
 
 /** 活着的沙箱在这个键上留一个两小时的标记；没有标记的前缀是上次崩溃留下的。 */
 const LIVE_MARKER = 'fixture-live'
@@ -23,8 +23,7 @@ const prefix = basePrefix ? `${basePrefix}-t-${randomBytes(4).toString('hex')}` 
 
 const admin = openAdmin()
 try {
-  await ensureTemplate(admin)
-  await createSandbox(admin, name)
+  await provisionSandbox(admin, name)
 } finally {
   await admin.$disconnect()
 }

@@ -217,6 +217,7 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       200: LoginResultSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
+      429: HttpErrorSchema,
     },
   },
   {
@@ -237,6 +238,7 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       200: LoginResultSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
+      429: HttpErrorSchema,
     },
   },
   {
@@ -297,6 +299,7 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       200: PasswordChangedSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
+      429: HttpErrorSchema,
     },
   },
   {
@@ -308,6 +311,7 @@ export const AUTH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       200: RecoveryCodesIssuedSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
+      429: HttpErrorSchema,
     },
   },
 ]

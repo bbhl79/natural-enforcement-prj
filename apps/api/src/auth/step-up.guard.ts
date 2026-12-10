@@ -39,6 +39,12 @@ export class StepUpGuard implements CanActivate {
       throw new ForbiddenException('没有这个权限')
     }
     if (!session.stepUpOpen) {
+      // 窗口未开也是越权拒绝：尽力留痕，写不进去不改变这次拒绝。
+      await this.sessions.noteAuthzDenied(request.headers.authorization, {
+        reason: 'step-up',
+        operation,
+        permission,
+      })
       const denied = new ForbiddenException('免问窗口未开')
       const body = denied.getResponse()
       if (typeof body === 'object' && body !== null) {

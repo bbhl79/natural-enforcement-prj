@@ -86,6 +86,7 @@ export class OrganizationController {
   @ApiUnauthorizedResponse({ description: '访问令牌无效', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '没有权限，或免问窗口未开', standardSchema: HttpErrorSchema })
   @ApiNotFoundResponse({ description: '组织不存在', standardSchema: HttpErrorSchema })
+  @ApiConflictResponse({ description: '根组织不可停用', standardSchema: ConflictErrorSchema })
   disable(@Req() req: OrganizationRequest, @Param('id') id: string): Promise<OrganizationList> {
     return this.orgs.disable(actorOf(req), id)
   }

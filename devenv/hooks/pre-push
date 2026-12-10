@@ -12,7 +12,7 @@ if [[ "${DEVENV_GIT_PUSH:-}" != "1" ]]; then
   cat >&2 <<'EOF'
 [pre-push] 拒绝：推送必须经 GitHub App 入口
     ./devenv/devenv git-push <remote> <refspec...>
-本仓库禁止以个人凭据直接 git push（AGENTS.md「GitHub 认证入口」）。
+本仓库禁止以个人凭据直接 git push（见 AGENTS.md「唯一入口」与 devenv/COMMANDS.md 的 `devenv git-push`）。
 EOF
   exit 1
 fi

@@ -10,8 +10,11 @@ import {
   NearbyQuerySchema,
   NearbyResultSchema,
 } from './enforcement-point.js'
-import { ValidationErrorSchema } from './http-errors.js'
+import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 import { API_CONTRACT_ENDPOINTS } from './api-registry.js'
+import { ADMIN_AUDIT_ENDPOINTS, ADMIN_AUDIT_ROUTES } from './admin-audit.js'
+import { ADMIN_USER_ENDPOINTS, ADMIN_USER_ROUTES } from './admin-users.js'
+import { ORGANIZATION_ENDPOINTS, ORGANIZATION_ROUTES } from './organization.js'
 import { ADMIN_STEP_UP_ENDPOINTS, ADMIN_STEP_UP_ROUTES, StepUpRequestSchema } from './admin-step-up.js'
 import {
   AUTH_ENDPOINTS,
@@ -340,5 +343,39 @@ describe('管理权限点全集', () => {
     expect(RegenerateRecoveryCodesRequestSchema.safeParse({ recoveryCode: 'code' }).success).toBe(false)
     expect(RecoveryCodesIssuedSchema.safeParse({ recoveryCodes: Array.from({ length: 10 }, (_, index) => `c${index}`) }).success).toBe(true)
     expect(RecoveryCodesIssuedSchema.safeParse({ recoveryCodes: ['only-one'] }).success).toBe(false)
+  })
+})
+
+describe('运行时返回的状态码都写进了契约', () => {
+  const declared = (endpoints: readonly { method: string; path: string; responses: Record<number, unknown> }[], method: string, path: string): Record<number, unknown> => {
+    const endpoint = endpoints.find((item) => item.method === method && item.path === path)
+    if (!endpoint) throw new Error(`契约里没有 ${method.toUpperCase()} ${path}`)
+    return endpoint.responses
+  }
+
+  it('同一地址的鉴别退避（429）写在登录、二次因素、自愿改密、恢复码再生和免问窗口上', () => {
+    const backoff = [
+      declared(AUTH_ENDPOINTS, 'post', AUTH_ROUTES.login),
+      declared(AUTH_ENDPOINTS, 'post', AUTH_ROUTES.secondFactor),
+      declared(AUTH_ENDPOINTS, 'post', AUTH_ROUTES.password),
+      declared(AUTH_ENDPOINTS, 'post', AUTH_ROUTES.recoveryCodesRegenerate),
+      declared(ADMIN_STEP_UP_ENDPOINTS, 'post', ADMIN_STEP_UP_ROUTES.stepUp),
+    ]
+    for (const responses of backoff) expect(responses[429]).toBe(HttpErrorSchema)
+    // 强制改密这一步不碰地址退避。
+    expect(declared(AUTH_ENDPOINTS, 'post', AUTH_ROUTES.loginPassword)[429]).toBeUndefined()
+  })
+
+  it('新建用户的 422、重置口令的 404、组织新建的 404、组织停用与启用的 409 都在', () => {
+    expect(declared(ADMIN_USER_ENDPOINTS, 'post', ADMIN_USER_ROUTES.create)[422]).toBe(HttpErrorSchema)
+    expect(declared(ADMIN_USER_ENDPOINTS, 'post', ADMIN_USER_ROUTES.resetPassword)[404]).toBe(HttpErrorSchema)
+    expect(declared(ORGANIZATION_ENDPOINTS, 'post', ORGANIZATION_ROUTES.base)[404]).toBe(HttpErrorSchema)
+    expect(declared(ORGANIZATION_ENDPOINTS, 'post', ORGANIZATION_ROUTES.disable)[409]).toBeDefined()
+    expect(declared(ORGANIZATION_ENDPOINTS, 'post', ORGANIZATION_ROUTES.enable)[409]).toBeDefined()
+  })
+
+  it('审计查询与导出的 503 在', () => {
+    expect(declared(ADMIN_AUDIT_ENDPOINTS, 'get', ADMIN_AUDIT_ROUTES.query)[503]).toBe(HttpErrorSchema)
+    expect(declared(ADMIN_AUDIT_ENDPOINTS, 'post', ADMIN_AUDIT_ROUTES.export)[503]).toBe(HttpErrorSchema)
   })
 })

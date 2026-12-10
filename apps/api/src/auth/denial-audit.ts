@@ -1,4 +1,5 @@
-// 越权拒绝的尽力追加（规格 §20）。没有权限点、端不对而对外 403 的，都留一条 authz.denied。
+// 越权拒绝的尽力追加（规格 §20）。没有权限点、端不对、免问窗口未开而对外拒绝的，
+// 都留一条 authz.denied。
 // 写法沿用 login.failed、step-up.failed、point.denied / evidence.denied 这一套：
 // 先过审计失败桩，再写 success: false；写不进去只记服务日志，不改变这次拒绝。
 import type { Logger } from '@nestjs/common'
@@ -11,12 +12,13 @@ export interface DenialActor {
   displayName: string
 }
 
-/** 权限点不够时写明缺哪一个（或哪几个之一）；端不对时写明会话所在的端。 */
+/** 权限点不够时写明缺哪一个（或哪几个之一）；端不对时写明会话所在的端；窗口未开时写明这次要做的清单项。 */
 export interface DenialSnapshot {
-  reason: 'permission' | 'portal'
+  reason: 'permission' | 'portal' | 'step-up'
   permission?: string
   anyOf?: readonly string[]
   portal?: string
+  operation?: string
 }
 
 export async function writeAuthzDenied(

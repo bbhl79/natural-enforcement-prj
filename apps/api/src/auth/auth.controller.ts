@@ -4,6 +4,7 @@ import {
   ApiBearerAuth,
   ApiForbiddenResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 import {
@@ -96,6 +97,7 @@ export class AuthController {
     description: '登录失败',
     standardSchema: HttpErrorSchema,
   })
+  @ApiTooManyRequestsResponse({ description: '同一地址的鉴别退避', standardSchema: HttpErrorSchema })
   async login(
     @Body({ schema: LoginRequestSchema, pipes: [zodPipe] }) body: LoginRequest,
     @Req() req: ZoneRequest,
@@ -145,6 +147,7 @@ export class AuthController {
     description: '动态口令未通过',
     standardSchema: HttpErrorSchema,
   })
+  @ApiTooManyRequestsResponse({ description: '同一地址的鉴别退避', standardSchema: HttpErrorSchema })
   async secondFactor(
     @Body({ schema: SecondFactorRequestSchema, pipes: [zodPipe] }) body: SecondFactorRequest,
     @Req() req: ZoneRequest,
@@ -242,6 +245,7 @@ export class AuthController {
     description: '访问令牌无效，或当前口令错误',
     standardSchema: HttpErrorSchema,
   })
+  @ApiTooManyRequestsResponse({ description: '同一地址的鉴别退避', standardSchema: HttpErrorSchema })
   changePasswordVoluntary(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: VoluntaryPasswordRequestSchema, pipes: [zodPipe] }) body: VoluntaryPasswordRequest,
@@ -263,6 +267,7 @@ export class AuthController {
   })
   @ApiBadRequestResponse({ description: '请求体契约校验失败', standardSchema: ValidationErrorSchema })
   @ApiUnauthorizedResponse({ description: '访问令牌无效，或动态口令未通过', standardSchema: HttpErrorSchema })
+  @ApiTooManyRequestsResponse({ description: '同一地址的鉴别退避', standardSchema: HttpErrorSchema })
   regenerateRecoveryCodes(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: RegenerateRecoveryCodesRequestSchema, pipes: [zodPipe] }) body: RegenerateRecoveryCodesRequest,
@@ -282,6 +287,7 @@ export class AuthController {
   @ApiBadRequestResponse({ description: '请求体契约校验失败', standardSchema: ValidationErrorSchema })
   @ApiUnauthorizedResponse({ description: '访问令牌无效，或动态口令未通过', standardSchema: HttpErrorSchema })
   @ApiForbiddenResponse({ description: '不是管理会话', standardSchema: HttpErrorSchema })
+  @ApiTooManyRequestsResponse({ description: '同一地址的鉴别退避', standardSchema: HttpErrorSchema })
   stepUp(
     @Headers('authorization') authorization: string | undefined,
     @Body({ schema: StepUpRequestSchema, pipes: [zodPipe] }) body: StepUpRequest,

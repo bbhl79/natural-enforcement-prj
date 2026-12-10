@@ -33,6 +33,7 @@ export const ADMIN_STEP_UP_ENDPOINTS: readonly ApiContractEndpoint[] = [
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: HttpErrorSchema,
+      429: HttpErrorSchema,
     },
   },
 ]

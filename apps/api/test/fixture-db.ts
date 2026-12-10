@@ -3,6 +3,10 @@
 // 1. 每轮先保证一个模板库存在——迁移到最新、播过一次种子，没有别的连接；
 // 2. 每个测试文件从模板库克隆一个自己的库，文件结束整库删除。
 //
+// 「保证模板 + 克隆」整段在同一个建议锁里，锁由一条专用连接持有（见 withTemplateLock）：
+// 多个 spec 同时启动时，重建和克隆互相排队，不会出现一个 worker 重建、另一个正在克隆
+// 同一份模板库的情况。
+//
 // 夹具随文件生灭，不需要任何登记。模板库的内容由 prisma/ 与 src/ 的指纹决定，
 // 指纹变了（迁移、种子或它们的依赖改了）就重建，否则直接复用。
 import { spawn } from 'node:child_process'
@@ -17,17 +21,23 @@ import { PrismaClient } from '../src/generated/client/client.js'
 export const TEMPLATE_DB = 'ne_fixture_tmpl'
 /** 每个测试文件的克隆库。 */
 export const SANDBOX_PREFIX = 'ne_fixture_t_'
-/** 克隆库的创建时刻记在库注释里；早于这个时长的视为上次崩溃留下的，清掉。 */
+/** 克隆库的创建时刻记在库注释里；早于这个时长且没有连接的，视为上次崩溃留下的，清掉。 */
 const STALE_SANDBOX_MS = 2 * 60 * 60 * 1000
-/** 保证模板库时串行化用的建议锁键；两个 worker 同时发现模板过期时只让一个重建。 */
-const TEMPLATE_LOCK_KEY = 8_472_910_531
+/** 保证模板库与克隆沙箱时串行化用的建议锁键。 */
+export const TEMPLATE_LOCK_KEY = 8_472_910_531
 
 const API_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 export type CommandResult = { code: number; stdout: string; stderr: string }
 
-export function openPrisma(url: string): PrismaClient {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 2 }) })
+/** 连接池参数。默认与原来一样：最多两条连接，空闲十秒回收。 */
+export interface PoolOptions {
+  max?: number
+  idleTimeoutMillis?: number
+}
+
+export function openPrisma(url: string, pool: PoolOptions = {}): PrismaClient {
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 2, ...pool }) })
 }
 
 export function runCommand(
@@ -75,12 +85,42 @@ export function openAdmin(): PrismaClient {
 }
 
 /**
- * 保证模板库是当前代码对应的那个版本。admin 连接在返回前一直持有建议锁，
- * 所以并发调用会排队，后来的看到的是重建后的模板。
+ * 在建议锁内跑完这一段。锁由一条专用连接持有：只开一条连接，并且关掉连接池的空闲回收
+ * （idleTimeoutMillis: 0），所以临界区里别的连接被回收、进程里跑着别的查询，锁都不会丢。
+ * 锁是会话级的：这段结束、连接断开或进程退出时自动释放。
+ */
+export async function withAdvisoryLock<T>(key: number, run: () => Promise<T>): Promise<T> {
+  const base = process.env.DATABASE_URL
+  if (!base) throw new Error('DATABASE_URL 未设置')
+  const holder = openPrisma(withDatabase(base, 'postgres'), { max: 1, idleTimeoutMillis: 0 })
+  try {
+    // pg_advisory_lock 返回 void，Prisma 读不了，转成文本。
+    await holder.$queryRawUnsafe(`SELECT pg_advisory_lock(${key})::text`)
+    return await run()
+  } finally {
+    await holder.$disconnect()
+  }
+}
+
+/** 模板锁：保证模板库与克隆沙箱两段都在同一把锁里。 */
+export function withTemplateLock<T>(run: () => Promise<T>): Promise<T> {
+  return withAdvisoryLock(TEMPLATE_LOCK_KEY, run)
+}
+
+/** 每个测试文件拿自己的沙箱：保证模板库是当前版本，再从它克隆。重建和克隆都在锁内。 */
+export async function provisionSandbox(admin: PrismaClient, name: string): Promise<void> {
+  assertDatabaseName(name)
+  await withTemplateLock(async () => {
+    await ensureTemplate(admin)
+    await createSandbox(admin, name)
+  })
+}
+
+/**
+ * 保证模板库是当前代码对应的那个版本。调用方必须在 withTemplateLock 里：
+ * 只包住这一段不够，克隆也要在锁内，否则别的 worker 重建时会把正在克隆的模板库删掉。
  */
 export async function ensureTemplate(admin: PrismaClient): Promise<void> {
-  // pg_advisory_lock 返回 void，Prisma 读不了，转成文本。
-  await admin.$queryRawUnsafe(`SELECT pg_advisory_lock(${TEMPLATE_LOCK_KEY})::text`)
   await dropStaleSandboxes(admin)
   const fingerprint = sourceFingerprint()
   const rows = await admin.$queryRawUnsafe<{ note: string | null }[]>(
@@ -91,6 +131,7 @@ export async function ensureTemplate(admin: PrismaClient): Promise<void> {
   await rebuildTemplate(admin, fingerprint)
 }
 
+/** 从模板库克隆。调用方必须在 withTemplateLock 里。 */
 export async function createSandbox(admin: PrismaClient, name: string): Promise<void> {
   assertDatabaseName(name)
   await admin.$executeRawUnsafe(`CREATE DATABASE "${name}" TEMPLATE "${TEMPLATE_DB}"`)
@@ -118,12 +159,15 @@ async function rebuildTemplate(admin: PrismaClient, fingerprint: string): Promis
 }
 
 async function dropStaleSandboxes(admin: PrismaClient): Promise<void> {
-  const rows = await admin.$queryRawUnsafe<{ datname: string; note: string | null }[]>(
-    `SELECT datname, shobj_description(oid, 'pg_database') AS note
-       FROM pg_database WHERE starts_with(datname, '${SANDBOX_PREFIX}')`,
+  const rows = await admin.$queryRawUnsafe<{ datname: string; note: string | null; connections: bigint }[]>(
+    `SELECT d.datname, shobj_description(d.oid, 'pg_database') AS note,
+            (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) AS connections
+       FROM pg_database d WHERE starts_with(d.datname, '${SANDBOX_PREFIX}')`,
   )
   const cutoff = Date.now() - STALE_SANDBOX_MS
   for (const row of rows) {
+    // 还有连接的库是仍在跑的 worker（可能跑过两小时），不碰。
+    if (Number(row.connections) > 0) continue
     const createdAt = Number(row.note)
     if (Number.isFinite(createdAt) && createdAt >= cutoff) continue
     await dropSandbox(admin, row.datname)
