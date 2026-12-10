@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+// 会话与锁定屏（#176，规格 §22）。每条会话一行：端、建立时间、最近活动、绝对到期；
+// 用户、锁定、操作三列跨这名用户的全部会话行。时间按本机时区显示，不把原始 ISO 串给人看。
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { Button } from 'antd'
 import { ADMIN_SESSION_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { formatLocalTime } from '../lib/format.js'
 import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
@@ -16,6 +19,11 @@ interface LiveSession {
   createdAt: string
   lastActivityAt: string
   absoluteExpiresAt: string
+}
+
+/** 一条会话在表里占一行；用户、锁定、操作三列跨这名用户的全部会话行。 */
+function sessionKey(person: Person, session: LiveSession): string {
+  return `${person.loginName}-${session.portal}-${session.createdAt}`
 }
 
 interface Person {
@@ -89,11 +97,14 @@ export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }
         {people.length === 0 ? (
           <EmptyState>暂无在线会话</EmptyState>
         ) : (
-          <div className="ne-table">
+          <div className="ne-table ne-table--sessions">
             <div className="ne-table__head">
               <span>用户</span>
               <span>锁定</span>
-              <span>在线会话</span>
+              <span>端</span>
+              <span>建立时间</span>
+              <span>最近活动</span>
+              <span>绝对到期</span>
               <span>操作</span>
             </div>
             {people.map((person) => (
@@ -101,30 +112,46 @@ export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }
                 key={person.loginName}
                 className="ne-table__row"
                 data-testid={`session-person-${person.loginName}`}
+                style={{ '--ne-session-rows': Math.max(1, person.sessions.length) } as CSSProperties}
               >
-                <div data-label="用户">
+                <div className="ne-session__person" data-label="用户">
                   <div className="ne-table__primary">{person.loginName}</div>
                   <div className="ne-table__secondary">{person.displayName}</div>
                 </div>
-                <div data-label="锁定">
+                <div className="ne-session__lock" data-label="锁定">
                   {person.lockedUntil === null ? (
                     <StatusTag tone="success">正常</StatusTag>
                   ) : (
-                    <StatusTag tone="warning">锁定至 {person.lockedUntil}</StatusTag>
+                    <>
+                      <StatusTag tone="warning">已锁定</StatusTag>
+                      <div className="ne-table__secondary">至 {formatLocalTime(person.lockedUntil)}</div>
+                    </>
                   )}
                 </div>
-                <div className="ne-session-list" data-label="在线会话">
-                  {person.sessions.length === 0 ? (
+                {person.sessions.length === 0 ? (
+                  <div className="ne-session__none" data-label="在线会话">
                     <span className="ne-muted">无在线会话</span>
-                  ) : (
-                    person.sessions.map((session) => (
-                      <div key={`${person.loginName}-${session.portal}-${session.createdAt}`} className="ne-muted">
-                        {session.portal === 'admin' ? '管理端' : '业务端'} · 最近活动 {session.lastActivityAt}
-                      </div>
-                    ))
-                  )}
-                </div>
-                <div className="ne-table__cell--actions" data-label="操作">
+                  </div>
+                ) : (
+                  person.sessions.flatMap((session) => {
+                    const key = sessionKey(person, session)
+                    return [
+                      <div key={`${key}-portal`} data-label="端">
+                        {session.portal === 'admin' ? '管理端' : '业务端'}
+                      </div>,
+                      <div key={`${key}-created`} data-label="建立时间">
+                        {formatLocalTime(session.createdAt)}
+                      </div>,
+                      <div key={`${key}-activity`} data-label="最近活动">
+                        {formatLocalTime(session.lastActivityAt)}
+                      </div>,
+                      <div key={`${key}-expires`} data-label="绝对到期">
+                        {formatLocalTime(session.absoluteExpiresAt)}
+                      </div>,
+                    ]
+                  })
+                )}
+                <div className="ne-table__cell--actions ne-session__actions" data-label="操作">
                   {person.loginName === mine ? (
                     <span className="ne-muted">当前账号</span>
                   ) : (

@@ -378,8 +378,9 @@ describe('审计屏', () => {
       const target = screen.getByTestId('audit-target')
       const eventType = screen.getByTestId('audit-event-type')
       const success = screen.getByTestId('audit-success')
-      fireEvent.change(from, { target: { value: '2026-01-01T00:00:00.000Z' } })
-      fireEvent.change(to, { target: { value: '2026-01-02T00:00:00.000Z' } })
+      // 时间控件是本机时区的 datetime-local；提交前换算成接口要的 ISO 串。
+      fireEvent.change(from, { target: { value: '2026-01-01T00:00' } })
+      fireEvent.change(to, { target: { value: '2026-01-02T00:00' } })
       fireEvent.change(operator, { target: { value: 'actor-1' } })
       fireEvent.change(target, { target: { value: 'target-1' } })
       fireEvent.change(eventType, { target: { value: 't170.saved' } })
@@ -393,14 +394,17 @@ describe('审计屏', () => {
         'Bearer access-audit-page',
       ])
       expect(calls[0]?.path).toContain('/api/admin/audit?')
-      expect(calls[0]?.path).toContain('from=2026-01-01T00%3A00%3A00.000Z')
+      const fromIso = new Date('2026-01-01T00:00').toISOString()
+      const toIso = new Date('2026-01-02T00:00').toISOString()
+      expect(calls[0]?.path).toContain(`from=${encodeURIComponent(fromIso)}`)
+      expect(calls[0]?.path).toContain(`to=${encodeURIComponent(toIso)}`)
       expect(calls[0]?.path).toContain('operator=actor-1')
       expect(calls[0]?.path).toContain('eventType=t170.saved')
       expect(calls[0]?.path).toContain('success=true')
       expect(calls[1]?.path).toBe('/api/admin/audit/export')
       expect(JSON.parse(calls[1]?.body ?? '{}')).toMatchObject({
-        from: '2026-01-01T00:00:00.000Z',
-        to: '2026-01-02T00:00:00.000Z',
+        from: fromIso,
+        to: toIso,
         operator: 'actor-1',
         target: 'target-1',
         eventType: 't170.saved',
@@ -443,6 +447,94 @@ const AUDIT_RECORDS = [
   },
 ]
 
+describe('审计筛选的校验与上限', () => {
+  function record(eventType: string): unknown {
+    return {
+      occurredAt: '2026-01-01T00:00:00.000Z',
+      eventType,
+      success: true,
+      actorLogin: null,
+      actorDisplay: null,
+      targetLogin: null,
+      targetDisplay: null,
+      sourceNote: null,
+      beforeSnapshot: null,
+      afterSnapshot: null,
+    }
+  }
+
+  it('时间没填或起止颠倒时先给校验提示，不发请求', async () => {
+    rememberAccessToken('access-audit-validate')
+    let calls = 0
+    renderAt(
+      '/admin/audit',
+      adminFetch({
+        code: 'auditadmin',
+        permissions: AUDITADMIN,
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        onAudit: (request) => {
+          calls += 1
+          return request.method === 'GET' ? json({ records: [record('t170.saved')] }) : new Response('', { status: 200 })
+        },
+      }),
+    )
+    await screen.findByTestId('audit-board')
+    expect(screen.getByTestId('audit-from')).toHaveAttribute('type', 'datetime-local')
+    expect(screen.getByTestId('audit-to')).toHaveAttribute('type', 'datetime-local')
+
+    fireEvent.click(screen.getByTestId('audit-query'))
+    expect(await screen.findByTestId('audit-error')).toHaveTextContent('请填写开始时间和结束时间')
+    fireEvent.click(screen.getByTestId('audit-export'))
+    expect(screen.getByTestId('audit-error')).toHaveTextContent('请填写开始时间和结束时间')
+    expect(calls).toBe(0)
+
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-02T00:00' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-01T00:00' } })
+    fireEvent.click(screen.getByTestId('audit-query'))
+    expect(screen.getByTestId('audit-error')).toHaveTextContent('开始时间不能晚于结束时间')
+    expect(calls).toBe(0)
+
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-03T00:00' } })
+    fireEvent.click(screen.getByTestId('audit-query'))
+    expect(await screen.findByTestId('audit-row')).toBeInTheDocument()
+    expect(calls).toBe(1)
+    expect(screen.queryByTestId('audit-error')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('结果达到单页上限时说明只显示最早的 100 条', async () => {
+    rememberAccessToken('access-audit-limit')
+    let full = true
+    renderAt(
+      '/admin/audit',
+      adminFetch({
+        code: 'auditadmin',
+        permissions: AUDITADMIN,
+        mfaBound: true,
+        stepUpExpiresAt: null,
+        onAudit: (request) =>
+          request.method === 'GET'
+            ? json({
+                records: Array.from({ length: full ? 100 : 2 }, (_, index) => record(`t170.saved-${index}`)),
+              })
+            : new Response('', { status: 200 }),
+      }),
+    )
+    await screen.findByTestId('audit-board')
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00' } })
+    fireEvent.click(screen.getByTestId('audit-query'))
+
+    expect(await screen.findByTestId('audit-limit-notice')).toHaveTextContent('仅显示最早的 100 条，请缩小时间范围')
+    expect(screen.getAllByTestId('audit-row')).toHaveLength(100)
+
+    full = false
+    fireEvent.click(screen.getByTestId('audit-query'))
+    await waitFor(() => expect(screen.getAllByTestId('audit-row')).toHaveLength(2))
+    expect(screen.queryByTestId('audit-limit-notice')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
 describe('审计结果表', () => {
   it('每条列出发生时间、事件类型、是否成功、操作者、目标、来源，快照可展开', async () => {
     rememberAccessToken('access-audit-rows')
@@ -458,8 +550,8 @@ describe('审计结果表', () => {
       }),
     )
     await screen.findByTestId('audit-board')
-    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00:00.000Z' } })
-    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00:00.000Z' } })
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00' } })
     fireEvent.click(screen.getByTestId('audit-query'))
 
     const rows = await screen.findAllByTestId('audit-row')

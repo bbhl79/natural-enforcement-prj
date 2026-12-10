@@ -58,7 +58,7 @@ export default function NearbyPanel({
         <Card size="small" title="地图（红点=命中点位，蓝点=中心，圈=查询半径）" className="flex-1 min-w-0">
           {isFetching && !data ? <Spin /> : <NearbyMap result={data} />}
         </Card>
-        <Card size="small" title={`命中 ${data?.points.length ?? 0} 个点位`} className="w-full lg:w-96">
+        <Card size="small" title={`命中 ${data?.points.length ?? 0} 个点位`} className="w-full lg:w-[30rem]">
           <NearbyTable points={data?.points ?? []} loading={isFetching} scope={selected} />
         </Card>
       </Flex>

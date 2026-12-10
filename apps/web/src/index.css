@@ -1061,10 +1061,44 @@ select.ne-input {
   cursor: pointer;
 }
 
-.ne-session-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* 会话看板：每条会话占一行（端、建立时间、最近活动、绝对到期）；
+   用户、锁定、操作三列跨这名用户的全部会话行。放不下时整张表横向滚动，不裁列。 */
+.ne-table--sessions {
+  overflow-x: auto;
+}
+
+.ne-table--sessions .ne-table__head,
+.ne-table--sessions .ne-table__row {
+  grid-template-columns: minmax(120px, 1.2fr) minmax(110px, 0.8fr) auto repeat(3, minmax(134px, 1fr)) auto;
+  min-width: 1000px;
+}
+
+.ne-session__person,
+.ne-session__lock,
+.ne-session__actions {
+  grid-row: 1 / span var(--ne-session-rows, 1);
+  align-self: start;
+}
+
+.ne-session__person {
+  grid-column: 1;
+}
+
+.ne-session__lock {
+  grid-column: 2;
+}
+
+.ne-session__actions {
+  grid-column: 7;
+}
+
+.ne-session__none {
+  grid-column: 3 / span 4;
+}
+
+/* 关联点位：标签在上，控件给足宽度，提示文字不再被截断。 */
+.ne-number-input {
+  width: 12rem;
 }
 
 .ne-business .ant-tabs-nav {
@@ -1459,8 +1493,27 @@ select.ne-input {
     border-radius: var(--ne-radius-md);
   }
 
-  .ne-table--audit .ne-table__row {
+  .ne-table--audit .ne-table__row,
+  .ne-table--sessions .ne-table__row {
     grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .ne-table--sessions {
+    overflow: visible;
+  }
+
+  .ne-session__person,
+  .ne-session__lock,
+  .ne-session__actions,
+  .ne-session__none {
+    grid-column: auto;
+    grid-row: auto;
+    align-self: stretch;
+  }
+
+  .ne-number-input {
+    width: 100%;
   }
 
   .ne-table__row + .ne-table__row {
@@ -1577,6 +1630,12 @@ select.ne-input {
   .ne-business .ant-table-content > table {
     width: 100% !important;
     min-width: 0 !important;
+    /* 宽屏的定宽列在卡片式布局里不生效：定宽布局会把每一行压成第一列的宽度。 */
+    table-layout: auto !important;
+  }
+
+  .ne-business .ant-table-content colgroup {
+    display: none;
   }
 
   .ne-business .ant-table-thead > tr > th:not(.ant-table-column-has-sorters) {
@@ -1611,6 +1670,12 @@ select.ne-input {
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+
+  /* 卡片式布局里名称整行显示，不沿用宽屏的省略。 */
+  .ne-business .ant-table-tbody > tr > td.ant-table-cell-ellipsis {
+    overflow: visible;
+    white-space: normal;
   }
 
   .ne-business .ant-table-tbody > tr > td > [data-label]::before {

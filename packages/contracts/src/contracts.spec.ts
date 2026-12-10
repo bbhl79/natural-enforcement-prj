@@ -23,6 +23,7 @@ import {
   RegenerateRecoveryCodesRequestSchema,
 } from './auth.js'
 import { PERMISSIONS } from './permissions.js'
+import { RoleGrantBlockerSchema } from './admin-roles.js'
 import { SecurityMarkSchema } from './enforcement-point.js'
 
 function legalPoint(name: string) {
@@ -377,5 +378,40 @@ describe('运行时返回的状态码都写进了契约', () => {
   it('审计查询与导出的 503 在', () => {
     expect(declared(ADMIN_AUDIT_ENDPOINTS, 'get', ADMIN_AUDIT_ROUTES.query)[503]).toBe(HttpErrorSchema)
     expect(declared(ADMIN_AUDIT_ENDPOINTS, 'post', ADMIN_AUDIT_ROUTES.export)[503]).toBe(HttpErrorSchema)
+  })
+})
+
+describe('RoleGrantBlockerSchema', () => {
+  const affiliation = {
+    kind: 'affiliation',
+    loginName: '13900001111',
+    organizationName: '越秀分局',
+    affiliationId: 'aff-1',
+    rootAffiliation: false,
+    roleCodes: ['field-view'],
+  }
+  const taskforce = {
+    kind: 'taskforce',
+    loginName: '13900001111',
+    taskforceId: 'tf-1',
+    taskforceName: '专项行动专班',
+    membershipId: 'member-1',
+  }
+
+  it('每条挡路项都带够解除它需要的标识', () => {
+    expect(RoleGrantBlockerSchema.parse(affiliation)).toEqual(affiliation)
+    expect(RoleGrantBlockerSchema.parse({ ...affiliation, rootAffiliation: true })).toMatchObject({
+      rootAffiliation: true,
+    })
+    expect(RoleGrantBlockerSchema.parse(taskforce)).toEqual(taskforce)
+  })
+
+  it('缺标识的挡路项不合法：不能靠显示名或登录名去猜要解除哪一条', () => {
+    expect(RoleGrantBlockerSchema.safeParse({ kind: 'affiliation', loginName: '13900001111' }).success).toBe(false)
+    expect(
+      RoleGrantBlockerSchema.safeParse({ kind: 'affiliation', loginName: 'x', organizationName: 'y' }).success,
+    ).toBe(false)
+    expect(RoleGrantBlockerSchema.safeParse({ kind: 'taskforce', loginName: '13900001111' }).success).toBe(false)
+    expect(RoleGrantBlockerSchema.safeParse({ ...taskforce, membershipId: undefined }).success).toBe(false)
   })
 })

@@ -1,8 +1,15 @@
 // 审计屏（规格 §22）。查询和导出用同一组筛选。导出带页面的访问令牌取回字节后保存。
 // 查询结果按契约逐条显示：时间、事件类型、是否成功、操作者、目标、来源，快照展开看。
+// 时间用本机时区的日期时间控件选，提交前换算成接口要的 ISO 串；格式不合法不发请求，先给提示。
+// 接口单页最多 AUDIT_PAGE_LIMIT 条、没有分页：结果达到上限时明说只显示最早的这些。
 import { useRef, useState, type FormEvent } from 'react'
 import { Button } from 'antd'
-import { ADMIN_AUDIT_ROUTES, AuditQueryResultSchema, type AuditQueryResult } from '@ne/contracts'
+import {
+  ADMIN_AUDIT_ROUTES,
+  AUDIT_PAGE_LIMIT,
+  AuditQueryResultSchema,
+  type AuditQueryResult,
+} from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { formatLocalTime } from '../lib/format.js'
 import { ContentCard } from '../ui/ContentCard.js'
@@ -15,6 +22,10 @@ import { STEP_UP_REQUIRED_TEXT, UNAVAILABLE_TEXT } from './failure.js'
 import { useRejection } from './use-rejection.js'
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
+const TIME_REQUIRED = '请填写开始时间和结束时间。'
+const TIME_INVALID = '开始时间或结束时间格式不正确，请重新选择。'
+const TIME_ORDERED = '开始时间不能晚于结束时间。'
+const LIMIT_NOTICE = `仅显示最早的 ${AUDIT_PAGE_LIMIT} 条，请缩小时间范围。`
 
 interface AuditFilter {
   from: string
@@ -34,8 +45,26 @@ const EMPTY_FILTER: AuditFilter = {
   success: '',
 }
 
-function filled(filter: AuditFilter): Record<string, string> {
+function filled(filter: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== ''))
+}
+
+/** 日期时间控件的值（没有时区，按本机时区理解）换算成接口要的 ISO 串；空或不合法返回 null。 */
+function toIso(local: string): string | null {
+  if (local === '') return null
+  const at = new Date(local)
+  return Number.isNaN(at.getTime()) ? null : at.toISOString()
+}
+
+/** 筛选换算成接口参数。时间没填、格式不对、起止颠倒时返回一句提示，请求不发出去。 */
+function toQuery(filter: AuditFilter): { params: Record<string, string> } | { problem: string } {
+  const { from, to, ...rest } = filter
+  if (from === '' || to === '') return { problem: TIME_REQUIRED }
+  const start = toIso(from)
+  const end = toIso(to)
+  if (start === null || end === null) return { problem: TIME_INVALID }
+  if (Date.parse(start) > Date.parse(end)) return { problem: TIME_ORDERED }
+  return { params: { from: start, to: end, ...filled(rest) } }
 }
 
 /** 当时的显示名与登录名：两者都有就并排显示，都没有的记录（比如主机离线运维）显示占位。 */
@@ -68,7 +97,12 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
   // 查询被拒时保留上一轮的结果：操作者还能对着旧表核对筛选条件。
   const query = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    const params = new URLSearchParams(filled(readFilter()))
+    const checked = toQuery(readFilter())
+    if ('problem' in checked) {
+      fail(checked.problem)
+      return
+    }
+    const params = new URLSearchParams(checked.params)
     const response = await attempt(() =>
       authedFetch(fetchImpl, new URL(`${ADMIN_AUDIT_ROUTES.query}?${params}`, resolveApiBaseUrl())),
     )
@@ -82,11 +116,16 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
   }
 
   const exportRecords = async (): Promise<void> => {
+    const checked = toQuery(readFilter())
+    if ('problem' in checked) {
+      fail(checked.problem)
+      return
+    }
     const response = await attempt(() =>
       authedFetch(fetchImpl, new URL(ADMIN_AUDIT_ROUTES.export, resolveApiBaseUrl()), {
         method: 'POST',
         headers: JSON_HEADERS,
-        body: JSON.stringify(filled(readFilter())),
+        body: JSON.stringify(checked.params),
       }),
     )
     if (!response) return
@@ -112,26 +151,26 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
         description="查询与导出共用这组条件；导出上限以服务端 50k 条为准。"
       >
         <form ref={formRef} data-testid="audit-filter" className="ne-toolbar" onSubmit={(event) => void query(event)}>
-          <FormField label="开始时间" htmlFor="audit-from">
+          <FormField label="开始时间" htmlFor="audit-from" help="按本机时区，精确到分钟">
             <input
               id="audit-from"
               className="ne-input"
               data-testid="audit-from"
               name="from"
-              placeholder="2026-01-01T00:00:00.000Z"
+              type="datetime-local"
+              aria-required="true"
               defaultValue={EMPTY_FILTER.from}
-              required
             />
           </FormField>
-          <FormField label="结束时间" htmlFor="audit-to">
+          <FormField label="结束时间" htmlFor="audit-to" help="按本机时区，精确到分钟">
             <input
               id="audit-to"
               className="ne-input"
               data-testid="audit-to"
               name="to"
-              placeholder="2026-01-02T00:00:00.000Z"
+              type="datetime-local"
+              aria-required="true"
               defaultValue={EMPTY_FILTER.to}
-              required
             />
           </FormField>
           <FormField label="操作人" htmlFor="audit-operator">
@@ -181,9 +220,14 @@ export function AuditScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetch })
 
       <ContentCard
         title="查询结果"
-        description="按发生时间升序，单页最多 100 条；导出的 JSONL 与筛选条件一致。"
+        description={`按发生时间升序，单页最多 ${AUDIT_PAGE_LIMIT} 条；导出的 JSONL 与筛选条件一致。`}
         extra={<span className="ne-muted">共 {rows.length} 条</span>}
       >
+        {rows.length >= AUDIT_PAGE_LIMIT ? (
+          <p data-testid="audit-limit-notice" role="status">
+            <StatusTag tone="warning">{LIMIT_NOTICE}</StatusTag>
+          </p>
+        ) : null}
         {rows.length === 0 ? (
           <EmptyState>暂无审计记录</EmptyState>
         ) : (

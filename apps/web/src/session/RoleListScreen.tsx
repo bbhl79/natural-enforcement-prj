@@ -104,12 +104,18 @@ export function RoleListScreen() {
           <div data-testid="role-disable-blockers" className="ne-stack">
             {blockers.map((blocker) => (
               <div
-                key={`${blocker.kind}-${blocker.loginName}-${blocker.organizationName ?? ''}`}
+                key={
+                  blocker.kind === 'taskforce'
+                    ? `taskforce-${blocker.membershipId}`
+                    : `affiliation-${blocker.affiliationId}`
+                }
                 className="ne-row"
               >
                 <StatusTag tone="warning">{blocker.kind === 'taskforce' ? '专班' : '组织归属'}</StatusTag>
                 <span>
-                  {blocker.organizationName ? `${blocker.loginName}（${blocker.organizationName}）` : blocker.loginName}
+                  {blocker.kind === 'taskforce'
+                    ? `${blocker.loginName}（专班：${blocker.taskforceName}）`
+                    : `${blocker.loginName}（${blocker.organizationName}）`}
                 </span>
               </div>
             ))}

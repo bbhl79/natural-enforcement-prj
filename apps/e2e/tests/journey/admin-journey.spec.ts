@@ -100,7 +100,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   expect(rootId).toBeTruthy()
   await page.getByTestId('affiliation-organization').selectOption(rootId ?? '')
   await page.getByTestId('affiliation-scope').selectOption('self')
-  await page.getByTestId('affiliation-role').fill('')
+  await page.getByTestId('affiliation-role').selectOption('')
   const createdAffiliation = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().endsWith('/api/admin/affiliations'),
   )
@@ -112,7 +112,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   const affiliationId = ((await affiliation.getAttribute('data-testid')) ?? '').replace('affiliation-row-', '')
 
   await seedAdminSession(page, 'secadmin', { stepUp: true })
-  await page.getByTestId('affiliation-role').fill(roleCode)
+  await page.getByTestId('affiliation-role').selectOption(roleCode)
   const granted = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().includes('/grants'),
   )
@@ -121,7 +121,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await page.getByTestId('grant-user').selectOption({ label: loginName })
   await expect(page.getByTestId(`affiliation-roles-${affiliationId}`)).toContainText(roleCode)
 
-  await page.getByTestId('affiliation-role').fill('sysadmin')
+  await page.getByTestId('affiliation-role').selectOption('sysadmin')
   const blocked = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().includes('/grants'),
   )
@@ -134,8 +134,9 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
 
   await seedAdminSession(page, 'auditadmin', { stepUp: true, browser: true })
   await openAdmin(page)
-  const from = new Date(Date.now() - 60 * 60 * 1000).toISOString()
-  const to = new Date(Date.now() + 60 * 1000).toISOString()
+  // 审计屏的时间控件是本机时区的 datetime-local：值写成 `YYYY-MM-DDTHH:mm`，页面提交前换算成 ISO 串。
+  const from = localDateTime(new Date(Date.now() - 60 * 60 * 1000))
+  const to = localDateTime(new Date(Date.now() + 60 * 1000))
   await page.getByTestId('audit-from').fill(from)
   await page.getByTestId('audit-to').fill(to)
   const exported = page.waitForRequest(
@@ -154,6 +155,14 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   expect(typeof record.eventType).toBe('string')
   expect(record.eventType?.length).toBeGreaterThan(0)
 })
+
+function localDateTime(at: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return (
+    `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}` +
+    `T${pad(at.getHours())}:${pad(at.getMinutes())}`
+  )
+}
 
 async function bearerFrom(page: Page): Promise<string> {
   const seen = page.waitForRequest(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import type { CallerScope, EnforcementPointDto } from '@ne/contracts'
 import NearbyTable from '../src/components/NearbyTable.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
@@ -22,6 +22,30 @@ describe('NearbyTable（纯展示组件）', () => {
     expect(screen.getByText('沙面执法点')).toBeInTheDocument()
     expect(screen.getByText('2.93 km')).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('纬度和经度合成一列坐标，窄屏靠 data-label 仍能说明是哪一列', () => {
+    render(<NearbyTable points={POINTS} loading={false} />)
+    const coordinates = screen.getAllByText('23.1360, 113.2650')
+    expect(coordinates).toHaveLength(1)
+    expect(coordinates[0]).toHaveAttribute('data-label', '坐标')
+    expect(screen.getByText('越秀公园执法点').closest('[data-label="名称"]')).not.toBeNull()
+    expect(screen.queryByText('纬度')).not.toBeInTheDocument()
+    expect(screen.queryByText('经度')).not.toBeInTheDocument()
+  })
+
+  it('名称列放不下时省略并带提示，其余三列定宽：整张表不会把末列挤出卡片', () => {
+    render(<NearbyTable points={POINTS} loading={false} />)
+    const name = screen.getByText('越秀公园执法点')
+    expect(name).toHaveAttribute('title', '越秀公园执法点')
+    expect(name.closest('td')).toHaveClass('ant-table-cell-ellipsis')
+    // 列宽落在 colgroup 的 col 上：名称列不设宽（吃掉剩余宽度），其余三列定宽。
+    const head = within(document.querySelector('thead') as HTMLElement)
+    for (const title of ['名称', '距离', '坐标', '标记']) {
+      expect(head.getByText(title).closest('th')).not.toBeNull()
+    }
+    const widths = Array.from(document.querySelectorAll('colgroup col')).map((col) => (col as HTMLElement).style.width)
+    expect(widths).toEqual(['', '72px', '140px', '48px'])
+  })
 
   it('无距离数据（异常态）渲染占位符', () => {
     render(<NearbyTable points={POINTS} loading={false} />)

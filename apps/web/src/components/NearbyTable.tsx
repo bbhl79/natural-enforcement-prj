@@ -7,9 +7,19 @@ import { canAssignMark } from '../lib/mark-visibility.js'
 // 纯展示组件（props 驱动，可脱离网络单测）。
 // 附近点位请求不带作用域；改标记控件用页面已经选中的那一份。
 // 每个单元格都带 data-label：窄屏表头收起后，标签由样式从它生成，列不会失去说明。
+// 纬度和经度合成一列「坐标」：右侧卡片只有四百多像素宽，五列放不下会被裁掉。
+// 距离、坐标、标记三列定宽，名称列吃掉剩余宽度并省略（悬停有 title 提示）：
+// 1440 下四列都完整可见；容器再窄时整张表横向滚动，不裁列。
 function cell(label: string, node: ReactNode): ReactNode {
   return <span data-label={label}>{node}</span>
 }
+
+function coordinates(point: EnforcementPointDto): string {
+  return `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`
+}
+
+/** 三列定宽（72 + 140 + 48）加名称列的最小可读宽度；更窄的容器靠横向滚动。 */
+const TABLE_MIN_WIDTH = 440
 
 export default function NearbyTable({
   points,
@@ -29,21 +39,32 @@ export default function NearbyTable({
         loading={loading}
         dataSource={points}
         pagination={false}
-        scroll={{ x: 'max-content' }}
+        scroll={{ x: TABLE_MIN_WIDTH }}
         columns={[
-          { title: '名称', dataIndex: 'name', render: (v: string) => cell('名称', v) },
+          {
+            title: '名称',
+            dataIndex: 'name',
+            ellipsis: true,
+            render: (name: string) => cell('名称', <span title={name}>{name}</span>),
+          },
           {
             title: '距离',
             dataIndex: 'distanceM',
+            width: 72,
             render: (v) => cell('距离', formatDistance(v)),
             defaultSortOrder: 'ascend',
             sorter: (a, b) => (a.distanceM ?? 0) - (b.distanceM ?? 0),
           },
-          { title: '纬度', dataIndex: 'lat', render: (v: number) => cell('纬度', v.toFixed(4)) },
-          { title: '经度', dataIndex: 'lng', render: (v: number) => cell('经度', v.toFixed(4)) },
+          {
+            title: '坐标',
+            key: 'coordinates',
+            width: 140,
+            render: (_value, point) => cell('坐标', coordinates(point)),
+          },
           {
             title: '标记',
             dataIndex: 'mark',
+            width: 48,
             render: (_value, point) =>
               cell('标记', canAssignMark(scope, point.mark) ? <span data-testid="point-mark" /> : null),
           },

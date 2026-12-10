@@ -285,8 +285,16 @@ describe('一个用户最多一个三员角色', () => {
         grants?: Array<{ kind?: string; loginName?: string; organizationName?: string }>
       }
       expect(error.code).toBe('ADMIN_ROLE_GRANT_BLOCKED')
+      // 挡路项带够解除它需要的标识：非根归属上整条归属要解除，归属上的自定义授予一并带走。
       expect(error.grants).toEqual([
-        { kind: 'affiliation', loginName: target.loginName, organizationName: org.displayName },
+        {
+          kind: 'affiliation',
+          loginName: target.loginName,
+          organizationName: org.displayName,
+          affiliationId: affiliation.id,
+          rootAffiliation: false,
+          roleCodes: [role.code],
+        },
       ])
       const still = await app.get(PrismaService).organizationAffiliation.findUniqueOrThrow({
         where: { id: affiliation.id },
@@ -294,6 +302,76 @@ describe('一个用户最多一个三员角色', () => {
       })
       expect(still.dataScope).toBe('org')
       expect(still.grants.map((grant) => grant.role.code)).toEqual([role.code])
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('根归属上的自定义角色授予挡住授三员：挡路项带归属 id 和角色标识，只解除角色授予后根归属还在', async () => {
+    const issuedAt = 1_700_400_250_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const actor = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, actor, issuedAt)
+      expect(session.status).toBe(200)
+      await openWindow(app, session.sessionId, issuedAt)
+      const target = await temporaryPlain(app)
+      const role = await customRole(app, `t174c-${target.loginName.slice(-6)}`, ['point:read'])
+      const root = await app.get(PrismaService).organization.findFirstOrThrow({
+        where: { isRoot: true },
+        select: { id: true, displayName: true },
+      })
+      const created = await postJson(baseUrl, '/api/admin/affiliations', session.accessToken, {
+        userId: target.id,
+        organizationId: root.id,
+        dataScope: 'org',
+        roleCodes: [role.code],
+      })
+      expect(created.status).toBe(201)
+      const affiliation = (await created.json()) as { id: string }
+
+      const blocked = await postJson(baseUrl, '/api/admin/affiliations/grants', session.accessToken, {
+        userId: target.id,
+        roleCode: 'auditadmin',
+      })
+      expect(blocked.status).toBe(409)
+      const error = (await blocked.json()) as { code?: string; grants?: unknown }
+      expect(error.code).toBe('ADMIN_ROLE_GRANT_BLOCKED')
+      // 根归属：解除时只解除 roleCodes 里的角色授予，归属本身留着。
+      expect(error.grants).toEqual([
+        {
+          kind: 'affiliation',
+          loginName: target.loginName,
+          organizationName: root.displayName,
+          affiliationId: affiliation.id,
+          rootAffiliation: true,
+          roleCodes: [role.code],
+        },
+      ])
+
+      const revoked = await sendJson(
+        baseUrl,
+        'DELETE',
+        `/api/admin/affiliations/${affiliation.id}/grants/${role.code}`,
+        session.accessToken,
+        null,
+      )
+      expect(revoked.status).toBe(200)
+      const granted = await postJson(baseUrl, '/api/admin/affiliations/grants', session.accessToken, {
+        userId: target.id,
+        roleCode: 'auditadmin',
+      })
+      expect(granted.status).toBe(200)
+      // 那条根归属没有被删掉，只是数据范围改写成全部，上面换成三员角色。
+      const after = await grantsOf(app, target.id)
+      expect(after).toHaveLength(1)
+      expect(after[0]?.roles).toEqual(['auditadmin'])
+      expect(after[0]?.dataScope).toBe('all')
     } finally {
       clock.set({ epochMs: null })
       await app.close()

@@ -71,6 +71,21 @@ const ROLES = {
   ],
 }
 
+const GRANT_ROLES = {
+  roles: [
+    ...ROLES.roles,
+    {
+      code: 'sysadmin',
+      displayName: '系统管理员',
+      enabled: true,
+      permissions: ['admin:enter'],
+      clearance: 'routine',
+      categories: [],
+      preset: true,
+    },
+  ],
+}
+
 afterEach(() => {
   cleanup()
   forgetAccessToken()
@@ -243,8 +258,8 @@ describe('审计屏的失败', () => {
       }),
     )
     await screen.findByTestId('audit-board')
-    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00:00.000Z' } })
-    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00:00.000Z' } })
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00' } })
     fireEvent.click(screen.getByTestId('audit-query'))
     expect(await screen.findByTestId('audit-row')).toHaveAttribute('data-event-type', 't170.saved')
 
@@ -268,8 +283,8 @@ describe('审计屏的失败', () => {
       }),
     )
     await screen.findByTestId('audit-board')
-    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00:00.000Z' } })
-    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00:00.000Z' } })
+    fireEvent.change(screen.getByTestId('audit-from'), { target: { value: '2026-01-01T00:00' } })
+    fireEvent.change(screen.getByTestId('audit-to'), { target: { value: '2026-01-02T00:00' } })
     fireEvent.click(screen.getByTestId('audit-export'))
 
     expect(await screen.findByTestId('audit-step-up-required')).toHaveTextContent('免问窗口')
@@ -304,7 +319,7 @@ describe('专班屏的失败', () => {
 })
 
 describe('授权屏的失败', () => {
-  it('组织归属挡路关系点解除后真的解除那条归属，不再只是提示', async () => {
+  it('根归属上的角色授予挡住时，点解除只解除那条角色授予，归属不删', async () => {
     const calls: string[] = []
     renderAt(
       '/admin/grants',
@@ -317,6 +332,7 @@ describe('授权屏的失败', () => {
             return json({ affiliations: [AFFILIATION] })
           }
           if (path === '/api/admin/taskforces' && request.method === 'GET') return json({ taskforces: [] })
+          if (path === '/api/admin/roles' && request.method === 'GET') return json(GRANT_ROLES)
           calls.push(`${request.method} ${path}`)
           if (request.method === 'POST' && path.endsWith('/grants')) {
             return json(
@@ -325,7 +341,14 @@ describe('授权屏的失败', () => {
                 statusCode: 409,
                 code: 'ADMIN_ROLE_GRANT_BLOCKED',
                 grants: [
-                  { kind: 'affiliation', loginName: USER.loginName, organizationName: ROOT_ORG.displayName },
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: ROOT_ORG.displayName,
+                    affiliationId: AFFILIATION.id,
+                    rootAffiliation: true,
+                    roleCodes: ['field-view'],
+                  },
                 ],
               },
               409,
@@ -338,6 +361,7 @@ describe('授权屏的失败', () => {
     await screen.findByTestId('grant-board')
     fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
     await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
     fireEvent.click(screen.getByTestId('role-grant'))
     expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
     expect(screen.getByTestId('grant-error')).toHaveTextContent('还有挡路关系')
@@ -345,9 +369,13 @@ describe('授权屏的失败', () => {
 
     fireEvent.click(screen.getByTestId('grant-blocker-remove'))
     const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('根归属保留')
     fireEvent.click(within(popup).getByRole('button', { name: '解除' }))
 
-    await waitFor(() => expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`))
+    await waitFor(() =>
+      expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-view`),
+    )
+    expect(calls).not.toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`)
     await waitFor(() => expect(screen.queryByTestId('grant-blockers')).not.toBeInTheDocument())
   }, SLOW_QEMU_TIMEOUT_MS)
 })
@@ -365,7 +393,16 @@ describe('角色屏的失败', () => {
               {
                 message: '还有授予挡着，不能停用',
                 statusCode: 409,
-                grants: [{ kind: 'affiliation', loginName: USER.loginName, organizationName: '下级组织' }],
+                grants: [
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: '下级组织',
+                    affiliationId: 'aff-child',
+                    rootAffiliation: false,
+                    roleCodes: ['field-view'],
+                  },
+                ],
               },
               409,
             )

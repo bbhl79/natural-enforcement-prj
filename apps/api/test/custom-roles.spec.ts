@@ -296,7 +296,14 @@ describe('停用与重新启用', () => {
     }
     expect(error.code).not.toBe('STEP_UP_REQUIRED')
     expect(error.grants).toEqual([
-      { kind: 'affiliation', loginName: holder.loginName, organizationName: stopped.displayName },
+      {
+        kind: 'affiliation',
+        loginName: holder.loginName,
+        organizationName: stopped.displayName,
+        affiliationId: affiliation.id,
+        rootAffiliation: false,
+        roleCodes: [code],
+      },
     ])
     const still = await db.role.findUniqueOrThrow({ where: { code }, select: { enabled: true } })
     expect(still.enabled).toBe(true)

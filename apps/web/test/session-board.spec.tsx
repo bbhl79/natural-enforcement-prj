@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
+import { formatLocalTime } from '../src/lib/format.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
 import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
@@ -101,6 +102,30 @@ function renderBoard(fetchImpl: typeof fetch): void {
 }
 
 describe('会话与锁定屏', () => {
+  it('每条会话列出端、建立时间、最近活动、绝对到期，时间按本机时区显示', async () => {
+    renderBoard(boardFetch())
+    const board = await screen.findByTestId('session-board', {}, { timeout: SLOW_QEMU_TIMEOUT_MS })
+    const head = within(board).getByText('建立时间').closest('.ne-table__head')
+    expect(head).not.toBeNull()
+    for (const title of ['用户', '锁定', '端', '建立时间', '最近活动', '绝对到期', '操作']) {
+      expect(within(head as HTMLElement).getByText(title)).toBeInTheDocument()
+    }
+
+    const mine = await within(board).findByTestId(`session-person-${ME}`)
+    expect(within(mine).getByText('管理端')).toBeInTheDocument()
+    expect(within(mine).getByText(formatLocalTime('2026-12-05T10:00:00.000Z'))).toBeInTheDocument()
+    expect(within(mine).getByText(formatLocalTime('2026-12-05T11:00:00.000Z'))).toBeInTheDocument()
+    expect(within(mine).getByText(formatLocalTime('2026-12-05T22:00:00.000Z'))).toBeInTheDocument()
+    expect(within(mine).getByText(`至 ${formatLocalTime('2026-12-05T12:00:00.000Z')}`)).toBeInTheDocument()
+    // 不把原始 ISO 串给人看。
+    expect(mine).not.toHaveTextContent('2026-12-05T10:00:00.000Z')
+    expect(mine).not.toHaveTextContent('Z')
+
+    const other = within(board).getByTestId(`session-person-${OTHER}`)
+    expect(within(other).getByText('无在线会话')).toBeInTheDocument()
+    expect(within(other).getByText('正常')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
   it('当前用户那一行没有提前解锁、强制结束和解除绑定', async () => {
     renderBoard(boardFetch())
     const board = await screen.findByTestId('session-board', {}, { timeout: SLOW_QEMU_TIMEOUT_MS })

@@ -68,13 +68,37 @@ export type UpdateRoleRequest = z.infer<typeof UpdateRoleRequestSchema>
 // 标识格式在建立正文里校验，不写进路径参数，否则 OpenAPI 完整性对不上。
 export const RoleCodeParamsSchema = z.object({ code: z.string() }).strict()
 
-export const RoleGrantBlockerSchema = z
+// 挡路关系（#152 规格 §17）：每条都指向一个可以精确解除的对象——哪一条归属、归属上的哪些角色授予、
+// 哪一条专班的哪一条成员关系。界面上点「解除」就按这些标识发请求，不再靠显示名或登录名去猜。
+export const AffiliationBlockerSchema = z
   .object({
-    kind: z.enum(['affiliation', 'taskforce']),
+    kind: z.literal('affiliation'),
     loginName: z.string(),
-    organizationName: z.string().optional(),
+    organizationName: z.string(),
+    /** 挡路的那条组织归属。 */
+    affiliationId: z.string(),
+    /** 这条归属在根组织上：解除时只解除 roleCodes 里的角色授予，归属本身留着。 */
+    rootAffiliation: z.boolean(),
+    /** 这条归属上挡住本次操作的角色授予。 */
+    roleCodes: z.array(z.string()),
   })
   .strict()
+
+export const TaskforceBlockerSchema = z
+  .object({
+    kind: z.literal('taskforce'),
+    loginName: z.string(),
+    taskforceId: z.string(),
+    taskforceName: z.string(),
+    /** 挡路的那条专班成员关系。 */
+    membershipId: z.string(),
+  })
+  .strict()
+
+export const RoleGrantBlockerSchema = z.discriminatedUnion('kind', [
+  AffiliationBlockerSchema,
+  TaskforceBlockerSchema,
+])
 export type RoleGrantBlocker = z.infer<typeof RoleGrantBlockerSchema>
 
 export const RoleGrantBlockedSchema = HttpErrorSchema.extend({

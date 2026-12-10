@@ -287,13 +287,17 @@ export default function EvidencePanel({
         <p>点击或拖入文件（任意类型/unicode 文件名，原始字节上传）</p>
       </Upload.Dragger>
 
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <InputNumber
-          placeholder="关联点位 ID（可选）"
-          min={1}
-          value={pointId ?? undefined}
-          onChange={(value) => setPointId(typeof value === 'number' ? value : null)}
-        />
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <FormField label="关联点位 ID（可选）" htmlFor="evidence-point-id">
+          <InputNumber
+            id="evidence-point-id"
+            className="ne-number-input"
+            placeholder="点位 ID"
+            min={1}
+            value={pointId ?? undefined}
+            onChange={(value) => setPointId(typeof value === 'number' ? value : null)}
+          />
+        </FormField>
         <Button data-testid="evidence-upload" type="primary" disabled={!file} loading={uploading} onClick={upload}>
           上传并入队
         </Button>

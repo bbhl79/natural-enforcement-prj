@@ -1,5 +1,5 @@
 // 授权屏幕（#174，规格 §22）。只替换 grant-board。
-// 挡路关系列出来，界面不自己删。窗口未开时停在 /admin/grants。
+// 挡路关系列出来，界面不自己删；点解除时按挡路项自带的标识精确解除。窗口未开时停在 /admin/grants。
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
@@ -69,6 +69,43 @@ const SECOND_AFFILIATION = {
 
 const TASKFORCE_ID = '66666666-6666-4666-8666-666666666666'
 const MEMBERSHIP_ID = '55555555-5555-4555-8555-555555555555'
+const OTHER_TASKFORCE_ID = '88888888-8888-4888-8888-888888888888'
+const OTHER_MEMBERSHIP_ID = '99999999-9999-4999-8999-999999999999'
+
+function role(code: string, displayName: string, enabled = true, preset = false): unknown {
+  return {
+    code,
+    displayName,
+    enabled,
+    permissions: preset ? ['admin:enter'] : ['business:enter'],
+    clearance: 'routine',
+    categories: [],
+    preset,
+  }
+}
+
+const ROLES = [
+  role('field-view', '一线查看'),
+  role('field-edit', '一线编辑'),
+  role('tf-view', '专班查看'),
+  role('tf-edit', '专班编辑'),
+  role('tf-old', '已停用的角色', false),
+  role('sysadmin', '系统管理员', true, true),
+]
+
+function membership(id: string, roles: string[] = []): unknown {
+  return {
+    id,
+    userId: USER.id,
+    loginName: USER.loginName,
+    displayName: USER.displayName,
+    roles: roles.map((code) => ({ code })),
+  }
+}
+
+function taskforce(id: string, displayName: string, members: unknown[]): unknown {
+  return { id, displayName, status: 'active', organizations: [], members }
+}
 
 function renderAt(fetchImpl: typeof fetch): void {
   rememberAccessToken('access-sec')
@@ -85,6 +122,7 @@ function boardFetch(options: {
   affiliations?: unknown
   taskforces?: unknown
   taskforceStatus?: number
+  roles?: unknown
   onWrite?: (path: string, method: string, body: unknown) => Response
 }): typeof fetch {
   return async (input, init) => {
@@ -128,6 +166,7 @@ function boardFetch(options: {
     if (path === '/api/admin/affiliations' && request.method === 'GET') {
       return json({ affiliations: options.affiliations ?? [AFFILIATION] })
     }
+    if (path === '/api/admin/roles' && request.method === 'GET') return json({ roles: options.roles ?? ROLES })
     if (path === '/api/admin/taskforces' && request.method === 'GET') {
       if (options.taskforceStatus !== undefined) {
         return json({ message: '没有这个权限', statusCode: options.taskforceStatus }, options.taskforceStatus)
@@ -161,7 +200,16 @@ describe('授权屏幕', () => {
                 message: '还有挡路关系',
                 statusCode: 409,
                 code: 'ADMIN_ROLE_GRANT_BLOCKED',
-                grants: [{ kind: 'affiliation', loginName: USER.loginName, organizationName: '下级组织' }],
+                grants: [
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: '下级组织',
+                    affiliationId: SECOND_AFFILIATION.id,
+                    rootAffiliation: false,
+                    roleCodes: ['field-view'],
+                  },
+                ],
               },
               409,
             )
@@ -179,17 +227,40 @@ describe('授权屏幕', () => {
     expect(screen.getByTestId('scope-widen')).toBeInTheDocument()
     expect(screen.getByTestId('role-grant')).toBeInTheDocument()
     expect(screen.getByTestId('role-revoke')).toBeInTheDocument()
+    // 没选角色时「授予」不可点：不会把空角色标识发出去。
+    expect(screen.getByTestId('role-grant')).toBeDisabled()
 
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
     fireEvent.click(screen.getByTestId('role-grant'))
     expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
     expect(screen.getByTestId('grant-blocker-remove')).toBeInTheDocument()
     expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('专班挡路关系要点解除才走专班接口，拒绝授予时不自己删', async () => {
+  it('角色从角色列表里选：显示中文名，值是角色标识，停用的角色不列', async () => {
+    renderAt(boardFetch({}))
+    const picker = await screen.findByTestId('affiliation-role')
+    await waitFor(() => expect(within(picker).getByRole('option', { name: '一线查看' })).toHaveValue('field-view'))
+    expect(within(picker).getByRole('option', { name: '系统管理员' })).toHaveValue('sysadmin')
+    expect(within(picker).queryByRole('option', { name: '已停用的角色' })).toBeNull()
+    expect(within(picker).queryByRole('option', { name: 'field-view' })).toBeNull()
+    expect(screen.queryByTestId('grant-role-note')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('角色列表取不到时说明原因，授权屏其余部分照常', async () => {
+    renderAt(
+      boardFetch({
+        roles: {},
+        onWrite: () => json({}),
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    expect(await screen.findByTestId('grant-role-note')).toHaveTextContent('角色列表暂时取不到')
+    expect(screen.getByTestId('affiliation-create')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('专班挡路关系要点解除才走专班接口，解除的是挡路的那一条成员关系而不是第一条', async () => {
     const calls: string[] = []
-    const membershipId = MEMBERSHIP_ID
-    const taskforceId = TASKFORCE_ID
     const base = boardFetch({
       onWrite: (path, method) => {
         calls.push(`${method} ${path}`)
@@ -199,7 +270,15 @@ describe('授权屏幕', () => {
               message: '还有挡路关系',
               statusCode: 409,
               code: 'ADMIN_ROLE_GRANT_BLOCKED',
-              grants: [{ kind: 'taskforce', loginName: USER.loginName }],
+              grants: [
+                {
+                  kind: 'taskforce',
+                  loginName: USER.loginName,
+                  taskforceId: TASKFORCE_ID,
+                  taskforceName: '乙专班',
+                  membershipId: MEMBERSHIP_ID,
+                },
+              ],
             },
             409,
           )
@@ -207,23 +286,11 @@ describe('授权屏幕', () => {
         return json({})
       },
     })
+    // 这名用户在两个进行中的专班里：挡路的是第二个专班的成员关系。
     const listed = {
       taskforces: [
-        {
-          id: taskforceId,
-          displayName: '专项',
-          status: 'active',
-          organizations: [],
-          members: [
-            {
-              id: membershipId,
-              userId: USER.id,
-              loginName: USER.loginName,
-              displayName: USER.displayName,
-              roles: [],
-            },
-          ],
-        },
+        taskforce(OTHER_TASKFORCE_ID, '甲专班', [membership(OTHER_MEMBERSHIP_ID)]),
+        taskforce(TASKFORCE_ID, '乙专班', [membership(MEMBERSHIP_ID)]),
       ],
     }
     renderAt(async (input, init) => {
@@ -232,21 +299,24 @@ describe('授权屏幕', () => {
       if (path === '/api/admin/taskforces' && request.method === 'GET') return json(listed)
       if (path.startsWith('/api/admin/taskforces/')) {
         calls.push(`${request.method} ${path}`)
-        return json({ id: membershipId, removed: true })
+        return json({ id: MEMBERSHIP_ID, removed: true })
       }
       return base(input, init)
     })
     expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
     fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
     expect(await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
+    await screen.findByTestId(`taskforce-member-row-${MEMBERSHIP_ID}`)
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
     fireEvent.click(screen.getByTestId('role-grant'))
-    expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
+    expect(await screen.findByTestId('grant-blockers')).toHaveTextContent('乙专班')
     expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false)
     expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
     await confirmBlockerRemoval()
     await waitFor(() => {
-      expect(calls).toContain(`DELETE /api/admin/taskforces/${taskforceId}/members/${membershipId}`)
+      expect(calls).toContain(`DELETE /api/admin/taskforces/${TASKFORCE_ID}/members/${MEMBERSHIP_ID}`)
     })
+    expect(calls).not.toContain(`DELETE /api/admin/taskforces/${OTHER_TASKFORCE_ID}/members/${OTHER_MEMBERSHIP_ID}`)
     expect(screen.getByTestId(`affiliation-row-${AFFILIATION.id}`)).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
@@ -264,7 +334,14 @@ describe('授权屏幕', () => {
                 statusCode: 409,
                 code: 'ADMIN_ROLE_GRANT_BLOCKED',
                 grants: [
-                  { kind: 'affiliation', loginName: USER.loginName, organizationName: CHILD_ORG.displayName },
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: CHILD_ORG.displayName,
+                    affiliationId: SECOND_AFFILIATION.id,
+                    rootAffiliation: false,
+                    roleCodes: ['field-edit', 'field-view'],
+                  },
                 ],
               },
               409,
@@ -277,6 +354,7 @@ describe('授权屏幕', () => {
     expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
     fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
     expect(await screen.findByTestId(`affiliation-row-${SECOND_AFFILIATION.id}`)).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
     fireEvent.click(screen.getByTestId('role-grant'))
     expect(await screen.findByTestId('grant-blockers')).toBeInTheDocument()
     // 拒绝授予只列出挡路关系：一条归属都没有被删。
@@ -287,6 +365,124 @@ describe('授权屏幕', () => {
     await waitFor(() => {
       expect(calls).toContain(`DELETE /api/admin/affiliations/${SECOND_AFFILIATION.id}`)
     })
+    expect(calls).not.toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`)
+    await waitFor(() => expect(screen.queryByTestId('grant-blockers')).not.toBeInTheDocument())
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('根归属上的角色授予挡住时，点解除只解除那些角色授予，根归属不删', async () => {
+    const calls: string[] = []
+    renderAt(
+      boardFetch({
+        onWrite: (path, method) => {
+          calls.push(`${method} ${path}`)
+          if (method === 'POST' && path.endsWith('/grants')) {
+            return json(
+              {
+                message: '还有挡路关系',
+                statusCode: 409,
+                code: 'ADMIN_ROLE_GRANT_BLOCKED',
+                grants: [
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: ROOT_ORG.displayName,
+                    affiliationId: AFFILIATION.id,
+                    rootAffiliation: true,
+                    roleCodes: ['field-edit', 'field-view'],
+                  },
+                ],
+              },
+              409,
+            )
+          }
+          return json({ roles: [] })
+        },
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
+    fireEvent.click(screen.getByTestId('role-grant'))
+    const blockers = await screen.findByTestId('grant-blockers')
+    expect(blockers).toHaveTextContent('根组织')
+    expect(blockers).toHaveTextContent('field-edit、field-view')
+
+    await confirmBlockerRemoval()
+    await waitFor(() => {
+      expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-edit`)
+      expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-view`)
+    })
+    // 根归属本身没有被删。
+    expect(calls).not.toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`)
+    await waitFor(() => expect(screen.queryByTestId('grant-blockers')).not.toBeInTheDocument())
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('解除到一半被拒时挡路关系留着；已经解除的那条再点一次不报错', async () => {
+    const calls: string[] = []
+    let fieldEditGone = false
+    let stepUpOnce = true
+    renderAt(
+      boardFetch({
+        onWrite: (path, method) => {
+          calls.push(`${method} ${path}`)
+          if (method === 'POST' && path.endsWith('/grants')) {
+            return json(
+              {
+                message: '还有挡路关系',
+                statusCode: 409,
+                code: 'ADMIN_ROLE_GRANT_BLOCKED',
+                grants: [
+                  {
+                    kind: 'affiliation',
+                    loginName: USER.loginName,
+                    organizationName: ROOT_ORG.displayName,
+                    affiliationId: AFFILIATION.id,
+                    rootAffiliation: true,
+                    roleCodes: ['field-edit', 'field-view'],
+                  },
+                ],
+              },
+              409,
+            )
+          }
+          if (path.endsWith('/grants/field-edit')) {
+            if (fieldEditGone) return json({ message: '角色授予不存在', statusCode: 404 }, 404)
+            fieldEditGone = true
+            return json({ roles: [] })
+          }
+          if (path.endsWith('/grants/field-view') && stepUpOnce) {
+            stepUpOnce = false
+            return json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403)
+          }
+          return json({ roles: [] })
+        },
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)
+    fireEvent.change(screen.getByTestId('affiliation-role'), { target: { value: 'sysadmin' } })
+    fireEvent.click(screen.getByTestId('role-grant'))
+    await screen.findByTestId('grant-blockers')
+
+    await confirmBlockerRemoval()
+    expect(await screen.findByTestId('grant-step-up-required')).toBeInTheDocument()
+    // 第二条被免问窗口挡住：挡路关系留着，根归属也没有被删。
+    expect(calls).toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-edit`)
+    expect(calls).not.toContain(`DELETE /api/admin/affiliations/${AFFILIATION.id}`)
+    expect(screen.getByTestId('grant-blockers')).toBeInTheDocument()
+
+    // 再点一次：已经解除的那条返回 404，当作已经解除，继续解除剩下的。
+    await confirmBlockerRemoval()
+    await waitFor(() =>
+      expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([
+        `DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-edit`,
+        `DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-view`,
+        `DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-edit`,
+        `DELETE /api/admin/affiliations/${AFFILIATION.id}/grants/field-view`,
+      ]),
+    )
     await waitFor(() => expect(screen.queryByTestId('grant-blockers')).not.toBeInTheDocument())
   }, SLOW_QEMU_TIMEOUT_MS)
 
@@ -328,23 +524,7 @@ describe('授权屏幕', () => {
   it('列出专班成员，可对其授予和解除角色', async () => {
     const calls: Array<{ call: string; body: unknown }> = []
     const base = boardFetch({
-      taskforces: [
-        {
-          id: TASKFORCE_ID,
-          displayName: '专项行动专班',
-          status: 'active',
-          organizations: [],
-          members: [
-            {
-              id: MEMBERSHIP_ID,
-              userId: USER.id,
-              loginName: USER.loginName,
-              displayName: USER.displayName,
-              roles: [{ code: 'tf-view' }],
-            },
-          ],
-        },
-      ],
+      taskforces: [taskforce(TASKFORCE_ID, '专项行动专班', [membership(MEMBERSHIP_ID, ['tf-view'])])],
     })
     renderAt(async (input, init) => {
       const request = new Request(input, init)

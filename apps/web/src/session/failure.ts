@@ -1,6 +1,7 @@
 // 失败提示（#152 界面反馈）：接口的拒绝一律翻译成操作者看得懂的一句话，
 // 屏幕不再各写一套，也不再静默返回。
-import type { RoleGrantBlocker } from '@ne/contracts'
+import { z } from 'zod'
+import { RoleGrantBlockerSchema, type RoleGrantBlocker } from '@ne/contracts'
 import { SESSION_EXPIRED_NOTICE } from './login-notice.js'
 
 export const STEP_UP_REQUIRED_TEXT = '此操作需要先打开免问窗口，请在上方会话条完成二次验证。'
@@ -50,7 +51,8 @@ function failureOf(status: number, body: unknown): Failure {
     code: text(record.code),
     message: text(record.message),
     issues: Array.isArray(record.issues),
-    grants: Array.isArray(record.grants) ? (record.grants as RoleGrantBlocker[]) : [],
+    // 挡路项按契约逐条校验：缺标识的条目不能拿去发解除请求，宁可不列。
+    grants: z.array(RoleGrantBlockerSchema).safeParse(record.grants).data ?? [],
   }
 }
 

@@ -175,7 +175,7 @@ export class RoleService {
     if (!existing) throw new RoleMissing()
     if (existing.preset) throw new RoleRejected('预置角色不能改')
     if (!actor.stepUpOpen) throw stepUpClosed()
-    const grants = await blockingGrants(this.db, existing.id)
+    const grants = await blockingGrants(this.db, existing.id, existing.code)
     if (grants.length > 0) throw new RoleStillGranted(grants)
     const now = new Date(this.clock.now())
     const updated = await this.db.$transaction(async (tx) => {
@@ -397,14 +397,16 @@ async function endSessionsLosingEnter(
   }
 }
 
-async function blockingGrants(db: PrismaService, roleId: string): Promise<RoleGrantBlocker[]> {
+// 停用被挡住时列出的授予：每条指向一条归属上的一笔授予，或一条专班成员关系上的一笔授予。
+async function blockingGrants(db: PrismaService, roleId: string, roleCode: string): Promise<RoleGrantBlocker[]> {
   const affiliations = await db.roleGrant.findMany({
     where: { roleId },
     select: {
       affiliation: {
         select: {
+          id: true,
           user: { select: { loginName: true } },
-          organization: { select: { displayName: true } },
+          organization: { select: { displayName: true, isRoot: true } },
         },
       },
     },
@@ -414,6 +416,9 @@ async function blockingGrants(db: PrismaService, roleId: string): Promise<RoleGr
     kind: 'affiliation',
     loginName: grant.affiliation.user.loginName,
     organizationName: grant.affiliation.organization.displayName,
+    affiliationId: grant.affiliation.id,
+    rootAffiliation: grant.affiliation.organization.isRoot,
+    roleCodes: [roleCode],
   }))
   blockers.push(...(await blockingTaskforceGrants(db, roleId)))
   return blockers
@@ -423,12 +428,23 @@ async function blockingGrants(db: PrismaService, roleId: string): Promise<RoleGr
 async function blockingTaskforceGrants(db: PrismaService, roleId: string): Promise<RoleGrantBlocker[]> {
   const grants = await db.taskforceGrant.findMany({
     where: { roleId, membership: { taskforce: { status: 'active' } } },
-    select: { membership: { select: { user: { select: { loginName: true } } } } },
+    select: {
+      membership: {
+        select: {
+          id: true,
+          taskforce: { select: { id: true, displayName: true } },
+          user: { select: { loginName: true } },
+        },
+      },
+    },
     orderBy: { id: 'asc' },
   })
   return grants.map((grant) => ({
     kind: 'taskforce' as const,
     loginName: grant.membership.user.loginName,
+    taskforceId: grant.membership.taskforce.id,
+    taskforceName: grant.membership.taskforce.displayName,
+    membershipId: grant.membership.id,
   }))
 }
 

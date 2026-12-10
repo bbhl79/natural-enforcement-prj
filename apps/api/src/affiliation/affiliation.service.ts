@@ -478,6 +478,11 @@ async function holdsPresetRole(tx: AffiliationTx, userId: string): Promise<boole
   return grants > 0
 }
 
+/**
+ * 授三员之前必须先显式解除的关系（规格 §17）：自定义角色授予（含停用组织上暂停生效的）、
+ * 非根组织归属（含停用组织上的）、进行中专班成员关系。这里只列出来，不删除。
+ * 每条带够解除它需要的标识：哪一条归属、归属上的哪些角色授予、哪条专班的哪条成员关系。
+ */
 async function presetBlockers(
   tx: AffiliationTx,
   userId: string,
@@ -486,6 +491,7 @@ async function presetBlockers(
   const affiliations = await tx.organizationAffiliation.findMany({
     where: { userId },
     select: {
+      id: true,
       organization: { select: { displayName: true, isRoot: true } },
       user: { select: { loginName: true } },
       grants: { select: { role: { select: { code: true, preset: true } } } },
@@ -494,13 +500,17 @@ async function presetBlockers(
   })
   const blockers: RoleGrantBlocker[] = []
   for (const affiliation of affiliations) {
-    const custom = affiliation.grants.some((grant) => !grant.role.preset)
-    const otherPreset = affiliation.grants.some((grant) => grant.role.preset && grant.role.code !== roleCode)
-    if (custom || !affiliation.organization.isRoot || otherPreset) {
+    const roleCodes = affiliation.grants
+      .filter((grant) => !grant.role.preset || grant.role.code !== roleCode)
+      .map((grant) => grant.role.code)
+    if (roleCodes.length > 0 || !affiliation.organization.isRoot) {
       blockers.push({
         kind: 'affiliation',
         loginName: affiliation.user.loginName,
         organizationName: affiliation.organization.displayName,
+        affiliationId: affiliation.id,
+        rootAffiliation: affiliation.organization.isRoot,
+        roleCodes,
       })
     }
   }
@@ -512,12 +522,19 @@ async function presetBlockers(
 async function blockingTaskforceGrants(tx: AffiliationTx, userId: string): Promise<RoleGrantBlocker[]> {
   const memberships = await tx.taskforceMembership.findMany({
     where: { userId, taskforce: { status: 'active' } },
-    select: { user: { select: { loginName: true } } },
+    select: {
+      id: true,
+      taskforce: { select: { id: true, displayName: true } },
+      user: { select: { loginName: true } },
+    },
     orderBy: { id: 'asc' },
   })
   return memberships.map((membership) => ({
     kind: 'taskforce' as const,
     loginName: membership.user.loginName,
+    taskforceId: membership.taskforce.id,
+    taskforceName: membership.taskforce.displayName,
+    membershipId: membership.id,
   }))
 }
 

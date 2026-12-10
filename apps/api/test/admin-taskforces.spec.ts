@@ -392,7 +392,16 @@ describe('专班上不能授三员，三员也不能编入', () => {
         grants?: Array<{ kind: string; loginName: string }>
       }
       expect(error.code).toBe('ADMIN_ROLE_GRANT_BLOCKED')
-      expect(error.grants).toEqual([{ kind: 'taskforce', loginName: member.loginName }])
+      // 挡路项指向这一条专班的这一条成员关系，不是「第一条进行中的」。
+      expect(error.grants).toEqual([
+        {
+          kind: 'taskforce',
+          loginName: member.loginName,
+          taskforceId,
+          taskforceName: `挡路${member.loginName.slice(-6)}`,
+          membershipId: ((await added.json()) as { id: string }).id,
+        },
+      ])
       expect(await app.get(PrismaService).taskforceMembership.count({ where: { userId: member.id } })).toBe(1)
       expect(await affiliationIds(app, member.id)).toEqual([])
 
@@ -731,7 +740,15 @@ describe('自定义角色停用', () => {
       const blocked = await postJson(baseUrl, `/api/admin/roles/${role.code}/disable`, session.accessToken, null)
       expect(blocked.status).toBe(409)
       const error = (await blocked.json()) as { grants?: Array<{ kind: string; loginName: string }> }
-      expect(error.grants).toEqual([{ kind: 'taskforce', loginName: member.loginName }])
+      expect(error.grants).toEqual([
+        {
+          kind: 'taskforce',
+          loginName: member.loginName,
+          taskforceId: taskforce.taskforceId,
+          taskforceName: `专班${member.loginName.slice(-6)}`,
+          membershipId: taskforce.membershipId,
+        },
+      ])
       expect(
         (
           await app.get(PrismaService).role.findUniqueOrThrow({ where: { code: role.code }, select: { enabled: true } })
