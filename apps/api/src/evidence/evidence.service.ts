@@ -40,10 +40,12 @@ import {
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import {
+  decideJointAllowance,
   decideMarkAssignment,
   decidePointAllowance,
   type AllowanceAffiliation,
   type AllowanceReason,
+  type AllowanceRequirement,
   type AllowanceRole,
 } from '../enforcement-point/allowance.js'
 import {
@@ -71,6 +73,15 @@ interface ValidationIssue {
   readonly path: string
   readonly code: string
   readonly message: string
+}
+
+/** 这次建立要满足的要求；挂接点位时在它后面再加一项 point:read。 */
+interface Placement {
+  organizationId: string
+  affiliation: AllowanceAffiliation
+  parents: Map<string, string | null>
+  taskforceMembershipId: string | null
+  requirements: AllowanceRequirement[]
 }
 
 @Injectable()
@@ -146,7 +157,7 @@ export class EvidenceService {
           { path: POINT_ID_HEADER, code: 'invalid_point_id', message: '点位 id 超出范围' },
         ])
       }
-      await this.requireReadablePoint(userId, placement.affiliation, placement.parents, pointId)
+      await this.requireReadablePoint(userId, placement, pointId)
     }
 
     const bytes = toBytes(input.body)
@@ -227,7 +238,10 @@ export class EvidenceService {
 
   private async fetchReadable(userId: string, id: string): Promise<EvidenceRecordRow> {
     const { affiliations, parents } = await this.access(userId)
-    if (!hasPermission(affiliations, 'evidence:read')) throw new ForbiddenException('没有这个权限')
+    if (!hasPermission(affiliations, 'evidence:read')) {
+      await this.recordHiddenEvidence(userId, null, 'permission')
+      throw new ForbiddenException('没有这个权限')
+    }
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('证据记录不存在')
     const org = await this.points.organizationOf(row.organizationId)
@@ -244,7 +258,10 @@ export class EvidenceService {
       parents,
     )
     if (!decision.allowed) {
-      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      if (decision.reason === 'permission') {
+        await this.recordHiddenEvidence(userId, id, 'permission')
+        throw new ForbiddenException('没有这个权限')
+      }
       await this.recordHiddenEvidence(userId, id, decision.reason)
       throw new NotFoundException('证据记录不存在')
     }
@@ -252,8 +269,9 @@ export class EvidenceService {
   }
 
   /**
-   * 所属组织必须是这条作用域碰得到的启用组织。非常规标记还要同一角色持有 mark:assign。
-   * 专班名单外与范围不符相同：对外像记录不存在，审计记下真实原因。没有建立权限仍是 403。
+   * 所属组织必须是这条作用域碰得到的启用组织。非常规标记还要同一角色持有 mark:assign：
+   * 两个角色各持一半不算。专班名单外与范围不符相同：对外像记录不存在，审计记下真实原因。
+   * 没有建立权限仍是 403。返回的要求在挂接点位时还要和 point:read 一起再判一次。
    */
   private async place(
     userId: string,
@@ -261,39 +279,37 @@ export class EvidenceService {
     scopeId: string,
     orgId: string,
     mark: SecurityMark,
-  ): Promise<{
-    organizationId: string
-    affiliation: AllowanceAffiliation
-    parents: Map<string, string | null>
-    taskforceMembershipId: string | null
-  }> {
+  ): Promise<Placement> {
     const { affiliations, parents } = await this.access(userId)
     const named = namedScope(affiliations, scopeKind, scopeId)
     const org = named ? await this.points.organizationOf(orgId) : null
-    if (!named || !org) throw new ForbiddenException('不能建立证据')
+    if (!named || !org) {
+      await this.recordHiddenEvidence(userId, null, 'scope')
+      throw new ForbiddenException('不能建立证据')
+    }
     const target = {
       orgId: org.id,
       createdBy: userId,
       mark,
       orgEnabled: org.enabled,
     }
-    const decision = decidePointAllowance([named], target, 'evidence:create', userId, parents)
+    const requirements: AllowanceRequirement[] = [{ permission: 'evidence:create', target }]
+    if (!isRoutine(mark)) requirements.push({ permission: 'mark:assign', target })
+    const decision = decideJointAllowance([named], requirements, userId, parents)
     if (!decision.allowed) {
       if (named.reachOrganizationIds && decision.reason === 'scope') {
         await this.recordHiddenEvidence(userId, null, 'scope')
         throw new NotFoundException('证据记录不存在')
       }
+      await this.recordHiddenEvidence(userId, null, decision.reason)
       throw new ForbiddenException('不能建立证据')
-    }
-    if (!isRoutine(mark)) {
-      const assigned = decidePointAllowance([named], target, 'mark:assign', userId, parents)
-      if (!assigned.allowed) throw new ForbiddenException('不能建立证据')
     }
     return {
       organizationId: org.id,
       affiliation: named,
       parents,
       taskforceMembershipId: named.reachOrganizationIds ? named.id : null,
+      requirements,
     }
   }
 
@@ -301,7 +317,10 @@ export class EvidenceService {
   async assignMark(userId: string, id: string, dto: AssignMarkDto): Promise<AssignMarkResult> {
     const { affiliations, parents } = await this.access(userId)
     const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
-    if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
+    if (!named || !hasPermission([named], 'mark:assign')) {
+      await this.recordHiddenEvidence(userId, null, named ? 'permission' : 'scope')
+      throw new ForbiddenException('没有这个权限')
+    }
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('证据记录不存在')
     const org = await this.points.organizationOf(row.organizationId)
@@ -315,7 +334,10 @@ export class EvidenceService {
       parents,
     )
     if (!decision.allowed) {
-      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      if (decision.reason === 'permission') {
+        await this.recordHiddenEvidence(userId, id, 'permission')
+        throw new ForbiddenException('没有这个权限')
+      }
       await this.recordHiddenEvidence(userId, id, decision.reason)
       throw new NotFoundException('证据记录不存在')
     }
@@ -335,29 +357,35 @@ export class EvidenceService {
     return { id, mark: dto.mark }
   }
 
-  /** 挂接不另设权限点：同一条归属还要按 point:read 碰得到目标点位。 */
-  private async requireReadablePoint(
-    userId: string,
-    affiliation: AllowanceAffiliation,
-    parents: Map<string, string | null>,
-    pointId: number,
-  ): Promise<void> {
+  /**
+   * 挂接不另设权限点：建立这条证据的那个角色还要按 point:read 碰得到目标点位。
+   * 建立证据和读取点位分在两个角色上时拒绝；范围或标记不通过对外与点位不存在相同。
+   */
+  private async requireReadablePoint(userId: string, placement: Placement, pointId: number): Promise<void> {
     const point = await this.points.findById(pointId)
     if (!point) throw new NotFoundException('执法点位不存在')
-    const decision = decidePointAllowance(
-      [affiliation],
-      {
-        orgId: point.organizationId,
-        createdBy: point.createdById,
-        mark: toMark(point.clearance, point.categories),
-        orgEnabled: point.organizationEnabled,
-      },
-      'point:read',
+    const decision = decideJointAllowance(
+      [placement.affiliation],
+      [
+        ...placement.requirements,
+        {
+          permission: 'point:read',
+          target: {
+            orgId: point.organizationId,
+            createdBy: point.createdById,
+            mark: toMark(point.clearance, point.categories),
+            orgEnabled: point.organizationEnabled,
+          },
+        },
+      ],
       userId,
-      parents,
+      placement.parents,
     )
     if (decision.allowed) return
-    if (decision.reason === 'permission') throw new ForbiddenException('不能建立证据')
+    if (decision.failed === -1) {
+      await this.recordHiddenEvidence(userId, null, 'permission')
+      throw new ForbiddenException('不能建立证据')
+    }
     await this.recordHiddenPoint(userId, pointId, decision.reason)
     throw new NotFoundException('执法点位不存在')
   }

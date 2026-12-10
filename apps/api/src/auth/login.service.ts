@@ -314,6 +314,7 @@ export class LoginService {
     const session = await this.sessions.openForPassword(authorization)
     const user = await this.findQualified(session.loginName)
     if (!user || user.id !== session.userId || !user.admin) {
+      await this.sessions.noteAuthzDenied(authorization, { reason: 'portal', portal: session.portal })
       throw new ForbiddenException('端不符')
     }
     if (await this.observeUnlock(user)) user.lockedUntil = null
@@ -536,8 +537,10 @@ export class LoginService {
       throw new UnauthorizedException(LOGIN_FAILED)
     }
     const passwordHash = await this.hasher.hash(input.password)
+    // 强制改密与它的审计同一事务（规格 §20）：审计写不进去，新口令不生效，改密凭证也还在。
     await this.db.$transaction(async (tx) => {
-      await tx.user.update({
+      if (this.auditFailure.failNext()) throw new AuditWriteFailed()
+      const changed = await tx.user.update({
         where: { id: user.id },
         data: {
           passwordHash,
@@ -545,12 +548,29 @@ export class LoginService {
           passwordChangedAt: new Date(now),
           passwordMeetsAdminTier: evaluation.meetsAdminTier,
         },
+        select: { loginName: true, displayName: true },
       })
       await this.rememberHash(tx, user.id, user.passwordHash, new Date(now - 1))
       await tx.passwordHistory.create({
         data: { userId: user.id, passwordHash, createdAt: new Date(now) },
       })
       await tx.stepCredential.delete({ where: { id: credential.id } })
+      await tx.auditRecord.create({
+        data: {
+          occurredAt: new Date(now),
+          eventType: 'password.changed',
+          success: true,
+          actorLogin: changed.loginName,
+          actorDisplay: changed.displayName,
+          targetLogin: changed.loginName,
+          targetDisplay: changed.displayName,
+          afterSnapshot: {
+            passwordChanged: true,
+            forced: true,
+            stepCredentialEnded: true,
+          },
+        },
+      })
     })
     const changed: QualifiedUser = {
       ...user,

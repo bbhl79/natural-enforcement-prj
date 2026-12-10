@@ -800,6 +800,66 @@ describe('验收不写死种子号码', () => {
   })
 })
 
+describe('移除成员', () => {
+  it('还有点位或证据挂着这条成员关系时返回 409，成员关系、授予和关联都还在；没有记录之后可以移除', async () => {
+    const app = ctx.app!
+    const baseUrl = ctx.baseUrl!
+    const nowMs = Date.now()
+    const actor = await temporaryAdmin(app, nowMs, 'secadmin')
+    const session = await adminLogin(app, baseUrl, actor, nowMs)
+    expect(session.status).toBe(200)
+    const member = await temporaryPlain(app, FIELD_PASSWORD)
+    const lead = await childOrg(app, `移除${member.loginName.slice(-6)}`)
+    const role = await customRole(app, `t178r-${member.loginName.slice(-6)}`, ['business:enter', 'evidence:create'])
+    const { taskforceId, membershipId } = await establish(app, baseUrl, session, nowMs, member, lead, role.code)
+    const db = app.get(PrismaService)
+    const remove = (): Promise<Response> =>
+      sendJson(
+        baseUrl,
+        'DELETE',
+        `/api/admin/taskforces/${taskforceId}/members/${membershipId}`,
+        session.accessToken,
+        null,
+      )
+
+    const business = await businessLogin(baseUrl, member)
+    expect(business.status).toBe(200)
+    const uploaded = await uploadEvidence(baseUrl, business.accessToken, {
+      name: `移除-${member.loginName}.bin`,
+      scopeId: membershipId,
+      orgId: lead.id,
+    })
+    expect(uploaded.status).toBe(201)
+    const evidenceId = ((await uploaded.json()) as { id: string }).id
+
+    const blockedByEvidence = await remove()
+    expect(blockedByEvidence.status).toBe(409)
+    const error = (await blockedByEvidence.json()) as { message?: string | string[]; code?: string }
+    expect(String(error.message)).toMatch(/点位|证据/)
+    expect(await db.taskforceMembership.count({ where: { id: membershipId } })).toBe(1)
+    expect(await grantCodes(app, membershipId)).toEqual([role.code])
+    const keptEvidence = await db.evidenceRecord.findUniqueOrThrow({
+      where: { id: evidenceId },
+      select: { taskforceMembershipId: true },
+    })
+    expect(keptEvidence.taskforceMembershipId).toBe(membershipId)
+
+    await db.evidenceRecord.delete({ where: { id: evidenceId } })
+    const pointId = await insertPoint(app, `移除-${member.loginName}`, lead.id, member.id, membershipId)
+    const blockedByPoint = await remove()
+    expect(blockedByPoint.status).toBe(409)
+    expect(await db.taskforceMembership.count({ where: { id: membershipId } })).toBe(1)
+    expect(await grantCodes(app, membershipId)).toEqual([role.code])
+
+    await db.$executeRaw`DELETE FROM "EnforcementPoint" WHERE id = ${pointId}`
+    const removed = await remove()
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toEqual({ id: membershipId, removed: true })
+    expect(await db.taskforceMembership.count({ where: { id: membershipId } })).toBe(0)
+    expect(await grantCodes(app, membershipId)).toEqual([])
+  })
+})
+
 async function establish(
   app: INestApplication,
   baseUrl: string,

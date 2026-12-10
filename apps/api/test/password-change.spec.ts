@@ -154,6 +154,139 @@ describe('POST /auth/login/password', () => {
       await app.close()
     }
   })
+
+  it('强制改密留下 password.changed 审计，快照标明是强制改密，不含口令', async () => {
+    const started = new Date()
+    const user = await temporaryUser({ mustChangePassword: true })
+    const step = await loginForStep(user)
+    const changed = await submitPassword(step.stepToken, NEXT_PASSWORD)
+    expect(changed.status).toBe(200)
+
+    const audits = await ctx.app!.get(PrismaService).auditRecord.findMany({
+      where: { actorLogin: user.loginName, occurredAt: { gte: started } },
+    })
+    // 登录时因口令必须更换而结束全部会话的 session.ended-all 是既有行为，这里只断言改密这一条。
+    const changedRows = audits.filter((row) => row.eventType === 'password.changed')
+    expect(changedRows).toHaveLength(1)
+    const recorded = changedRows[0]!
+    expect(recorded).toMatchObject({
+      success: true,
+      actorLogin: user.loginName,
+      targetLogin: user.loginName,
+      afterSnapshot: { passwordChanged: true, forced: true },
+    })
+    const snapshot = JSON.stringify(recorded)
+    expect(snapshot).not.toContain(NEXT_PASSWORD)
+    expect(snapshot).not.toContain(user.password)
+    expect(snapshot).not.toContain('passwordHash')
+  })
+
+  it('强制改密的审计写不进去时新口令不生效，同一张改密凭证没有被作废', async () => {
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser({ mustChangePassword: true }, app)
+      const db = app.get(PrismaService)
+      const login = async (password: string): Promise<Response> =>
+        fetch(`${baseUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ loginName: user.loginName, password, portal: 'business' }),
+        })
+      const first = await login(user.password)
+      expect(first.status).toBe(200)
+      const step = (await first.json()) as { stepToken?: string; step?: string }
+      expect(step.step).toBe('changePassword')
+      const before = await db.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { passwordHash: true, mustChangePassword: true },
+      })
+      const started = new Date()
+
+      audit.arm(1)
+      const changed = await fetch(`${baseUrl}/auth/login/password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, password: NEXT_PASSWORD }),
+      })
+      expect(changed.status).not.toBe(200)
+
+      const stored = await db.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { passwordHash: true, mustChangePassword: true },
+      })
+      expect(stored.passwordHash).toBe(before.passwordHash)
+      expect(stored.mustChangePassword).toBe(true)
+      const audits = await db.auditRecord.findMany({
+        where: { actorLogin: user.loginName, occurredAt: { gte: started } },
+      })
+      expect(audits.some((row) => row.eventType === 'password.changed')).toBe(false)
+
+      // 新口令没有生效：拿它登录仍然是 401。
+      const withNew = await login(NEXT_PASSWORD)
+      expect(withNew.status).toBe(401)
+
+      // 同一张改密凭证没有被作废：审计恢复后照常能改。
+      const retried = await fetch(`${baseUrl}/auth/login/password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ stepToken: step.stepToken, password: NEXT_PASSWORD }),
+      })
+      expect(retried.status).toBe(200)
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('近 5 次口令不可复用（接口层）', () => {
+  const PASSWORDS = Array.from({ length: 6 }, (_, index) => `Rot-${index}-Passw0rd!`)
+
+  it('自愿改密：连续改 5 次后回到第 1 个被拒；改到第 6 个后第 1 个重新可用', async () => {
+    const user = await temporaryUser({ mustChangePassword: false })
+    let current = user.password
+    const change = async (next: string): Promise<Response> => {
+      const session = await businessSession({ loginName: user.loginName, password: current })
+      return fetch(`${ctx.baseUrl}/auth/password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${session.accessToken}` },
+        body: JSON.stringify({ currentPassword: current, password: next }),
+      })
+    }
+
+    for (const next of PASSWORDS.slice(0, 5)) {
+      expect((await change(next)).status).toBe(200)
+      current = next
+    }
+    expect((await change(PASSWORDS[0]!)).status).toBe(400)
+    expect((await businessSession({ loginName: user.loginName, password: current })).accessToken.length).toBeGreaterThan(0)
+
+    expect((await change(PASSWORDS[5]!)).status).toBe(200)
+    current = PASSWORDS[5]!
+    expect((await change(PASSWORDS[0]!)).status).toBe(200)
+  }, 60_000)
+
+  it('强制改密路径同样：近 5 次相同被拒，不同通过', async () => {
+    const user = await temporaryUser({ mustChangePassword: true })
+    const db = ctx.app!.get(PrismaService)
+    let current = user.password
+    const change = async (next: string): Promise<Response> => {
+      await db.user.update({ where: { id: user.id }, data: { mustChangePassword: true } })
+      const step = await loginForStep({ loginName: user.loginName, password: current })
+      return submitPassword(step.stepToken, next)
+    }
+
+    for (const next of PASSWORDS.slice(0, 5)) {
+      expect((await change(next)).status).toBe(200)
+      current = next
+    }
+    expect((await change(PASSWORDS[0]!)).status).toBe(401)
+    expect((await change(PASSWORDS[5]!)).status).toBe(200)
+    current = PASSWORDS[5]!
+    expect((await change(PASSWORDS[0]!)).status).toBe(200)
+  }, 60_000)
 })
 
 describe('已绑定且口令必须更换', () => {

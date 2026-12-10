@@ -1,7 +1,8 @@
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common'
+import { ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import type { CreateOrganizationDto, OrganizationList, OrganizationNode, RenameOrganizationDto } from '@ne/contracts'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
+import { writeAuthzDenied, type DenialSnapshot } from '../auth/denial-audit.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 
 export interface OrganizationActor {
@@ -12,6 +13,8 @@ export interface OrganizationActor {
 
 @Injectable()
 export class OrganizationService {
+  private readonly logger = new Logger(OrganizationService.name)
+
   constructor(
     private readonly db: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -23,7 +26,7 @@ export class OrganizationService {
    * 停用与重新启用之后回读整棵树时已经查过 `org:manage`，不再重复判定。
    */
   async list(actor?: OrganizationActor): Promise<OrganizationList> {
-    if (actor) this.requireRead(actor)
+    if (actor) await this.requireRead(actor)
     const rows = await this.db.organization.findMany({
       select: orgSelect,
       orderBy: { createdAt: 'asc' },
@@ -37,7 +40,7 @@ export class OrganizationService {
    * 变更与审计同一事务。
    */
   async disable(actor: OrganizationActor, id: string): Promise<OrganizationList> {
-    this.requireManage(actor)
+    await this.requireManage(actor)
     const rows = await this.db.organization.findMany({ select: orgSelect })
     const named = rows.find((row) => row.id === id)
     if (!named) throw new NotFoundException('组织不存在')
@@ -83,7 +86,7 @@ export class OrganizationService {
    * 走到自身停用的节点就停。变更与审计同一事务。
    */
   async enable(actor: OrganizationActor, id: string): Promise<OrganizationList> {
-    this.requireManage(actor)
+    await this.requireManage(actor)
     const rows = await this.db.organization.findMany({ select: orgSelect })
     const named = rows.find((row) => row.id === id)
     if (!named) throw new NotFoundException('组织不存在')
@@ -122,7 +125,7 @@ export class OrganizationService {
 
   /** 建立和改名凭当前管理会话。变更与审计同一事务。 */
   async create(actor: OrganizationActor, dto: CreateOrganizationDto): Promise<OrganizationNode> {
-    this.requireManage(actor)
+    await this.requireManage(actor)
     const parent = await this.db.organization.findUnique({
       where: { id: dto.parentId },
       select: { id: true, enabled: true },
@@ -158,7 +161,7 @@ export class OrganizationService {
   }
 
   async rename(actor: OrganizationActor, id: string, dto: RenameOrganizationDto): Promise<OrganizationNode> {
-    this.requireManage(actor)
+    await this.requireManage(actor)
     const current = await this.db.organization.findUnique({
       where: { id },
       select: orgSelect,
@@ -196,14 +199,22 @@ export class OrganizationService {
     return toNode(renamed)
   }
 
-  private requireManage(actor: OrganizationActor): void {
-    if (!actor.permissions.includes('org:manage')) throw new ForbiddenException('没有这个权限')
+  private async requireManage(actor: OrganizationActor): Promise<void> {
+    if (actor.permissions.includes('org:manage')) return
+    await this.noteDenied(actor, { reason: 'permission', permission: 'org:manage' })
+    throw new ForbiddenException('没有这个权限')
   }
 
   /** 没有权限点的 403 不带 STEP_UP_REQUIRED，形态与 OrganizationManageGuard 一致。 */
-  private requireRead(actor: OrganizationActor): void {
+  private async requireRead(actor: OrganizationActor): Promise<void> {
     if (actor.permissions.includes('org:manage') || actor.permissions.includes('org:read')) return
+    await this.noteDenied(actor, { reason: 'permission', anyOf: ['org:manage', 'org:read'] })
     throw new ForbiddenException('没有这个权限')
+  }
+
+  /** 越权拒绝的尽力追加（规格 §20）。写不进去只记服务日志，不改变这次拒绝。 */
+  private async noteDenied(actor: OrganizationActor, snapshot: DenialSnapshot): Promise<void> {
+    await writeAuthzDenied(this.db, this.auditFailure, this.clock, this.logger, actor, snapshot)
   }
 }
 

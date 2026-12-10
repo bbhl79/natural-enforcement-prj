@@ -211,32 +211,40 @@ export class TaskforceService {
     membershipId: string,
   ): Promise<{ id: string; removed: true }> {
     const now = new Date(this.clock.now())
-    await this.db.$transaction(async (tx) => {
-      if (this.auditFailure.failNext()) throw new Error('审计写入失败')
-      const membership = await tx.taskforceMembership.findFirst({
-        where: { id: membershipId, taskforceId: id },
-        include: { user: { select: { loginName: true, displayName: true } } },
+    try {
+      await this.db.$transaction(async (tx) => {
+        if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+        const membership = await tx.taskforceMembership.findFirst({
+          where: { id: membershipId, taskforceId: id },
+          include: { user: { select: { loginName: true, displayName: true } } },
+        })
+        if (!membership) throw new NotFoundException('成员不存在')
+        const held = await effectiveEnter(tx, membership.userId)
+        await tx.taskforceGrant.deleteMany({ where: { membershipId } })
+        // 已有点位和证据保留专班关联。外键是 RESTRICT，有关联时这次删除失败，不清空关联。
+        await tx.taskforceMembership.delete({ where: { id: membershipId } })
+        await endSessionsLosingEnter(tx, membership.userId, held, now)
+        await tx.auditRecord.create({
+          data: {
+            occurredAt: now,
+            eventType: 'taskforce.member-removed',
+            success: true,
+            actorLogin: actor.loginName,
+            actorDisplay: actor.displayName,
+            targetLogin: membership.user.loginName,
+            targetDisplay: membership.user.displayName,
+            beforeSnapshot: { taskforceId: id, membershipId },
+            afterSnapshot: { removed: true },
+          },
+        })
       })
-      if (!membership) throw new NotFoundException('成员不存在')
-      const held = await effectiveEnter(tx, membership.userId)
-      await tx.taskforceGrant.deleteMany({ where: { membershipId } })
-      // 已有点位和证据保留专班关联。外键是 RESTRICT，有关联时这次删除失败，不清空关联。
-      await tx.taskforceMembership.delete({ where: { id: membershipId } })
-      await endSessionsLosingEnter(tx, membership.userId, held, now)
-      await tx.auditRecord.create({
-        data: {
-          occurredAt: now,
-          eventType: 'taskforce.member-removed',
-          success: true,
-          actorLogin: actor.loginName,
-          actorDisplay: actor.displayName,
-          targetLogin: membership.user.loginName,
-          targetDisplay: membership.user.displayName,
-          beforeSnapshot: { taskforceId: id, membershipId },
-          afterSnapshot: { removed: true },
-        },
-      })
-    })
+    } catch (error) {
+      // 外键 RESTRICT 挡下的删除是 409：整笔回滚，成员关系、授予和关联都还在。
+      if (isForeignKeyViolation(error)) {
+        throw new ConflictException('这个成员还有点位或证据记录挂着，不能移除')
+      }
+      throw error
+    }
     return { id: membershipId, removed: true }
   }
 
@@ -445,6 +453,19 @@ function snapshot(taskforce: Taskforce) {
       roles: member.roles.map((role) => role.code),
     })),
   }
+}
+
+/** 外键约束失败：Prisma 的 P2003，或驱动适配器带回来的原始码 23503。 */
+function isForeignKeyViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const candidate = err as {
+    code?: unknown
+    meta?: { driverAdapterError?: { cause?: { originalCode?: string } } }
+  }
+  return (
+    candidate.code === 'P2003' ||
+    candidate.meta?.driverAdapterError?.cause?.originalCode === '23503'
+  )
 }
 
 function stepUpClosed(): ForbiddenException {

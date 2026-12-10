@@ -1,6 +1,12 @@
 // 一次允许（规格 §14）。同一条有效归属上的同一个角色要同时盖住权限点、安全标记和数据范围。
 import { describe, expect, it } from 'vitest'
-import { decidePointAllowance, type AllowanceAffiliation, type AllowanceTarget } from './allowance.js'
+import {
+  decideJointAllowance,
+  decidePointAllowance,
+  type AllowanceAffiliation,
+  type AllowanceRole,
+  type AllowanceTarget,
+} from './allowance.js'
 
 const ROOT = 'org-root'
 const CHILD = 'org-child'
@@ -199,3 +205,99 @@ describe('一次允许',
     })
   },
 )
+
+describe('同一个角色同时满足多项要求', () => {
+  const create = { permission: 'evidence:create' as const, target: target() }
+  const read = { permission: 'point:read' as const, target: target({ orgId: OTHER, createdBy: 'someone-else' }) }
+
+  function role(
+    id: string,
+    permissions: AllowanceRole['permissions'],
+    clearance: AllowanceRole['clearance'] = 'controlled',
+    categories: AllowanceRole['categories'] = [],
+  ): AllowanceRole {
+    return { id, enabled: true, permissions, clearance, categories }
+  }
+
+  it('同一条归属上的同一个角色持有两个权限点，并盖住各自的目标时允许', () => {
+    const whole = affiliation({
+      roles: [role('role-both', ['evidence:create', 'point:read'])],
+    })
+    expect(decideJointAllowance([whole], [create, read], USER)).toEqual({ allowed: true })
+  })
+
+  it('两个角色各持一半时拒绝，理由是没有权限点', () => {
+    const split = affiliation({
+      roles: [role('role-create', ['evidence:create']), role('role-read', ['point:read'])],
+    })
+    expect(decideJointAllowance([split], [create, read], USER)).toEqual({
+      allowed: false,
+      reason: 'permission',
+      failed: -1,
+    })
+  })
+
+  it('两条归属各有一个角色满足一半时同样拒绝', () => {
+    const creator = affiliation({ id: 'aff-create', roles: [role('role-create', ['evidence:create'])] })
+    const reader = affiliation({ id: 'aff-read', roles: [role('role-read', ['point:read'])] })
+    expect(decideJointAllowance([creator, reader], [create, read], USER)).toEqual({
+      allowed: false,
+      reason: 'permission',
+      failed: -1,
+    })
+  })
+
+  it('同一个角色持有两个权限点但读不到目标点位时，报这一项的范围不符', () => {
+    const local = affiliation({
+      dataScope: 'org',
+      organizationId: ROOT,
+      roles: [role('role-both', ['evidence:create', 'point:read'])],
+    })
+    expect(decideJointAllowance([local], [create, read], USER)).toEqual({
+      allowed: false,
+      reason: 'scope',
+      failed: 1,
+    })
+  })
+
+  it('同一个角色持有两个权限点但许可盖不住目标标记时，报这一项的标记不符', () => {
+    const narrow = affiliation({
+      roles: [role('role-both', ['evidence:create', 'point:read'], 'routine')],
+    })
+    const marked = { permission: 'point:read' as const, target: target({ mark: { clearance: 'restricted', categories: [] } }) }
+    expect(decideJointAllowance([narrow], [create, marked], USER)).toEqual({
+      allowed: false,
+      reason: 'mark',
+      failed: 1,
+    })
+  })
+
+  it('一个角色卡在权限点、另一个角色走得远时，取走得远的那一条', () => {
+    const mixed = affiliation({
+      roles: [role('role-create', ['evidence:create']), role('role-both', ['evidence:create', 'point:read'], 'routine')],
+    })
+    const marked = { permission: 'point:read' as const, target: target({ mark: { clearance: 'restricted', categories: [] } }) }
+    expect(decideJointAllowance([mixed], [create, marked], USER)).toEqual({
+      allowed: false,
+      reason: 'mark',
+      failed: 1,
+    })
+  })
+
+  it('停用的归属和停用的角色不参加判定', () => {
+    const paused = affiliation({ enabled: false, roles: [role('role-both', ['evidence:create', 'point:read'])] })
+    expect(decideJointAllowance([paused], [create, read], USER)).toEqual({
+      allowed: false,
+      reason: 'permission',
+      failed: -1,
+    })
+    const disabledRole = affiliation({
+      roles: [{ ...role('role-both', ['evidence:create', 'point:read']), enabled: false }],
+    })
+    expect(decideJointAllowance([disabledRole], [create, read], USER)).toEqual({
+      allowed: false,
+      reason: 'permission',
+      failed: -1,
+    })
+  })
+})

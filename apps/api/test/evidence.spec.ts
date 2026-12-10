@@ -165,15 +165,30 @@ function sha256(bytes: Uint8Array): string {
 
 const TEMP_PASSWORD = 'Temp-Passw0rd!'
 
+interface RoleSpec {
+  readonly permissions: readonly string[]
+  readonly clearance?: 'routine' | 'restricted' | 'controlled'
+  readonly categories?: readonly string[]
+}
+
 async function caller(spec: {
   dataScope?: 'all' | 'subtree' | 'org' | 'self'
   organizationId?: string
   permissions?: readonly string[]
+  /** 同一条归属上的多个角色。各持一半权限点的组合用来验证「同一个角色」。 */
+  roles?: readonly RoleSpec[]
 }): Promise<{ id: string; loginName: string; scopeId: string; orgId: string; token: string }> {
   const db = ctx.app!.get(PrismaService)
   const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
   if (!root) throw new Error('根组织不存在')
   const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const roles: readonly RoleSpec[] = spec.roles ?? [
+    {
+      permissions: spec.permissions ?? ['business:enter', 'evidence:create', 'evidence:read'],
+      clearance: 'routine',
+      categories: [],
+    },
+  ]
   const user = await db.user.create({
     data: {
       loginName,
@@ -186,23 +201,21 @@ async function caller(spec: {
           organizationId: spec.organizationId ?? root.id,
           dataScope: spec.dataScope ?? 'all',
           grants: {
-            create: {
+            create: roles.map((role, index) => ({
               role: {
                 create: {
-                  code: `t164-${loginName}`,
-                  displayName: `临时${loginName}`,
+                  code: `t164-${loginName}-${index}`,
+                  displayName: `临时${loginName}-${index}`,
                   preset: false,
-                  clearance: 'routine',
-                  categories: [],
+                  clearance: role.clearance ?? 'routine',
+                  categories: [...(role.categories ?? [])],
                   enabled: true,
                   permissions: {
-                    create: (spec.permissions ?? ['business:enter', 'evidence:create', 'evidence:read']).map(
-                      (permissionId) => ({ permissionId }),
-                    ),
+                    create: role.permissions.map((permissionId) => ({ permissionId })),
                   },
                 },
               },
-            },
+            })),
           },
         },
       },
@@ -540,6 +553,127 @@ describe('把证据挂到另一组织的点位', () => {
       body: new Uint8Array([5]),
     })
     expect(forbidden.status).toBe(403)
+  })
+})
+
+describe('跨权限点必须落在同一个角色上（规格 §15、验收 43）', () => {
+  async function attach(
+    user: { token: string; scopeId: string; orgId: string },
+    pointId: number,
+    name: string,
+  ): Promise<Response> {
+    return fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(name),
+        [POINT_ID_HEADER]: String(pointId),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': user.scopeId,
+        'x-org-id': user.orgId,
+        authorization: `Bearer ${user.token}`,
+      },
+      body: new Uint8Array([1, 2]),
+    })
+  }
+
+  it('挂接：同一条归属上两个角色各持一半时拒绝，同一个角色同时满足时放行', async () => {
+    const owner = await caller({ permissions: ['business:enter', 'point:create', 'point:read'] })
+    const point = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        name: `${PREFIX}joint`,
+        lat: 23.21,
+        lng: 113.34,
+        scopeKind: 'orgAffiliation',
+        scopeId: owner.scopeId,
+        orgId: owner.orgId,
+      }),
+    })
+    expect(point.status).toBe(201)
+    const { id: pointId } = (await point.json()) as { id: number }
+    const db = ctx.app!.get(PrismaService)
+
+    const split = await caller({
+      roles: [
+        { permissions: ['business:enter', 'evidence:create'] },
+        { permissions: ['business:enter', 'point:read'] },
+      ],
+    })
+    const rejected = await attach(split, pointId, `${PREFIX}split.bin`)
+    expect(rejected.status).toBe(403)
+    expect(await db.evidenceRecord.count({ where: { originalName: `${PREFIX}split.bin` } })).toBe(0)
+
+    const whole = await caller({ permissions: ['business:enter', 'evidence:create', 'point:read'] })
+    const accepted = await attach(whole, pointId, `${PREFIX}whole.bin`)
+    expect(accepted.status).toBe(201)
+    const record = await parseRecord(accepted)
+    expect(record.pointId).toBe(pointId)
+  })
+
+  it('非常规标记：创建的那个角色必须自己持有 mark:assign，两个角色各持一半时拒绝', async () => {
+    const split = await caller({
+      roles: [
+        { permissions: ['business:enter', 'point:create', 'evidence:create'], clearance: 'controlled' },
+        { permissions: ['business:enter', 'mark:assign'], clearance: 'controlled' },
+      ],
+    })
+    const marked = { clearance: 'restricted', categories: [] }
+    const point = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${split.token}` },
+      body: JSON.stringify({
+        name: `${PREFIX}split-mark`,
+        lat: 23.22,
+        lng: 113.35,
+        scopeKind: 'orgAffiliation',
+        scopeId: split.scopeId,
+        orgId: split.orgId,
+        mark: marked,
+      }),
+    })
+    expect(point.status).toBe(403)
+    const db = ctx.app!.get(PrismaService)
+    expect(await db.enforcementPoint.count({ where: { name: `${PREFIX}split-mark` } })).toBe(0)
+
+    const evidence = await fetch(`${ctx.baseUrl}${EVIDENCE_ROUTES.base}`, {
+      method: 'POST',
+      headers: {
+        'content-type': EVIDENCE_CONTENT_TYPE,
+        [ORIGINAL_NAME_HEADER]: encodeOriginalName(`${PREFIX}split-mark.bin`),
+        'x-scope-kind': 'orgAffiliation',
+        'x-scope-id': split.scopeId,
+        'x-org-id': split.orgId,
+        'x-mark': JSON.stringify(marked),
+        authorization: `Bearer ${split.token}`,
+      },
+      body: new Uint8Array([1, 2]),
+    })
+    expect(evidence.status).toBe(403)
+    expect(await db.evidenceRecord.count({ where: { originalName: `${PREFIX}split-mark.bin` } })).toBe(0)
+
+    const whole = await caller({
+      roles: [{ permissions: ['business:enter', 'point:create', 'evidence:create', 'mark:assign'], clearance: 'controlled' }],
+    })
+    const accepted = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${whole.token}` },
+      body: JSON.stringify({
+        name: `${PREFIX}whole-mark`,
+        lat: 23.23,
+        lng: 113.36,
+        scopeKind: 'orgAffiliation',
+        scopeId: whole.scopeId,
+        orgId: whole.orgId,
+        mark: marked,
+      }),
+    })
+    expect(accepted.status).toBe(201)
+    const { id } = (await accepted.json()) as { id: number }
+    const rows = await db.$queryRaw<{ clearance: string; categories: string[] }[]>`
+      SELECT clearance, categories FROM "EnforcementPoint" WHERE id = ${id}`
+    expect(rows[0]).toMatchObject({ clearance: 'restricted', categories: [] })
   })
 })
 

@@ -14,6 +14,7 @@ import { Redis } from 'ioredis'
 import { redisUrl } from '../queue/evidence-queue.constants.js'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
+import { lockPresetHolders } from '../auth/preset-holder-lock.js'
 import { SessionService } from '../auth/session.service.js'
 import { rejectLoginName } from '../identity/login-name.js'
 import { createPasswordHasher } from '../identity/password-hasher.js'
@@ -263,6 +264,7 @@ export class AdminUserService {
     const now = new Date(this.clock.now())
     const generation = await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await lockPresetHolders(tx)
       const target = await tx.user.findUnique({
         where: { id: userId },
         select: { id: true, loginName: true, displayName: true, enabled: true },
@@ -351,7 +353,13 @@ export class AdminUserService {
     const session = await this.sessions.openAdmin(authorization)
     await this.sessions.touchActivity(authorization)
     const allowed = session.permissions.includes('user:manage') || session.permissions.includes('user:read')
-    if (!allowed) throw new ForbiddenException('没有这个权限')
+    if (!allowed) {
+      await this.sessions.noteAuthzDenied(authorization, {
+        reason: 'permission',
+        anyOf: ['user:manage', 'user:read'],
+      })
+      throw new ForbiddenException('没有这个权限')
+    }
   }
 
   private async requireManage(
@@ -359,7 +367,10 @@ export class AdminUserService {
   ): Promise<{ id: string; loginName: string; displayName: string }> {
     const session = await this.sessions.openAdmin(authorization)
     await this.sessions.touchActivity(authorization)
-    if (!session.permissions.includes('user:manage')) throw new ForbiddenException('没有这个权限')
+    if (!session.permissions.includes('user:manage')) {
+      await this.sessions.noteAuthzDenied(authorization, { reason: 'permission', permission: 'user:manage' })
+      throw new ForbiddenException('没有这个权限')
+    }
     const actor = await this.db.user.findUniqueOrThrow({
       where: { id: session.userId },
       select: { id: true, loginName: true, displayName: true },

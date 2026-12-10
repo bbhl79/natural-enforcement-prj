@@ -103,7 +103,10 @@ export class AuditQueryService {
   }> {
     const opened = await this.sessions.openAdmin(authorization)
     await this.sessions.touchActivity(authorization)
-    if (!opened.permissions.includes(permission)) throw new ForbiddenException('没有这个权限')
+    if (!opened.permissions.includes(permission)) {
+      await this.sessions.noteAuthzDenied(authorization, { reason: 'permission', permission })
+      throw new ForbiddenException('没有这个权限')
+    }
     const user = await this.db.user.findUniqueOrThrow({
       where: { id: opened.userId },
       select: { loginName: true, displayName: true },

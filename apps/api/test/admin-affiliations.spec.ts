@@ -720,6 +720,61 @@ describe('不能改自己的三员授予', () => {
       await app.close()
     }
   })
+
+  it('解除自己带三员授予的归属被拒绝，即使还有另一名启用持有者；不带三员授予的自己的归属照旧可以解除', async () => {
+    const issuedAt = 1_700_400_650_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const holder = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const other = await temporaryAdmin(app, issuedAt, 'secadmin')
+      const session = await adminLogin(app, baseUrl, holder, issuedAt)
+      expect(session.status).toBe(200)
+      const before = await grantsOf(app, holder.id)
+
+      const selfRemove = await sendJson(
+        baseUrl,
+        'DELETE',
+        `/api/admin/affiliations/${await rootAffiliationId(app, holder.id)}`,
+        session.accessToken,
+        null,
+      )
+      expect(selfRemove.status).toBe(403)
+      expect(((await selfRemove.json()) as { code?: string }).code).not.toBe('STEP_UP_REQUIRED')
+      expect(await grantsOf(app, holder.id)).toEqual(before)
+
+      // 另一名持有者的归属不受影响，仍可以解除。
+      const otherRemove = await sendJson(
+        baseUrl,
+        'DELETE',
+        `/api/admin/affiliations/${await rootAffiliationId(app, other.id)}`,
+        session.accessToken,
+        null,
+      )
+      expect(otherRemove.status).toBe(200)
+      expect(await grantsOf(app, other.id)).toEqual([])
+
+      // 只带自定义角色的操作者解除自己的归属，不在「不能对自己做」之列。
+      const manager = await temporaryManager(app.get(PrismaService), issuedAt, ['grant:manage'])
+      const managerSession = await adminLogin(app, baseUrl, manager, issuedAt)
+      expect(managerSession.status).toBe(200)
+      const managerRemove = await sendJson(
+        baseUrl,
+        'DELETE',
+        `/api/admin/affiliations/${await rootAffiliationId(app, manager.id)}`,
+        managerSession.accessToken,
+        null,
+      )
+      expect(managerRemove.status).toBe(200)
+      expect(await grantsOf(app, manager.id)).toEqual([])
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
 })
 
 describe('三员至少留一名启用用户', () => {
@@ -865,6 +920,147 @@ describe('三员至少留一名启用用户', () => {
       await app.close()
     }
   }, 120_000)
+})
+
+describe('至少留一名启用用户的检查与写入是原子的', () => {
+  // 自己的临时库：每个三员角色只有一名种子持有者，加一名临时持有者正好「恰好两名」。
+  // 两个请求各拆一名，谁先拿到锁谁被拆掉；这个库用完即删，不影响共享开发库。
+  const temp: { url?: string; drop?: () => Promise<void> } = {}
+
+  beforeAll(async () => {
+    const created = await createSeededTempDatabase()
+    temp.url = created.url
+    temp.drop = created.drop
+  }, 180_000)
+
+  afterAll(async () => {
+    await temp.drop?.()
+  }, 60_000)
+
+  /** 两名启用持有者：种子用户加一名临时用户。操作者只持有自定义角色，不占名额。 */
+  async function twoHolders(
+    app: INestApplication,
+    baseUrl: string,
+    issuedAt: number,
+    code: PresetAdminRoleCode,
+  ): Promise<{
+    db: PrismaService
+    session: { accessToken: string; sessionId: string }
+    seed: { id: string; loginName: string }
+    other: PlainUser
+  }> {
+    const db = app.get(PrismaService)
+    const caller = await temporaryManager(db, issuedAt, ['grant:manage', 'user:manage'])
+    const session = await adminLogin(app, baseUrl, caller, issuedAt)
+    expect(session.status).toBe(200)
+    await openWindow(app, session.sessionId, issuedAt)
+    const seed = await seedAdminUser(db, code)
+    const other = await temporaryPlain(app, FIELD_PASSWORD)
+    await grantPresetRole(app, other.id, code)
+    expect(await enabledHolders(db, code)).toBe(2)
+    return { db, session, seed, other }
+  }
+
+  /** 把写这一步拖慢半秒，让两个事务的计数一定都发生在对方提交之前。 */
+  async function slowWrites(db: PrismaService): Promise<void> {
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION ne_test_slow_write() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(0.5);
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+      END;
+      $$`)
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER ne_test_slow_grant_delete BEFORE DELETE ON "RoleGrant" FOR EACH ROW EXECUTE FUNCTION ne_test_slow_write()',
+    )
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER ne_test_slow_user_update BEFORE UPDATE ON "User" FOR EACH ROW EXECUTE FUNCTION ne_test_slow_write()',
+    )
+  }
+
+  async function normalWrites(db: PrismaService): Promise<void> {
+    await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS ne_test_slow_grant_delete ON "RoleGrant"')
+    await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS ne_test_slow_user_update ON "User"')
+    await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS ne_test_slow_write()')
+  }
+
+  for (const [label, code, first] of [
+    ['解除授予对解除授予', 'sysadmin', 'revoke'],
+    ['停用用户对解除授予', 'secadmin', 'disable'],
+    ['解除归属对解除授予', 'auditadmin', 'remove'],
+  ] as const) {
+    it(`${label}：同时拆最后两名持有者，只成功一个，另一个 409`, async () => {
+      const issuedAt = 1_700_400_800_000
+      const clock = new MutableClock()
+      clock.set({ epochMs: issuedAt })
+      if (!temp.url) throw new Error('临时库没有建好')
+      const app = await withDatabaseUrl(temp.url, () => createApp({ logger: false, clock }))
+      try {
+        await app.listen(0)
+        const baseUrl = await app.getUrl()
+        const { db, session, seed, other } = await twoHolders(app, baseUrl, issuedAt, code)
+        const seedAffiliation = await rootAffiliationId(app, seed.id)
+        const otherAffiliation = await rootAffiliationId(app, other.id)
+        const requests: (() => Promise<Response>)[] =
+          first === 'disable'
+            ? [
+                () => postJson(baseUrl, `/api/admin/users/${other.id}/disable`, session.accessToken, null),
+                () =>
+                  sendJson(
+                    baseUrl,
+                    'DELETE',
+                    `/api/admin/affiliations/${seedAffiliation}/grants/${code}`,
+                    session.accessToken,
+                    null,
+                  ),
+              ]
+            : first === 'remove'
+              ? [
+                  () =>
+                    sendJson(baseUrl, 'DELETE', `/api/admin/affiliations/${otherAffiliation}`, session.accessToken, null),
+                  () =>
+                    sendJson(
+                      baseUrl,
+                      'DELETE',
+                      `/api/admin/affiliations/${seedAffiliation}/grants/${code}`,
+                      session.accessToken,
+                      null,
+                    ),
+                ]
+              : [
+                  () =>
+                    sendJson(
+                      baseUrl,
+                      'DELETE',
+                      `/api/admin/affiliations/${otherAffiliation}/grants/${code}`,
+                      session.accessToken,
+                      null,
+                    ),
+                  () =>
+                    sendJson(
+                      baseUrl,
+                      'DELETE',
+                      `/api/admin/affiliations/${seedAffiliation}/grants/${code}`,
+                      session.accessToken,
+                      null,
+                    ),
+                ]
+        await slowWrites(db)
+        try {
+          const responses = await Promise.all(requests.map((send) => send()))
+          expect(responses.map((response) => response.status).sort()).toEqual([200, 409])
+        } finally {
+          await normalWrites(db)
+        }
+        expect(await enabledHolders(db, code)).toBe(1)
+      } finally {
+        clock.set({ epochMs: null })
+        await app.close()
+      }
+    }, 120_000)
+  }
 })
 
 describe('系统管理员不能授角色', () => {
@@ -1171,6 +1367,16 @@ async function grantsOf(
     dataScope: row.dataScope,
     roles: row.grants.map((grant) => grant.role.code).sort(),
   }))
+}
+
+/** 全库仍启用的三员持有者人数，与服务里的计数同一口径。 */
+async function enabledHolders(db: PrismaService, code: PresetAdminRoleCode): Promise<number> {
+  return db.user.count({
+    where: {
+      enabled: true,
+      affiliations: { some: { grants: { some: { role: { code, preset: true } } } } },
+    },
+  })
 }
 
 function postJson(baseUrl: string, path: string, accessToken: string, body: unknown): Promise<Response> {

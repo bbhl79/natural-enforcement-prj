@@ -31,6 +31,12 @@ type CallerSpec = {
   permissions?: readonly string[]
   clearance?: SecurityMark['clearance']
   categories?: readonly SecurityMark['categories'][number][]
+  /** 同一条归属上的多个角色。 */
+  roles?: readonly {
+    permissions: readonly string[]
+    clearance?: SecurityMark['clearance']
+    categories?: readonly SecurityMark['categories'][number][]
+  }[]
 }
 
 type Caller = { id: string; loginName: string; scopeId: string; orgId: string; token: string }
@@ -76,6 +82,13 @@ async function caller(spec: CallerSpec = {}): Promise<Caller> {
     'evidence:read',
     'mark:assign',
   ]
+  const roles = spec.roles ?? [
+    {
+      permissions,
+      clearance: spec.clearance ?? 'controlled',
+      categories: [...(spec.categories ?? ['informant', 'clue', 'parcel'])],
+    },
+  ]
   const user = await db.user.create({
     data: {
       id,
@@ -89,19 +102,19 @@ async function caller(spec: CallerSpec = {}): Promise<Caller> {
           organizationId: spec.organizationId ?? root.id,
           dataScope: spec.dataScope ?? 'all',
           grants: {
-            create: {
+            create: roles.map((role, index) => ({
               role: {
                 create: {
-                  code: `t177-${loginName}`,
-                  displayName: `${PREFIX}${loginName}`,
+                  code: `t177-${loginName}-${index}`,
+                  displayName: `${PREFIX}${loginName}-${index}`,
                   preset: false,
-                  clearance: spec.clearance ?? 'controlled',
-                  categories: [...(spec.categories ?? ['informant', 'clue', 'parcel'])],
+                  clearance: role.clearance ?? 'controlled',
+                  categories: [...(role.categories ?? spec.categories ?? ['informant', 'clue', 'parcel'])],
                   enabled: true,
-                  permissions: { create: permissions.map((permissionId) => ({ permissionId })) },
+                  permissions: { create: role.permissions.map((permissionId) => ({ permissionId })) },
                 },
               },
-            },
+            })),
           },
         },
       },
@@ -256,6 +269,23 @@ describe('改点位标记', () => {
     expect(await pointMark(id)).toEqual(ROUTINE)
   })
 
+  it('改标记：mark:assign 与盖住原标记的许可分在两个角色上时，与记录不存在相同', async () => {
+    const holder = await caller()
+    const created = await createPoint(holder, `${PREFIX}split-assign`, RESTRICTED)
+    const id = created.id!
+    const split = await caller({
+      roles: [
+        { permissions: ['business:enter', 'point:read', 'mark:assign'], clearance: 'routine', categories: [] },
+        { permissions: ['business:enter', 'point:read'], clearance: 'controlled' },
+      ],
+    })
+    const hidden = await assignPoint(split, id, ROUTINE)
+    const missing = await missingShape(split.token, '/enforcement-points/2147483646')
+    expect(hidden.status).toBe(404)
+    expect(await hidden.json()).toEqual(missing)
+    expect(await pointMark(id)).toEqual(RESTRICTED)
+  })
+
   it('被停用组织上的点位不能改标记，重新启用后可以，记录仍可读', async () => {
     const holder = await caller()
     const db = ctx.app!.get(PrismaService)
@@ -393,6 +423,32 @@ describe('新建非常规标记', () => {
     const evidenceAccepted = await createEvidence(holder, `${PREFIX}evidence-accepted.bin`, CONTROLLED)
     expect(evidenceAccepted.status).toBe(201)
     expect(await evidenceMark(evidenceAccepted.id!)).toEqual(CONTROLLED)
+  })
+
+  it('非常规标记要由执行创建的那个角色自己持有 mark:assign：两个角色各持一半时不落库', async () => {
+    const split = await caller({
+      roles: [
+        { permissions: ['business:enter', 'point:create', 'evidence:create'] },
+        { permissions: ['business:enter', 'mark:assign'] },
+      ],
+    })
+    const db = ctx.app!.get(PrismaService)
+    const point = await createPoint(split, `${PREFIX}split-point`, RESTRICTED)
+    expect(point.status).toBe(403)
+    expect(await db.enforcementPoint.count({ where: { name: `${PREFIX}split-point` } })).toBe(0)
+    const evidence = await createEvidence(split, `${PREFIX}split-evidence.bin`, RESTRICTED)
+    expect(evidence.status).toBe(403)
+    expect(await db.evidenceRecord.count({ where: { originalName: `${PREFIX}split-evidence.bin` } })).toBe(0)
+
+    const whole = await caller({
+      roles: [{ permissions: ['business:enter', 'point:create', 'evidence:create', 'mark:assign'] }],
+    })
+    const acceptedPoint = await createPoint(whole, `${PREFIX}whole-point`, RESTRICTED)
+    expect(acceptedPoint.status).toBe(201)
+    expect(await pointMark(acceptedPoint.id!)).toEqual(RESTRICTED)
+    const acceptedEvidence = await createEvidence(whole, `${PREFIX}whole-evidence.bin`, RESTRICTED)
+    expect(acceptedEvidence.status).toBe(201)
+    expect(await evidenceMark(acceptedEvidence.id!)).toEqual(RESTRICTED)
   })
 })
 

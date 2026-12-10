@@ -333,7 +333,8 @@ export class EnforcementPointRepo {
     occurredAt: Date
     actorLogin: string
     actorDisplay: string
-    pointId: number
+    /** 还没查到点位就被拒时为空：快照不写点位 id。 */
+    pointId: number | null
     reason: string
   }): Promise<void> {
     await this.db.auditRecord.create({
@@ -343,7 +344,10 @@ export class EnforcementPointRepo {
         success: false,
         actorLogin: input.actorLogin,
         actorDisplay: input.actorDisplay,
-        afterSnapshot: { reason: input.reason, pointId: input.pointId },
+        afterSnapshot:
+          input.pointId === null
+            ? { reason: input.reason }
+            : { reason: input.reason, pointId: input.pointId },
       },
     })
   }

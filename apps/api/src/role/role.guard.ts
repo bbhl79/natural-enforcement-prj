@@ -21,6 +21,10 @@ export class RoleGuard implements CanActivate {
     const session = await this.sessions.openAdmin(request.headers.authorization)
     await this.sessions.touchActivity(request.headers.authorization)
     if (!session.permissions.includes('role:manage')) {
+      await this.sessions.noteAuthzDenied(request.headers.authorization, {
+        reason: 'permission',
+        permission: 'role:manage',
+      })
       throw new ForbiddenException('没有这个权限')
     }
     const current = await this.sessions.currentUser(request.headers.authorization)

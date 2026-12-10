@@ -28,9 +28,16 @@ export class StepUpGuard implements CanActivate {
     )
     const operation = declared ?? request.stepUpOperation ?? request.params.operation ?? ''
     const permission = stepUpPermission(operation)
-    if (!permission) throw new ForbiddenException('没有这个权限')
+    // 路由没写清单项、清单上没有这个操作：按没有权限点拒绝，同样留痕。
+    if (!permission) {
+      await this.sessions.noteAuthzDenied(request.headers.authorization, { reason: 'permission' })
+      throw new ForbiddenException('没有这个权限')
+    }
     const session = await this.sessions.openAdmin(request.headers.authorization)
-    if (!session.permissions.includes(permission)) throw new ForbiddenException('没有这个权限')
+    if (!session.permissions.includes(permission)) {
+      await this.sessions.noteAuthzDenied(request.headers.authorization, { reason: 'permission', permission })
+      throw new ForbiddenException('没有这个权限')
+    }
     if (!session.stepUpOpen) {
       const denied = new ForbiddenException('免问窗口未开')
       const body = denied.getResponse()

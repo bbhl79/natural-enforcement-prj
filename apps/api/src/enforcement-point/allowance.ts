@@ -38,6 +38,28 @@ export type AllowanceReason = 'permission' | 'scope' | 'mark' | 'disabled-org'
 
 export type AllowanceDecision = { allowed: true } | { allowed: false; reason: AllowanceReason }
 
+/** 一次要同时满足的一项要求：权限点，加上它作用的目标。 */
+export interface AllowanceRequirement {
+  permission: PermissionId
+  target: Omit<AllowanceTarget, 'writable'>
+}
+
+/**
+ * 多项要求的判定。`failed` 是走得最远的那条候选卡在哪一项：
+ * -1 表示没有任何一个角色同时持有全部权限点，n ≥ 0 表示卡在第 n 项的范围、停用组织或标记上。
+ */
+export type JointAllowanceDecision =
+  | { allowed: true }
+  | { allowed: false; reason: AllowanceReason; failed: number }
+
+/** 同一项上走得越远越优先：范围 → 停用组织 → 标记，与单项判定的理由次序一致。 */
+const REASON_RANK: Record<AllowanceReason, number> = {
+  permission: 0,
+  scope: 1,
+  'disabled-org': 2,
+  mark: 3,
+}
+
 const CLEARANCE_RANK: Record<Clearance, number> = {
   routine: 0,
   restricted: 1,
@@ -52,7 +74,68 @@ export function decidePointAllowance(
   userId: string,
   parents?: ReadonlyMap<string, string | null>,
 ): AllowanceDecision {
-  return decideAllowance(affiliations, point, permission, userId, parents)
+  const decision = decideJointAllowance(affiliations, [{ permission, target: point }], userId, parents)
+  return decision.allowed ? decision : { allowed: false, reason: decision.reason }
+}
+
+/**
+ * 一次操作要满足多项要求时的允许（规格 §14、§15）。跨权限点的要求必须落在同一个角色上：
+ * 只有同时持有全部权限点的那个角色才参加判定，它还要逐项盖住各自目标的范围、组织状态和标记。
+ * 两条归属各有一个角色满足一半，或同一条归属上两个角色各持一半，都不成立。
+ */
+export function decideJointAllowance(
+  affiliations: readonly AllowanceAffiliation[],
+  requirements: readonly AllowanceRequirement[],
+  userId: string,
+  parents?: ReadonlyMap<string, string | null>,
+): JointAllowanceDecision {
+  const candidates = affiliations
+    .filter((affiliation) => affiliation.enabled)
+    .flatMap((affiliation) =>
+      affiliation.roles
+        .filter(
+          (role) =>
+            role.enabled && requirements.every((item) => role.permissions.includes(item.permission)),
+        )
+        .map((role) => ({ affiliation, role })),
+    )
+  if (candidates.length === 0) return { allowed: false, reason: 'permission', failed: -1 }
+
+  let furthest: { reason: AllowanceReason; failed: number } | null = null
+  for (const { affiliation, role } of candidates) {
+    const failure = firstFailure(affiliation, role, requirements, userId, parents)
+    if (!failure) return { allowed: true }
+    if (
+      !furthest ||
+      failure.failed > furthest.failed ||
+      (failure.failed === furthest.failed && REASON_RANK[failure.reason] > REASON_RANK[furthest.reason])
+    ) {
+      furthest = failure
+    }
+  }
+  return { allowed: false, reason: furthest!.reason, failed: furthest!.failed }
+}
+
+/** 这个角色按次序逐项检查，卡在哪一项就返回哪一项；全部通过返回 null。 */
+function firstFailure(
+  affiliation: AllowanceAffiliation,
+  role: AllowanceRole,
+  requirements: readonly AllowanceRequirement[],
+  userId: string,
+  parents: ReadonlyMap<string, string | null> | undefined,
+): { reason: AllowanceReason; failed: number } | null {
+  for (let index = 0; index < requirements.length; index += 1) {
+    const item = requirements[index]!
+    const target: AllowanceTarget = { ...item.target, writable: isWritable(item.permission) }
+    if (!coversScope(affiliation, target, userId, parents)) return { reason: 'scope', failed: index }
+    if (target.writable && !target.orgEnabled) return { reason: 'disabled-org', failed: index }
+    if (!coversMark(role, target.mark)) return { reason: 'mark', failed: index }
+  }
+  return null
+}
+
+function isWritable(permission: PermissionId): boolean {
+  return permission !== 'point:read' && permission !== 'evidence:read'
 }
 
 /**
@@ -93,42 +176,6 @@ export function decideMarkAssignment(
   if (!sawScope) return { allowed: false, reason: 'scope' }
   if (sawDisabledOrg) return { allowed: false, reason: 'disabled-org' }
   if (!sawCurrent) return { allowed: false, reason: 'mark' }
-  return { allowed: false, reason: 'mark' }
-}
-
-function decideAllowance(
-  affiliations: readonly AllowanceAffiliation[],
-  point: Omit<AllowanceTarget, 'writable'>,
-  permission: PermissionId,
-  userId: string,
-  parents?: ReadonlyMap<string, string | null>,
-): AllowanceDecision {
-  const target: AllowanceTarget = {
-    ...point,
-    writable: permission !== 'point:read' && permission !== 'evidence:read',
-  }
-  const active = affiliations.filter((affiliation) => affiliation.enabled)
-  const holders = active.flatMap((affiliation) =>
-    affiliation.roles
-      .filter((role) => role.enabled && role.permissions.includes(permission))
-      .map((role) => ({ affiliation, role })),
-  )
-  if (holders.length === 0) return { allowed: false, reason: 'permission' }
-
-  let sawScope = false
-  let sawDisabledOrg = false
-  for (const { affiliation, role } of holders) {
-    if (!coversScope(affiliation, target, userId, parents)) continue
-    sawScope = true
-    if (target.writable && !target.orgEnabled) {
-      sawDisabledOrg = true
-      continue
-    }
-    if (!coversMark(role, target.mark)) continue
-    return { allowed: true }
-  }
-  if (!sawScope) return { allowed: false, reason: 'scope' }
-  if (sawDisabledOrg) return { allowed: false, reason: 'disabled-org' }
   return { allowed: false, reason: 'mark' }
 }
 

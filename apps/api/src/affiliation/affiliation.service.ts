@@ -18,6 +18,7 @@ import {
 } from '@ne/contracts'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
+import { lockPresetHolders } from '../auth/preset-holder-lock.js'
 import { STEP_UP_REQUIRED } from '../auth/step-up.js'
 import { Redis } from 'ioredis'
 import { reevaluateAdminQualification } from '../identity/password-policy.js'
@@ -144,6 +145,7 @@ export class AffiliationService {
     const now = new Date(this.clock.now())
     await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await lockPresetHolders(tx)
       const affiliation = await tx.organizationAffiliation.findUnique({
         where: { id },
         include: {
@@ -153,6 +155,10 @@ export class AffiliationService {
         },
       })
       if (!affiliation) throw new NotFoundException('归属不存在')
+      // 解除归属等于解除这条归属上的全部授予：带三员授予的自己的归属不能解除，形态同 revoke。
+      if (actor.userId === affiliation.userId && affiliation.grants.some((grant) => grant.role.preset)) {
+        throw new ForbiddenException('不能改自己的三员授予')
+      }
       if (affiliation.user.enabled) {
         for (const grant of affiliation.grants) {
           if (!grant.role.preset) continue
@@ -296,6 +302,7 @@ export class AffiliationService {
     const now = new Date(this.clock.now())
     const updated = await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
+      await lockPresetHolders(tx)
       const affiliation = await loadOne(tx, id)
       const grant = affiliation.grants.find((item) => item.role.code === roleCode)
       if (!grant) throw new NotFoundException('授予不存在')

@@ -25,6 +25,7 @@ export class AdminSessionsService {
     const actor = await this.sessions.openAdmin(authorization)
     await this.sessions.touchActivity(authorization)
     if (!LIST_ANY_OF.some((permission) => actor.permissions.includes(permission))) {
+      await this.sessions.noteAuthzDenied(authorization, { reason: 'permission', anyOf: LIST_ANY_OF })
       throw new ForbiddenException('没有这个权限')
     }
     const now = new Date(this.clock.now())

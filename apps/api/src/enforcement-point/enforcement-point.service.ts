@@ -20,10 +20,12 @@ import {
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import {
+  decideJointAllowance,
   decideMarkAssignment,
   decidePointAllowance,
   type AllowanceAffiliation,
   type AllowanceReason,
+  type AllowanceRequirement,
   type AllowanceRole,
   type AllowanceTarget,
 } from './allowance.js'
@@ -52,18 +54,23 @@ export class EnforcementPointService {
     const { affiliations, parents } = await this.access(userId)
     const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
     const org = named ? await this.repo.organizationOf(dto.orgId) : null
-    if (!named || !org) throw new ForbiddenException('不能建立点位')
+    if (!named || !org) {
+      await this.recordHidden(userId, null, 'scope')
+      throw new ForbiddenException('不能建立点位')
+    }
     const target = {
       orgId: org.id,
       createdBy: userId,
       mark,
       orgEnabled: org.enabled,
     }
-    const decision = decidePointAllowance([named], target, 'point:create', userId, parents)
-    if (!decision.allowed) throw new ForbiddenException('不能建立点位')
-    if (!isRoutine(mark)) {
-      const assigned = decidePointAllowance([named], target, 'mark:assign', userId, parents)
-      if (!assigned.allowed) throw new ForbiddenException('不能建立点位')
+    // 非常规标记要同一个角色既建点位又持有 mark:assign；两个角色各持一半不算。
+    const requirements: AllowanceRequirement[] = [{ permission: 'point:create', target }]
+    if (!isRoutine(mark)) requirements.push({ permission: 'mark:assign', target })
+    const decision = decideJointAllowance([named], requirements, userId, parents)
+    if (!decision.allowed) {
+      await this.recordHidden(userId, null, decision.reason)
+      throw new ForbiddenException('不能建立点位')
     }
     try {
       return await this.repo.create(
@@ -88,7 +95,10 @@ export class EnforcementPointService {
   async assignMark(userId: string, id: number, dto: AssignMarkDto): Promise<AssignMarkResult> {
     const { affiliations, parents } = await this.access(userId)
     const named = namedScope(affiliations, dto.scopeKind, dto.scopeId)
-    if (!named || !hasPermission([named], 'mark:assign')) throw new ForbiddenException('没有这个权限')
+    if (!named || !hasPermission([named], 'mark:assign')) {
+      await this.recordHidden(userId, null, named ? 'permission' : 'scope')
+      throw new ForbiddenException('没有这个权限')
+    }
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('执法点位不存在')
     const current = toMark(row.clearance, row.categories)
@@ -101,7 +111,10 @@ export class EnforcementPointService {
       parents,
     )
     if (!decision.allowed) {
-      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      if (decision.reason === 'permission') {
+        await this.recordHidden(userId, null, 'permission')
+        throw new ForbiddenException('没有这个权限')
+      }
       await this.recordHidden(userId, id, decision.reason)
       throw new NotFoundException('执法点位不存在')
     }
@@ -123,7 +136,10 @@ export class EnforcementPointService {
 
   async nearby(userId: string, q: NearbyQueryDto): Promise<NearbyResult> {
     const { affiliations, parents } = await this.access(userId)
-    if (!hasPermission(affiliations, 'point:read')) throw new ForbiddenException('没有这个权限')
+    if (!hasPermission(affiliations, 'point:read')) {
+      await this.recordHidden(userId, null, 'permission')
+      throw new ForbiddenException('没有这个权限')
+    }
     const rows = await this.repo.findNearby({ lat: q.lat, lng: q.lng }, q.radiusM)
     const points: EnforcementPointDto[] = []
     for (const row of rows) {
@@ -141,21 +157,30 @@ export class EnforcementPointService {
 
   async get(userId: string, id: number): Promise<EnforcementPointDto> {
     const { affiliations, parents } = await this.access(userId)
-    if (!hasPermission(affiliations, 'point:read')) throw new ForbiddenException('没有这个权限')
+    if (!hasPermission(affiliations, 'point:read')) {
+      await this.recordHidden(userId, null, 'permission')
+      throw new ForbiddenException('没有这个权限')
+    }
     const row = await this.repo.findById(id)
     if (!row) throw new NotFoundException('执法点位不存在')
     const target = targetOf(row)
     const decision = decidePointAllowance(affiliations, target, 'point:read', userId, parents)
     if (!decision.allowed) {
-      if (decision.reason === 'permission') throw new ForbiddenException('没有这个权限')
+      if (decision.reason === 'permission') {
+        await this.recordHidden(userId, null, 'permission')
+        throw new ForbiddenException('没有这个权限')
+      }
       await this.recordHidden(userId, id, decision.reason)
       throw new NotFoundException('执法点位不存在')
     }
     return toDto(row, target, null)
   }
 
-  /** 对外仍是不存在。审计写失败不改变这次拒绝。 */
-  private async recordHidden(userId: string, pointId: number, reason: AllowanceReason): Promise<void> {
+  /**
+   * 越权拒绝的尽力追加（规格 §20）。范围或标记不通过时对外仍是不存在；
+   * 没有权限点时是 403，此时还没有点位 id。审计写失败不改变这次拒绝。
+   */
+  private async recordHidden(userId: string, pointId: number | null, reason: AllowanceReason): Promise<void> {
     try {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
       const actor = await this.repo.actorOf(userId)

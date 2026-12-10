@@ -34,9 +34,17 @@ export class OrganizationGuard implements CanActivate {
 /** 停用和重新启用先看权限。没有权限点的 403 不带 STEP_UP_REQUIRED。 */
 @Injectable()
 export class OrganizationManageGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  constructor(private readonly sessions: SessionService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<OrganizationRequest>()
-    if (!request.admin?.permissions.includes('org:manage')) throw new ForbiddenException('没有这个权限')
+    if (!request.admin?.permissions.includes('org:manage')) {
+      await this.sessions.noteAuthzDenied(request.headers.authorization, {
+        reason: 'permission',
+        permission: 'org:manage',
+      })
+      throw new ForbiddenException('没有这个权限')
+    }
     return true
   }
 }

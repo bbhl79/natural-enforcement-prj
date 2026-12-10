@@ -29,6 +29,7 @@ import {
   verifyAccessToken,
 } from './access-token.js'
 import { CLOCK, type Clock } from './clock.js'
+import { writeAuthzDenied, type DenialActor, type DenialSnapshot } from './denial-audit.js'
 import { STEP_UP_MS } from './step-up.js'
 
 @Injectable()
@@ -45,9 +46,14 @@ export class SessionService implements OnModuleDestroy {
   /** 自愿改密认的是已建立的会话。两端都接受，不查权限点，也不更新空闲。 */
   async openForPassword(
     authorization: string | undefined,
-  ): Promise<{ id: string; userId: string; loginName: string }> {
+  ): Promise<{ id: string; userId: string; loginName: string; portal: Portal }> {
     const session = await this.openSession(authorization)
-    return { id: session.id, userId: session.userId, loginName: session.user.loginName }
+    return {
+      id: session.id,
+      userId: session.userId,
+      loginName: session.user.loginName,
+      portal: session.portal,
+    }
   }
 
   /** 数满 5 次时只结束这一条。其他会话留到它们自己的寿命。 */
@@ -212,10 +218,23 @@ export class SessionService implements OnModuleDestroy {
     return { scopes }
   }
 
+  /**
+   * 越权拒绝的尽力追加（规格 §20）：没有权限点、端不对而对外 403 的，都留一条 authz.denied。
+   * 写不进去只记服务日志，不改变这次拒绝。
+   */
+  async noteAuthzDenied(authorization: string | undefined, snapshot: DenialSnapshot): Promise<void> {
+    try {
+      const session = await this.openSession(authorization)
+      await writeAuthzDenied(this.db, this.auditFailure, this.clock, this.logger, session.user, snapshot)
+    } catch (error) {
+      this.logger.error(`authz.denied 审计未写入：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /** 点位路由只接受业务会话。活动时间在这里往后拨。 */
   async openBusiness(authorization: string | undefined): Promise<{ userId: string }> {
     const session = await this.openSession(authorization)
-    if (session.portal !== 'business') throw new ForbiddenException('端不符')
+    if (session.portal !== 'business') await this.rejectPortal(session)
     await this.touchActivity(authorization)
     return { userId: session.userId }
   }
@@ -230,7 +249,7 @@ export class SessionService implements OnModuleDestroy {
     stepUpOpen: boolean
   }> {
     const session = await this.openSession(authorization)
-    if (session.portal !== 'admin') throw new ForbiddenException('端不符')
+    if (session.portal !== 'admin') await this.rejectPortal(session)
     const permissions = await this.portalPermissions(session.userId, 'admin')
     return {
       id: session.id,
@@ -248,7 +267,7 @@ export class SessionService implements OnModuleDestroy {
    */
   async openStepUp(authorization: string | undefined): Promise<{ stepUpExpiresAt: string }> {
     const session = await this.openSession(authorization)
-    if (session.portal !== 'admin') throw new ForbiddenException('端不符')
+    if (session.portal !== 'admin') await this.rejectPortal(session)
     const now = this.clock.now()
     const expiresAt = new Date(now + STEP_UP_MS)
     await this.db.$transaction(async (tx) => {
@@ -380,13 +399,22 @@ export class SessionService implements OnModuleDestroy {
     refreshCookie: string | undefined,
   ): Promise<{ clearRefresh: boolean }> {
     const session = await this.openSession(authorization)
-    if (session.portal !== body.portal) throw new ForbiddenException('端不符')
+    if (session.portal !== body.portal) await this.rejectPortal(session)
     const now = new Date(this.clock.now())
     await this.db.session.update({ where: { id: session.id }, data: { revokedAt: now } })
     await bestEffortAudit(this.db, this.auditFailure, this.logger, session.id, 'session.ended', true, now)
     const cookieMatches =
       refreshCookie !== undefined && sha256(refreshCookie) === session.refreshHash && session.portal === body.portal
     return { clearRefresh: cookieMatches }
+  }
+
+  /** 端不对：留痕之后照旧 403。快照记这条会话实际所在的端。 */
+  private async rejectPortal(session: { portal: Portal; user: DenialActor }): Promise<never> {
+    await writeAuthzDenied(this.db, this.auditFailure, this.clock, this.logger, session.user, {
+      reason: 'portal',
+      portal: session.portal,
+    })
+    throw new ForbiddenException('端不符')
   }
 
   /** 只有通过业务或管理端守卫的请求才拨动最后活动。空闲从这次活动重新算。 */
