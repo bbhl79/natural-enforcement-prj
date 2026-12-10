@@ -38,13 +38,17 @@ function openEvidence(): void {
   fireEvent.click(screen.getByRole('tab', { name: '证据文件' }))
 }
 
-function renderHome(scopes: CallerScope[]): void {
+function renderHome(scopes: CallerScope[], options: { scopesDelayMs?: number } = {}): void {
   rememberAccessToken('access-home')
   window.history.replaceState(null, '', '/')
   const fetchImpl: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
     if (path === '/auth/scopes') {
+      // 作用域迟到时，断言要落在「权限还不知道」的窗口里。
+      if (options.scopesDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.scopesDelayMs))
+      }
       return new Response(JSON.stringify({ scopes }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -85,6 +89,17 @@ describe('业务首页的建立区', () => {
     renderHome([])
     expect(await screen.findByTestId('business-shell')).toBeInTheDocument()
     expect(screen.queryByTestId('point-create-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('作用域还没取回时不出现建立区：权限未知不先摆出没有依据的表单', async () => {
+    // 作用域迟到，断言落在「权限还不知道」的窗口里（CI 上正是这个窗口红过）。
+    renderHome([scope('scope-read', ['point:read', 'evidence:read'], [ROOT])], { scopesDelayMs: 300 })
+    expect(await screen.findByTestId('business-shell')).toBeInTheDocument()
+    expect(screen.queryByTestId('point-create-form')).not.toBeInTheDocument()
+    openEvidence()
+    expect(screen.queryByTestId('evidence-create-form')).not.toBeInTheDocument()
+    // 证据面板整体也不摆出来：上传入口同样是按权限显隐的（规格 §22）。
+    expect(screen.queryByTestId('evidence-upload')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('没有任何角色持有 evidence:create 时不出现证据建立区', async () => {

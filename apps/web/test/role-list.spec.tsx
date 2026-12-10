@@ -44,7 +44,7 @@ const ROLES = {
   ],
 }
 
-function roleFetch(): typeof fetch {
+function roleFetch(options: { rolesDelayMs?: number } = {}): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
@@ -79,7 +79,13 @@ function roleFetch(): typeof fetch {
         ],
       })
     }
-    if (path === '/api/admin/roles' && request.method === 'GET') return json(ROLES)
+    if (path === '/api/admin/roles' && request.method === 'GET') {
+      // 角色列表迟到时，断言要落在「还没取回」的窗口里。
+      if (options.rolesDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.rolesDelayMs))
+      }
+      return json(ROLES)
+    }
     if (path === '/api/admin/roles/field-view/disable') {
       return json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403)
     }
@@ -118,6 +124,24 @@ describe('角色屏幕', () => {
     expect(await screen.findByTestId('role-step-up-required')).toBeInTheDocument()
     expect(screen.getByTestId('role-list')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/roles')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('角色列表还没取回时不谎称暂无角色', async () => {
+    // 角色列表迟到，断言落在「还没取回」的窗口里（CI 上正是这个窗口红过）。
+    rememberAccessToken('access-sec')
+    window.history.replaceState(null, '', '/admin/roles')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp fetchImpl={roleFetch({ rolesDelayMs: 1000 })} />
+      </WebProviders>,
+    )
+    expect(await screen.findByTestId('role-list')).toBeInTheDocument()
+    expect(screen.getByTestId('role-list-loading')).toBeInTheDocument()
+    expect(screen.queryByText('暂无角色')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('role-code-field-view', {}, { timeout: 10_000 })).toHaveTextContent(
+      'field-view',
+    )
+    expect(screen.queryByTestId('role-list-loading')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('修改表单里的密级下拉和范畴勾选显示中文名，值仍是契约里的标识', async () => {

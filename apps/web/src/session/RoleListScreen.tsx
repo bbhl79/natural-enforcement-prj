@@ -90,6 +90,8 @@ export function RoleListScreen() {
   }
 
   const roleList = roles.data?.roles ?? []
+  // 角色列表还没取回时不说「暂无角色」：那是"没有角色"的结论，此刻还只是不知道。
+  const loading = roles.data === undefined && roles.error === undefined
 
   return (
     <div data-testid="role-list" className="ne-stack">
@@ -141,7 +143,11 @@ export function RoleListScreen() {
           </Button>
         }
       >
-        {roleList.length === 0 ? (
+        {loading ? (
+          <div className="ne-empty" data-testid="role-list-loading">
+            载入中
+          </div>
+        ) : roleList.length === 0 ? (
           <EmptyState>暂无角色</EmptyState>
         ) : (
           <ul className="ne-role">

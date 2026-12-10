@@ -129,9 +129,10 @@ function only(values: readonly string[]): string {
 
 export default function EvidencePanel({
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
-  scopes = [],
+  scopes,
 }: EvidencePanelProps) {
-  const evidenceScopes = scopes.filter((scope) =>
+  const scopeList = scopes ?? []
+  const evidenceScopes = scopeList.filter((scope) =>
     scope.roles.some((role) => role.permissions.includes('evidence:create')),
   )
   const [scopeId, setScopeId] = useState('')
@@ -140,7 +141,7 @@ export default function EvidencePanel({
   useEffect(() => {
     if (!chosen && soleScope) setScopeId(soleScope)
   }, [chosen, soleScope])
-  const markScope = scopes.find((scope) => scope.scopeId === scopeId)
+  const markScope = scopeList.find((scope) => scope.scopeId === scopeId)
   const selectedScope = evidenceScopes.find((scope) => scope.scopeId === scopeId)
   const orgs = selectedScope?.orgs ?? []
   const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
@@ -230,7 +231,10 @@ export default function EvidencePanel({
     }
   }
 
-  if (scopes.length > 0 && evidenceScopes.length === 0) return null
+  // 作用域还没取回时 scopes 是空数组，权限未知：先不渲染建立区，
+  // 否则没有 evidence:create 的调用方会先看到一次没有权限依据的证据面板。
+  // 不传 scopes（组件独立渲染）时没有权限上下文，照旧渲染面板本身。
+  if (scopes !== undefined && evidenceScopes.length === 0) return null
 
   return (
     <Card size="small" title="证据文件（原始字节 → 后台 worker → sha256 回写；下载同源）">

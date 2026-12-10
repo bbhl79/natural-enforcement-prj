@@ -48,6 +48,9 @@ export default function CreatePointForm({
   const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
   const [markClearance, setMarkClearance] = useState<'' | 'routine' | 'restricted' | 'controlled'>('')
   const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
+  // 作用域还没取回时 scopes 是空数组，权限未知：先不渲染建立区，
+  // 否则没有 point:create 的调用方会先看到一次没有权限依据的表单。
+  // 不传 scopes（组件独立渲染）时没有权限上下文，照旧渲染表单本身。
   if (scopes && pointScopes.length === 0) return null
 
   return (
