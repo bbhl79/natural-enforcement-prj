@@ -562,6 +562,8 @@ function toDto(row: EvidenceRecordRow): EvidenceRecordDto {
     status: row.status,
     error: row.error,
     createdAt: row.createdAt.toISOString(),
+    orgId: row.organizationId,
+    createdBy: row.createdById,
     mark: toMark(row.clearance, row.categories),
     contentPath: evidenceContentPath(row.id),
   }

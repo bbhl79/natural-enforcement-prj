@@ -125,9 +125,10 @@ export class AuthController {
   })
   async changePassword(
     @Body({ schema: ChangePasswordRequestSchema, pipes: [zodPipe] }) body: ChangePasswordRequest,
+    @Req() req: ZoneRequest,
     @Res({ passthrough: true }) res: RefreshCookieResponse,
   ): Promise<LoginResult> {
-    const outcome = await this.loginService.submitPassword(body)
+    const outcome = await this.loginService.submitPassword(body, clientZone(req))
     if (outcome.refresh) setRefreshCookie(res, outcome.refresh)
     return outcome.body
   }

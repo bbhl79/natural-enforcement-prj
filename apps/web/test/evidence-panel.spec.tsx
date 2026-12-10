@@ -41,6 +41,8 @@ function record(overrides: Partial<EvidenceRecordDto> = {}): EvidenceRecordDto {
     status: 'ready',
     error: null,
     createdAt: '2026-11-28T00:00:00.000Z',
+    orgId: 'org-root',
+    createdBy: null,
     mark: { clearance: 'routine', categories: [] },
     contentPath: `/evidence/${RECORD_ID}/content`,
     ...overrides,
@@ -60,18 +62,26 @@ describe('证据标记', () => {
   })
 
   it('所选作用域的同一角色持有 mark:assign 且许可盖住当前标记时才出现 evidence-mark', () => {
+    const noopAssign = (): Promise<string | null> => Promise.resolve(null)
     const { rerender } = render(
-      <EvidenceDetails record={record()} scope={scope(['evidence:read', 'mark:assign'], 'routine')} />,
+      <EvidenceDetails
+        record={record()}
+        scope={scope(['evidence:read', 'mark:assign'], 'routine')}
+        onAssignMark={noopAssign}
+      />,
     )
     expect(screen.getByTestId('evidence-mark')).toBeInTheDocument()
 
-    rerender(<EvidenceDetails record={record()} scope={scope(['evidence:read'], 'controlled')} />)
+    rerender(
+      <EvidenceDetails record={record()} scope={scope(['evidence:read'], 'controlled')} onAssignMark={noopAssign} />,
+    )
     expect(screen.queryByTestId('evidence-mark')).not.toBeInTheDocument()
 
     rerender(
       <EvidenceDetails
         record={record({ mark: { clearance: 'restricted', categories: ['parcel'] } })}
         scope={scope(['mark:assign'], 'restricted')}
+        onAssignMark={noopAssign}
       />,
     )
     expect(screen.queryByTestId('evidence-mark')).not.toBeInTheDocument()

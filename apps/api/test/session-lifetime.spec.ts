@@ -372,6 +372,34 @@ describe('POST /auth/logout-all', () => {
     }
   })
 
+  it('Redis 里是陈旧世代号时按数据库对齐回填，不误拒（规格 §5：以库为准）', async () => {
+    const app = await createApp({ logger: false })
+    const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379')
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app)
+      const session = await loginAt(baseUrl, user)
+      const db = app.get(PrismaService)
+      const current = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { generation: true } })
+      const prefix = process.env.AUTH_REDIS_PREFIX
+      if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
+      const key = `${prefix}:auth:generation:${user.id}`
+      // 模拟上一次写 Redis 失败留下的旧值：缓存与库不一致。
+      await redis.set(key, String(current.generation - 1))
+
+      const me = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      expect(me.status).toBe(200)
+      // 旧值被库里的世代号覆盖，下一次读不再走库比对。
+      expect(await redis.get(key)).toBe(String(current.generation))
+    } finally {
+      await redis.quit()
+      await app.close()
+    }
+  })
+
   it('退出全部的审计写失败时会话仍然结束，世代号加一并写入 Redis', async () => {
     const app = await createApp({ logger: false })
     const failing = await createApp({ logger: false, auditFailure: { times: 1 } })

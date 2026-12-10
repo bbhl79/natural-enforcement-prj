@@ -38,6 +38,9 @@ describe('恢复码代替一次动态口令', () => {
     const stored = await db.recoveryCode.findMany({ where: { userId: user.id }, select: { codeHash: true } })
     expect(stored).toHaveLength(10)
     for (const code of codes!) expect(stored.some((row) => row.codeHash === code)).toBe(false)
+    // 首次生成留审计（规格 §20：覆盖恢复码的生成）。
+    const generated = await db.auditRecord.findMany({ where: { eventType: 'recovery-codes.generated' } })
+    expect(generated.some((row) => row.targetLogin === user.loginName && row.success)).toBe(true)
 
     const first = await loginSecond(ctx.baseUrl!, user)
     const accepted = await submitRecovery(ctx.baseUrl!, first.stepToken, codes![0]!)
@@ -45,6 +48,9 @@ describe('恢复码代替一次动态口令', () => {
     const session = (await accepted.json()) as { accessToken?: string; recoveryCodes?: string[] }
     expect(session.accessToken?.length).toBeGreaterThan(0)
     expect(session.recoveryCodes).toBeUndefined()
+    // 使用留审计（规格 §20：覆盖恢复码的使用）。
+    const consumed = await db.auditRecord.findMany({ where: { eventType: 'recovery-codes.consumed' } })
+    expect(consumed.some((row) => row.targetLogin === user.loginName && row.success)).toBe(true)
 
     const replay = await loginSecond(ctx.baseUrl!, user)
     const rejected = await submitRecovery(ctx.baseUrl!, replay.stepToken, codes![0]!)

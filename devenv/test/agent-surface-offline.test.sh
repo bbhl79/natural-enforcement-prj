@@ -232,6 +232,17 @@ rm -f "$F/docs/agents/other.md"
 expect_violation "T5 子树存在而文件缺失判悬空" "$F" '指针悬空：docs/agents/guide.md 引用 docs/agents/other.md'
 
 # ---------------------------------------------------------------------------
+# i) 文档内链完整性
+# ---------------------------------------------------------------------------
+F=$(new_case doc-link-broken)
+printf '\n相关：[操作手册](../agents/manual.md)。\n' >> "$F/docs/adr/2026-01-02-03-04-基线决策.md"
+expect_violation "T5b 文档内链断裂被检出" "$F" '文档内链断：docs/adr/2026-01-02-03-04-基线决策.md → ../agents/manual.md'
+
+F=$(new_case doc-link-ok)
+printf '\n相关：[指引](../agents/guide.md)；外链 [x](https://example.com/a.md)；锚点 [本页](#决策)。\n' >> "$F/docs/adr/2026-01-02-03-04-基线决策.md"
+expect_clean "T5c 存在的内链、外链与锚点不误报" "$F"
+
+# ---------------------------------------------------------------------------
 # b) ADR 命名与时间戳
 # ---------------------------------------------------------------------------
 F=$(new_case adr-name)

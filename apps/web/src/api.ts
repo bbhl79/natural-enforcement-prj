@@ -10,11 +10,13 @@ import {
 } from '@reduxjs/toolkit/query/react'
 import {
   ADMIN_ROLE_ROUTES,
+  AssignMarkResultSchema,
   AUTH_ROUTES,
   CallerScopesSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
   ENFORCEMENT_POINT_ROUTES,
+  EVIDENCE_ROUTES,
   EvidenceRecordDtoSchema,
   evidenceRecordPath,
   HEALTH_ROUTES,
@@ -22,6 +24,8 @@ import {
   NearbyResultSchema,
   RoleDefinitionSchema,
   RoleListSchema,
+  type AssignMarkDto,
+  type AssignMarkResult,
   type CallerScopes,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
@@ -198,6 +202,28 @@ export const neApi = createApi({
       transformResponse: validated(RoleDefinitionSchema),
       invalidatesTags: ['Roles'],
     }),
+
+    // 改标记（#177，规格 §22）：附近点位行上的 point-mark 控件
+    assignPointMark: b.mutation<AssignMarkResult, { id: number; body: AssignMarkDto }>({
+      query: ({ id, body }) => ({
+        url: ENFORCEMENT_POINT_ROUTES.mark.replace(':id', encodeURIComponent(String(id))),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(AssignMarkResultSchema),
+      invalidatesTags: ['Points'],
+    }),
+
+    // 证据面板上的 evidence-mark 控件
+    assignEvidenceMark: b.mutation<AssignMarkResult, { id: string; body: AssignMarkDto }>({
+      query: ({ id, body }) => ({
+        url: EVIDENCE_ROUTES.mark.replace(':id', encodeURIComponent(id)),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(AssignMarkResultSchema),
+      invalidatesTags: ['Evidence'],
+    }),
   }),
 })
 
@@ -214,4 +240,6 @@ export const {
   useUpdateRoleMutation,
   useDisableRoleMutation,
   useEnableRoleMutation,
+  useAssignPointMarkMutation,
+  useAssignEvidenceMarkMutation,
 } = neApi

@@ -19,6 +19,8 @@
 #   g) worktree    .worktreeinclude 三分类标题（自 docs_check 迁入）
 #   h) @import     CLAUDE.md 里 @路径 后必须是空白或行尾（否则 Claude Code 静默不导入），
 #                  且导入目标必须存在
+#   i) 文档内链    docs/**/*.md 与根目录 *.md 的相对 Markdown 链接目标必须存在
+#                  (#73b5588 删除 docs/agents/ 后 ADR 内链断而门禁未报——补此检查）
 #
 # agent_surface_orphans <root>：docs/agents/*.md 必须能从 AGENTS.md / CLAUDE.md 沿仓库相对
 # 引用传递到达（暂不接入 docs_check）。
@@ -443,6 +445,31 @@ _as_check_claude_imports() { # <root>
   return 0
 }
 
+# --- i) Markdown 相对内链完整性 ----------------------------------------------
+# 只查相对路径（./ ../）且目标是 .md 的链接；http(s) 外链、纯 #锚点、mailto 不查。
+_as_check_doc_links() { # <root>
+  local root="$1" f rel dir target
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    rel="${f#"$root"/}"
+    dir="$(dirname "$rel")"
+    while IFS= read -r target; do
+      [[ -n "$target" ]] || continue
+      # 去掉 #锚点 与 ?query 后按相对路径解析；存在（文件或目录）即放行。
+      target="${target%%#*}"
+      target="${target%%\?*}"
+      [[ -n "$target" ]] || continue
+      if [[ "$dir" == "." ]]; then
+        [[ -e "$root/$target" ]] && continue
+      else
+        [[ -e "$root/$dir/$target" ]] && continue
+      fi
+      _as_add "文档内链断：${rel} → ${target}"
+    done < <(LC_ALL=C grep -oE '\]\((\./|\.\./)[^)[:space:]]+\.md' "$f" 2>/dev/null | sed 's/^](//' || true)
+  done < <({ find "$root" -maxdepth 1 -name '*.md'; find "$root/docs" -name '*.md'; } 2>/dev/null | LC_ALL=C sort || true)
+  return 0
+}
+
 # --- 主检查 ------------------------------------------------------------------
 agent_surface_check() { # <root>
   local root="${1:-${REPO_ROOT:-.}}"
@@ -455,6 +482,7 @@ agent_surface_check() { # <root>
   _as_check_version_matrix "$root"
   _as_check_worktreeinclude "$root"
   _as_check_claude_imports "$root"
+  _as_check_doc_links "$root"
   [[ -z "$AGENT_SURFACE_VIOLATIONS" ]] && return 0
   return 1
 }

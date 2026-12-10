@@ -356,6 +356,11 @@ function endpoint(baseUrl: string, path: string): string {
   return new URL(path, base).toString()
 }
 
+/** 用种子密钥（Base32，如 NE_SEED_*_TOTP 环境变量）算指定毫秒时刻的动态口令。e2e 从会话条 UI 交口令用。 */
+export function totpForSeed(secretBase32: string, epochMs: number): string {
+  return totp(decodeBase32(secretBase32), epochMs)
+}
+
 async function readJson(response: AuthResponse): Promise<Record<string, unknown>> {
   if (!response.ok) {
     throw new Error(`登录失败：HTTP ${response.status}`)

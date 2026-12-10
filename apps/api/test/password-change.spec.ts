@@ -289,6 +289,64 @@ describe('近 5 次口令不可复用（接口层）', () => {
   }, 60_000)
 })
 
+describe('proxy 入口的强制改密', () => {
+  it('改密完成按当次请求判网络区：受信代理 + 内网声明的一线不强制绑定；无声明仍要绑定（规格 §7）', async () => {
+    const previous = process.env.TRUSTED_PROXIES
+    process.env.TRUSTED_PROXIES = '127.0.0.1,::1'
+    const app = await createApp({ logger: false, entryMode: 'proxy' })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+
+      const loginForStepAt = async (
+        user: { loginName: string; password: string },
+      ): Promise<string> => {
+        const res = await fetch(`${baseUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+        })
+        expect(res.status).toBe(200)
+        const body = (await res.json()) as { stepToken?: string; accessToken?: string; step?: string }
+        expect(body.accessToken).toBeUndefined()
+        expect(body.step).toBe('changePassword')
+        return body.stepToken!
+      }
+      const submitAt = (stepToken: string, password: string, zone?: string): Promise<Response> =>
+        fetch(`${baseUrl}/auth/login/password`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(zone ? { 'x-network-zone': zone } : {}),
+          },
+          body: JSON.stringify({ stepToken, password }),
+        })
+
+      // 内网声明：改密完成直接建立会话，不强制绑定双因素。
+      const intranetUser = await temporaryUser({ mustChangePassword: true }, app)
+      const intranetStep = await loginForStepAt(intranetUser)
+      const intranetChanged = await submitAt(intranetStep, NEXT_PASSWORD, 'intranet')
+      expect(intranetChanged.status).toBe(200)
+      const intranetBody = (await intranetChanged.json()) as { accessToken?: string; step?: string }
+      expect(typeof intranetBody.accessToken).toBe('string')
+      expect(intranetBody.step).toBeUndefined()
+
+      // 无网络声明：按互联网处理，改密完成要求绑定。
+      const plainUser = await temporaryUser({ mustChangePassword: true }, app)
+      const plainStep = await loginForStepAt(plainUser)
+      const plainChanged = await submitAt(plainStep, NEXT_PASSWORD)
+      expect(plainChanged.status).toBe(200)
+      const plainBody = (await plainChanged.json()) as { accessToken?: string; step?: string; stepToken?: string }
+      expect(plainBody.accessToken).toBeUndefined()
+      expect(plainBody.step).toBe('bindSecondFactor')
+    } finally {
+      if (previous === undefined) delete process.env.TRUSTED_PROXIES
+      else process.env.TRUSTED_PROXIES = previous
+      await app.close()
+    }
+  })
+})
+
 describe('已绑定且口令必须更换', () => {
   it('动态口令通过后给改密步骤，不发访问令牌；随后改密才建立会话', async () => {
     const issuedAt = 1_800_000_000_000 + randomInt(0, 100_000) * 30_000

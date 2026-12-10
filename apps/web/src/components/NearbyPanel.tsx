@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { Alert, Button, Card, Flex, Form, InputNumber, Spin } from 'antd'
-import type { CallerScope, NearbyQueryDto } from '@ne/contracts'
-import { useNearbyQuery } from '../api.js'
+import type { CallerScope, NearbyQueryDto, SecurityMark } from '@ne/contracts'
+import { useAssignPointMarkMutation, useNearbyQuery } from '../api.js'
+import { failureOfError, failureText } from '../session/failure.js'
 import CreatePointForm from './CreatePointForm.js'
 import NearbyMap from './NearbyMap.js'
 import NearbyTable from './NearbyTable.js'
@@ -23,6 +24,24 @@ export default function NearbyPanel({
   const [scopeId, setScopeId] = useState('')
   const selected = scopes.find((scope) => scope.scopeId === scopeId)
   const { data, isFetching, error } = useNearbyQuery(query)
+  const [assignPointMark] = useAssignPointMarkMutation()
+
+  // 改标记（规格 §22）：用行内控件所在的那份作用域提交； nearby 列表由 invalidatesTags 自动重查。
+  const assignMark = async (
+    point: { id: number },
+    mark: SecurityMark,
+  ): Promise<string | null> => {
+    if (!selected) return '先在下方选择一条作用域'
+    try {
+      await assignPointMark({
+        id: point.id,
+        body: { scopeKind: selected.scopeKind, scopeId: selected.scopeId, mark },
+      }).unwrap()
+      return null
+    } catch (caught) {
+      return failureText(failureOfError(caught))
+    }
+  }
 
   return (
     <Flex vertical gap={16}>
@@ -59,7 +78,7 @@ export default function NearbyPanel({
           {isFetching && !data ? <Spin /> : <NearbyMap result={data} />}
         </Card>
         <Card size="small" title={`命中 ${data?.points.length ?? 0} 个点位`} className="w-full lg:w-[30rem]">
-          <NearbyTable points={data?.points ?? []} loading={isFetching} scope={selected} />
+          <NearbyTable points={data?.points ?? []} loading={isFetching} scope={selected} onAssignMark={assignMark} />
         </Card>
       </Flex>
 

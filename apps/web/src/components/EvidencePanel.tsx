@@ -15,17 +15,18 @@ import {
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import type { UploadFile } from 'antd'
-import type { CallerScope, EvidenceRecordDto } from '@ne/contracts'
-import { neApi, resolveApiBaseUrl, useUploadEvidenceMutation } from '../api.js'
+import type { CallerScope, EvidenceRecordDto, SecurityMark } from '@ne/contracts'
+import { neApi, resolveApiBaseUrl, useAssignEvidenceMarkMutation, useUploadEvidenceMutation } from '../api.js'
 import { useAppDispatch } from '../store.js'
 import { formatBytes, shortSha } from '../lib/format.js'
 import { clearanceLabel } from '../lib/labels.js'
 import { canAssignMark } from '../lib/mark-visibility.js'
 import { scopeLabel } from '../lib/scope-label.js'
 import { authedFetch } from '../session/authed-fetch.js'
-import { failureText, NETWORK_TEXT, readFailure } from '../session/failure.js'
+import { failureOfError, failureText, NETWORK_TEXT, readFailure } from '../session/failure.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
+import MarkAssignControl from './MarkAssignControl.js'
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
   pending: { color: 'processing', label: '后台处理中' },
@@ -56,9 +57,12 @@ async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<string | nu
 export function EvidenceDetails({
   record,
   scope,
+  onAssignMark,
 }: {
   record: EvidenceRecordDto
   scope?: CallerScope
+  /** 改标记提交（含所用作用域）；返回 null 表示成功，否则是一句失败原因。 */
+  onAssignMark?: (mark: SecurityMark) => Promise<string | null>
 }) {
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const tag = STATUS_TAG[record.status] ?? { color: 'default', label: record.status }
@@ -84,9 +88,9 @@ export function EvidenceDetails({
       <Descriptions.Item label="sha256（worker 回写）">
         <Typography.Text code>{shortSha(record.sha256)}</Typography.Text>
       </Descriptions.Item>
-      {canAssignMark(scope, record.mark) && (
+      {canAssignMark(scope, record.mark) && onAssignMark && (
         <Descriptions.Item label="标记">
-          <span data-testid="evidence-mark" />
+          <MarkAssignControl testId="evidence-mark" mark={record.mark} onAssign={onAssignMark} />
         </Descriptions.Item>
       )}
       <Descriptions.Item label="同源下载">
@@ -153,6 +157,22 @@ export default function EvidencePanel({
   const polls = useRef(0)
   const pageHidden = useRef(document.hidden)
   const [uploadEvidence, { isLoading: uploading, error: uploadError }] = useUploadEvidenceMutation()
+  const [assignEvidenceMark] = useAssignEvidenceMarkMutation()
+
+  // 改标记（规格 §22）：用面板当前选中的那份作用域提交；成功后就地刷新本地记录。
+  const assignMark = async (mark: SecurityMark): Promise<string | null> => {
+    if (!record || !markScope) return '证据还没就绪'
+    try {
+      const result = await assignEvidenceMark({
+        id: record.id,
+        body: { scopeKind: markScope.scopeKind, scopeId: markScope.scopeId, mark },
+      }).unwrap()
+      setRecord({ ...record, mark: result.mark })
+      return null
+    } catch (caught) {
+      return failureText(failureOfError(caught))
+    }
+  }
 
   useEffect(() => {
     const sync = (): void => {
@@ -313,7 +333,7 @@ export default function EvidencePanel({
         />
       )}
 
-      {record && <EvidenceDetails record={record} scope={markScope} />}
+      {record && <EvidenceDetails record={record} scope={markScope} onAssignMark={assignMark} />}
     </Card>
   )
 }

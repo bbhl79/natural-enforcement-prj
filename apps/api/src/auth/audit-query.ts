@@ -16,6 +16,9 @@ import { SessionService } from './session.service.js'
 
 const SECRET_KEYS = ['password', 'token', 'totpSecret', 'recoveryCode', 'passwordHash', 'refreshHash']
 
+/** 导出批次大小：每批读入即写出，内存占用与导出行数解耦。 */
+const AUDIT_EXPORT_BATCH = 1000
+
 @Injectable()
 export class AuditQueryService {
   constructor(
@@ -56,7 +59,16 @@ export class AuditQueryService {
     return { records: rows.map(toView) }
   }
 
-  async exportRecords(authorization: string | undefined, filter: AuditQuery): Promise<AuditRecordView[]> {
+  /**
+   * 导出按批读出、按批交给 emit（规格 §20：服务端流式写出）——任一时刻只持有一批，
+   * 上限 AUDIT_EXPORT_LIMIT 行不把内存撑满。批次间表可能新增行：导出快照以
+   * 「导出审计已写入」为界，读侧固定 matched 行数，与一次性 findMany 语义一致。
+   */
+  async exportRecords(
+    authorization: string | undefined,
+    filter: AuditQuery,
+    emit: (batch: AuditRecordView[]) => void,
+  ): Promise<void> {
     const session = await this.requireAudit(authorization, 'audit:export')
     const where = auditWhere(filter)
     const matched = await this.db.auditRecord.count({ where })
@@ -66,10 +78,6 @@ export class AuditQueryService {
       if (typeof body === 'object' && body !== null) Object.assign(body, { code: EXPORT_TOO_LARGE })
       throw denied
     }
-    const rows = await this.db.auditRecord.findMany({
-      where,
-      orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
-    })
     const now = new Date(this.clock.now())
     try {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
@@ -83,14 +91,23 @@ export class AuditQueryService {
           afterSnapshot: {
             from: filter.from,
             to: filter.to,
-            returned: rows.length,
+            returned: matched,
           },
         },
       })
     } catch {
       throw new ServiceUnavailableException('审计写入失败')
     }
-    return rows.map(toView)
+    for (let skip = 0; skip < matched; skip += AUDIT_EXPORT_BATCH) {
+      const rows = await this.db.auditRecord.findMany({
+        where,
+        orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+        take: AUDIT_EXPORT_BATCH,
+        skip,
+      })
+      if (rows.length === 0) break
+      emit(rows.map(toView))
+    }
   }
 
   private async requireAudit(

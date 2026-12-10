@@ -475,7 +475,7 @@ export class SessionService implements OnModuleDestroy {
     }
   }
 
-  /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */
+  /** 数据库事务已经提交之后才写。写失败只记日志：Redis 是缓存不是真相源，读侧会按库对齐回填。 */
   async publishGeneration(userId: string, generation: number): Promise<void> {
     await this.writeGeneration(userId, generation)
   }
@@ -484,15 +484,27 @@ export class SessionService implements OnModuleDestroy {
     await this.redisConnection?.quit()
   }
 
-  /** Redis 没有就用数据库的世代号回填。对不上就拒绝。不拿键的剩余时间做判定。 */
+  /**
+   * 世代号以数据库为准（规格 §5）。缓存缺失或与令牌一致都直接放行；缓存落后
+   *（库提交后写 Redis 失败留下的旧值）时与数据库对齐：库值等于令牌世代号即回填后放行。
+   * 缓存超前于库属异常，拒绝。Redis 读失败降级为库比对；回填尽力而为，失败不挡请求。
+   */
   private async requireGeneration(userId: string, generation: number): Promise<void> {
     const key = this.generationKey(userId)
-    const cached = await this.redis().get(key)
-    if (cached === null) {
-      await this.redis().set(key, String(generation))
-      return
+    const cached = await this.redis().get(key).catch(() => null)
+    if (cached === String(generation)) return
+    if (cached !== null) {
+      const current = await this.db.user.findUnique({ where: { id: userId }, select: { generation: true } })
+      if (current && current.generation === generation && Number(cached) < current.generation) {
+        await this.redis().set(key, String(generation)).catch(() => undefined)
+        return
+      }
+      throw new UnauthorizedException('访问令牌无效')
     }
-    if (cached !== String(generation)) throw new UnauthorizedException('访问令牌无效')
+    // 键缺失：读数据库回填（Redis 没有就以库为准）。
+    const current = await this.db.user.findUnique({ where: { id: userId }, select: { generation: true } })
+    if (!current || current.generation !== generation) throw new UnauthorizedException('访问令牌无效')
+    await this.redis().set(key, String(current.generation)).catch(() => undefined)
   }
 
   private generationKey(userId: string): string {
@@ -501,9 +513,13 @@ export class SessionService implements OnModuleDestroy {
     return `${prefix}:auth:generation:${userId}`
   }
 
-  /** 数据库事务已经提交之后才写。写失败不回滚已经结束的会话。 */
+  /** 数据库事务已经提交之后才写。失败只记日志：读侧按库对齐，陈旧值会被回填覆盖。 */
   private async writeGeneration(userId: string, generation: number): Promise<void> {
-    await this.redis().set(this.generationKey(userId), String(generation))
+    await this.redis()
+      .set(this.generationKey(userId), String(generation))
+      .catch((error: Error) => {
+        this.logger.error(`会话世代号写 Redis 失败（以数据库为准）：${error.message}`)
+      })
   }
 
   private redis(): Redis {

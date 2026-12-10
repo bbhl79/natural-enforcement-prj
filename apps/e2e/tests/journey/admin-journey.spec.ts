@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { API_BASE, RUN_ID, WEB_BASE } from '../common.js'
 import { journeyLogin } from '../../src/journey-login.js'
-import { seedAdminSession } from './seed-admin.js'
+import { seedAdminSession, openStepUpFromSessionBar } from './seed-admin.js'
 
 const SEED_LOGINS = [
   process.env.NE_SEED_FIELD_LOGIN,
@@ -66,8 +66,10 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await page.getByTestId('logout').click()
   await expect(page.getByTestId('login-form')).toBeVisible()
 
-  const secadmin = await seedAdminSession(page, 'secadmin', { stepUp: true, browser: true })
+  // 验收 50：secadmin 从会话条用 step-up 打开自己的免问窗口（点按钮交口令，不经帮手直 POST）。
+  const secadmin = await seedAdminSession(page, 'secadmin', { browser: true })
   await openAdmin(page)
+  await openStepUpFromSessionBar(page, 'secadmin')
   const beforeReload = await stepUpDeadline(page.request, secadmin.accessToken)
   const sessionToken = await bearerFrom(page)
   const remaining = page.getByTestId('step-up-remaining')
@@ -138,8 +140,10 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   await expect(page.getByTestId(`affiliation-roles-${affiliationId}`)).toContainText(roleCode)
   await page.getByTestId('logout').click()
 
-  await seedAdminSession(page, 'auditadmin', { stepUp: true, browser: true })
+  // 验收 50：auditadmin 同样从会话条用 step-up 打开窗口。
+  await seedAdminSession(page, 'auditadmin', { browser: true })
   await openAdmin(page)
+  await openStepUpFromSessionBar(page, 'auditadmin')
   // 审计屏的时间控件是本机时区的 datetime-local：值写成 `YYYY-MM-DDTHH:mm`，页面提交前换算成 ISO 串。
   const from = localDateTime(new Date(Date.now() - 60 * 60 * 1000))
   const to = localDateTime(new Date(Date.now() + 60 * 1000))

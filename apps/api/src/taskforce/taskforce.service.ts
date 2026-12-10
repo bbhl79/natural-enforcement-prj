@@ -135,7 +135,12 @@ export class TaskforceService {
     const updated = await this.db.$transaction(async (tx) => {
       if (this.auditFailure.failNext()) throw new Error('审计写入失败')
       const current = await loadActive(tx, id)
-      const next = await enabledReach(tx, body.leadOrganizationId, body.cooperatingOrganizationIds)
+      const next = await enabledReach(
+        tx,
+        body.leadOrganizationId,
+        body.cooperatingOrganizationIds,
+        new Set(current.organizations.map((org) => org.organizationId)),
+      )
       const beforeIds = new Set(current.organizations.map((org) => org.organizationId))
       const introduces = next.some((org) => !beforeIds.has(org.id))
       if (introduces && !actor.stepUpOpen) throw stepUpClosed()
@@ -397,6 +402,8 @@ async function enabledReach(
   tx: TaskforceTx,
   leadOrganizationId: string,
   cooperatingOrganizationIds: readonly string[],
+  /** 已在名单上的组织（变更场景）：保留它们不要求仍启用，只查新加入的（规格 §13）。 */
+  alreadyListed: ReadonlySet<string> = new Set(),
 ): Promise<NamedOrg[]> {
   const ids = [leadOrganizationId, ...cooperatingOrganizationIds]
   if (new Set(ids).size !== ids.length) throw new ConflictException('同一个组织不能在名单上出现两次')
@@ -405,7 +412,9 @@ async function enabledReach(
     select: { id: true, displayName: true, enabled: true },
   })
   if (rows.length !== ids.length) throw new NotFoundException('组织不存在')
-  if (rows.some((org) => !org.enabled)) throw new ConflictException('加入名单的组织必须是启用的')
+  if (rows.some((org) => !org.enabled && !alreadyListed.has(org.id))) {
+    throw new ConflictException('加入名单的组织必须是启用的')
+  }
   return ids.map((id) => {
     const org = rows.find((row) => row.id === id)
     if (!org) throw new NotFoundException('组织不存在')

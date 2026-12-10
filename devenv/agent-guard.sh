@@ -48,9 +48,12 @@ gate_subcommand() {
   esac
 }
 
-# 证据目录的写法：.artifacts/<票号>-<slug>/ 或 .artifacts/e2e/<run-id>/，
+# 证据目录的写法：.artifacts/<票号>-<slug>/ 或 .artifacts/{e2e,ci,auth-acceptance}/，
 # 且必须是重定向或 tee 的目标（只提到目录名不算落盘）。
-EVIDENCE_TARGET="(>>?|&>|tee([[:space:]]+-[^[:space:]]+)*[[:space:]]+)[[:space:]]*['\"]?\\.artifacts/([0-9]+-[A-Za-z0-9._-]+|e2e)/"
+# 放行口径与 agent-surface.sh 的证据目录核对（re_named）一致：CI 取证落
+# .artifacts/ci/<run-id>-<attempt>/（COMMANDS.md 取证产物节），受控验收默认落
+# .artifacts/auth-acceptance/（integration.test.sh）。
+EVIDENCE_TARGET="(>>?|&>|tee([[:space:]]+-[^[:space:]]+)*[[:space:]]+)[[:space:]]*['\"]?\\.artifacts/([0-9]+-[A-Za-z0-9._-]+|e2e|ci|auth-acceptance)/"
 GATE_COUNT=0
 
 # check_segment <片段>：片段的首个可执行词命中规则即 deny。

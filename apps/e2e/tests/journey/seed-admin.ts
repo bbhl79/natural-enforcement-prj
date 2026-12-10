@@ -10,8 +10,9 @@
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
-import { signInAdmin, type AdminPersona, type SeedSession } from '@ne/auth-testkit'
+import { createHash } from 'node:crypto'
+import { expect, type Page } from '@playwright/test'
+import { signInAdmin, totpForSeed, type AdminPersona, type SeedSession } from '@ne/auth-testkit'
 import { API_BASE, RUN_ID, WEB_BASE } from '../common.js'
 import { playwrightFetch } from '../field-session.js'
 
@@ -27,6 +28,12 @@ const LOGIN_ENV: Record<AdminPersona, string> = {
   sysadmin: 'NE_SEED_SYSADMIN_LOGIN',
   secadmin: 'NE_SEED_SECADMIN_LOGIN',
   auditadmin: 'NE_SEED_AUDITADMIN_LOGIN',
+}
+
+const TOTP_ENV: Record<AdminPersona, string> = {
+  sysadmin: 'NE_SEED_SYSADMIN_TOTP',
+  secadmin: 'NE_SEED_SECADMIN_TOTP',
+  auditadmin: 'NE_SEED_AUDITADMIN_TOTP',
 }
 
 export interface SeedAdminOptions {
@@ -61,6 +68,68 @@ export async function seedAdminSession(
     await forget(loginName)
   }
   throw new Error(`${persona} 的管理会话没能建立`)
+}
+
+/**
+ * 验收 50：从会话条 UI 打开免问窗口——点「打开免问窗口」→ 填动态口令 → 提交，
+ * 而不是由帮手直接 POST /api/admin/step-up。口令格与帮手共用账本预留；
+ * 窗口到期写回会话缓存，后续 seedAdminSession({ stepUp: true }) 看到窗口已开就不再交口令。
+ * 调用前页面须已持有这名三员的会话（seedAdminSession(..., { browser: true }) + 打开管理端）。
+ */
+export async function openStepUpFromSessionBar(page: Page, persona: AdminPersona): Promise<void> {
+  const loginName = loginNameOf(persona)
+  const secret = process.env[TOTP_ENV[persona]]
+  if (!secret) throw new Error(`缺少环境变量 ${TOTP_ENV[persona]}`)
+  const step = await reserveOneStep(persona)
+  const code = totpForSeed(secret, step * STEP_MS + 1)
+
+  await page.getByTestId('step-up').click()
+  await page.getByTestId('step-up-totp').fill(code)
+  const opened = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/admin/step-up',
+  )
+  await page.getByTestId('step-up-submit').click()
+  const response = await opened
+  expect(response.status()).toBe(200)
+  const body = (await response.json()) as { stepUpExpiresAt?: string }
+  expect(typeof body.stepUpExpiresAt).toBe('string')
+  await expect(page.getByTestId('step-up-remaining')).toHaveAttribute('data-open', 'true')
+  await rememberStepUpWindow(loginName, Date.parse(body.stepUpExpiresAt!))
+}
+
+/** 从账本挑一格没被任何文件用过的口令时间步并登记（与 reserve 同一口径，只留一格）。 */
+async function reserveOneStep(persona: AdminPersona): Promise<number> {
+  const loginName = loginNameOf(persona)
+  for (;;) {
+    const claimed = await claimedSteps(persona, loginName)
+    const current = Math.floor(Date.now() / STEP_MS)
+    // 服务端只认当前格和前后各一格；从当前格起挑（与 reserve 一致）。
+    for (const step of [current, current + 1]) {
+      if (claimed.has(step)) continue
+      await remember(persona, [...claimed, step])
+      return step
+    }
+    await sleepUntilNextStep()
+  }
+}
+
+/** 把 UI 打开的免问窗口到期写回这名三员的会话缓存文件（与 testkit useSession 的键一致）。 */
+async function rememberStepUpWindow(loginName: string, expiresAt: number): Promise<void> {
+  const key = createHash('sha256').update(`${RUN_ID}\0${loginName}\0admin`).digest('hex')
+  const file = join(sessionDir(), `${key}.json`)
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object') return
+    await writeFile(
+      file,
+      JSON.stringify({ ...(parsed as Record<string, unknown>), stepUpExpiresAt: expiresAt }),
+      { mode: 0o600 },
+    )
+  } catch {
+    // 会话文件不存在时后续 seedAdminSession 会自己开路，不用补写。
+  }
 }
 
 function establish(

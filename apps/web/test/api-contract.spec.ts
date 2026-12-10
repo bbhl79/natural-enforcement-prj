@@ -70,6 +70,8 @@ describe('契约 schema 在 web 侧解析', () => {
       status: 'ready',
       error: null,
       createdAt: '2026-11-28T00:00:00.000Z',
+      orgId: 'org-root',
+      createdBy: 'user-1',
       mark: { clearance: 'routine', categories: [] },
       contentPath: `/evidence/${id}/content`,
     }

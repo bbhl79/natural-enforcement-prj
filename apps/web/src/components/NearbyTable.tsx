@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { Table } from 'antd'
-import type { CallerScope, EnforcementPointDto } from '@ne/contracts'
+import type { CallerScope, EnforcementPointDto, SecurityMark } from '@ne/contracts'
 import { formatDistance } from '../lib/format.js'
 import { canAssignMark } from '../lib/mark-visibility.js'
+import MarkAssignControl from './MarkAssignControl.js'
 
 // 纯展示组件（props 驱动，可脱离网络单测）。
 // 附近点位请求不带作用域；改标记控件用页面已经选中的那一份。
@@ -25,10 +26,13 @@ export default function NearbyTable({
   points,
   loading,
   scope,
+  onAssignMark,
 }: {
   points: EnforcementPointDto[]
   loading: boolean
   scope?: CallerScope
+  /** 改标记提交（含所用作用域）；返回 null 表示成功，否则是一句失败原因。 */
+  onAssignMark?: (point: EnforcementPointDto, mark: SecurityMark) => Promise<string | null>
 }) {
   return (
     <>
@@ -66,7 +70,16 @@ export default function NearbyTable({
             dataIndex: 'mark',
             width: 48,
             render: (_value, point) =>
-              cell('标记', canAssignMark(scope, point.mark) ? <span data-testid="point-mark" /> : null),
+              cell(
+                '标记',
+                canAssignMark(scope, point.mark) && onAssignMark ? (
+                  <MarkAssignControl
+                    testId="point-mark"
+                    mark={point.mark}
+                    onAssign={(mark) => onAssignMark(point, mark)}
+                  />
+                ) : null,
+              ),
           },
         ]}
       />

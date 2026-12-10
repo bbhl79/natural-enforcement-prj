@@ -86,6 +86,36 @@ describe('打开免问窗口', () => {
     }
   })
 
+  it('连续五次输错动态口令锁定用户 15 分钟，并结束当前这条管理会话（规格 §4、§17）', async () => {
+    const issuedAt = 1_700_200_200_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app, issuedAt)
+      const session = await adminLogin(app, baseUrl, user, issuedAt)
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const failed = await postStepUp(baseUrl, session.accessToken, '000000')
+        expect(failed.status).toBe(401)
+      }
+      const locked = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(locked.lockedUntil?.getTime()).toBe(issuedAt + 15 * 60 * 1000)
+      // 与改密当前口令输错、重发恢复码口令输错同口径：结束当次出错的会话，其他会话继续有效。
+      const me = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      expect(me.status).toBe(401)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
   it('业务会话打不开窗口，管理登录屏这条路径也不建立业务会话', async () => {
     const issuedAt = 1_700_200_100_000
     const clock = new MutableClock()

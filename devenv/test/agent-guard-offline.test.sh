@@ -109,6 +109,8 @@ expect allow './devenv/devenv --json verify > .artifacts/12-a/verify.jsonl 2> .a
 expect allow 'mkdir -p .artifacts/174-x && ./devenv/devenv verify > .artifacts/174-x/verify.log 2>&1'
 expect allow './devenv/devenv verify > .artifacts/174-x/verify.log 2>&1 && ./devenv/devenv lint > .artifacts/174-x/lint.log 2>&1'
 expect allow './devenv/devenv e2e run > .artifacts/e2e/run-1/run.out 2>&1'
+expect allow './devenv/devenv doctor > .artifacts/ci/12345-1/doctor.log 2>&1'
+expect allow './devenv/devenv verify > .artifacts/auth-acceptance/run/doctor.log 2>&1'
 expect allow 'out=$(./devenv/devenv verify > .artifacts/174-x/verify.log 2>&1)'
 expect allow 'bash -c "./devenv/devenv verify > .artifacts/9-z/v.log 2>&1"'
 expect allow 'git commit -m "run ./devenv/devenv verify before push"'

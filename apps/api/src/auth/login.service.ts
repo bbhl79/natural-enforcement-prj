@@ -482,7 +482,10 @@ export class LoginService {
     return {}
   }
 
-  async submitPassword(input: ChangePasswordRequest): Promise<{ body: LoginResult; refresh: string | null }> {
+  async submitPassword(
+    input: ChangePasswordRequest,
+    zone?: { peer?: string; header?: string },
+  ): Promise<{ body: LoginResult; refresh: string | null }> {
     const now = this.clock.now()
     const credential = await this.db.stepCredential.findFirst({
       where: { tokenHash: sha256(input.stepToken), step: 'changePassword' },
@@ -579,7 +582,7 @@ export class LoginService {
       passwordChangedAt: new Date(now),
       passwordMeetsAdminTier: evaluation.meetsAdminTier,
     }
-    if (!changed.totpSecret && this.factorRequired(changed)) {
+    if (!changed.totpSecret && this.factorRequired(changed, zone)) {
       return { body: await this.issueStep(changed, portal, 'bindSecondFactor'), refresh: null }
     }
     await this.failures.clear(user.loginName)
@@ -631,13 +634,13 @@ export class LoginService {
     })
   }
 
-  /** 管理资格每次都要双因素。一线只在入口不是内网时要。改密步骤没有当次请求的网络标记，按部署入口重判。 */
-  private factorRequired(user: QualifiedUser): boolean {
+  /** 管理资格每次都要双因素。一线只在入口不是内网时要。改密完成按当次请求的网络标记判（proxy 下看对端与声明头）。 */
+  private factorRequired(user: QualifiedUser, zone?: { peer?: string; header?: string }): boolean {
     const network = classifyZone({
       mode: this.entryMode,
       trustedProxies: process.env.TRUSTED_PROXIES,
-      peer: undefined,
-      header: undefined,
+      peer: zone?.peer,
+      header: zone?.header,
     })
     return user.admin || network !== 'intranet'
   }
@@ -772,6 +775,19 @@ export class LoginService {
           })),
         })
         await tx.stepCredential.delete({ where: { id: bind.stepCredentialId } })
+        // 恢复码的首次生成单独记审计（规格 §20：覆盖恢复码的生成与使用和作废）。
+        await tx.auditRecord.create({
+          data: {
+            occurredAt: new Date(now),
+            eventType: 'recovery-codes.generated',
+            success: true,
+            actorLogin: user.loginName,
+            actorDisplay: user.displayName,
+            targetLogin: user.loginName,
+            targetDisplay: user.displayName,
+            afterSnapshot: { count: recoveryCodes.length },
+          },
+        })
       }
       if (consume) {
         const consumed = await tx.recoveryCode.updateMany({
@@ -780,6 +796,18 @@ export class LoginService {
         })
         if (consumed.count !== 1) throw new RecoveryCodeLost()
         await tx.stepCredential.delete({ where: { id: consume.stepCredentialId } })
+        await tx.auditRecord.create({
+          data: {
+            occurredAt: new Date(now),
+            eventType: 'recovery-codes.consumed',
+            success: true,
+            actorLogin: user.loginName,
+            actorDisplay: user.displayName,
+            targetLogin: user.loginName,
+            targetDisplay: user.displayName,
+            afterSnapshot: { recoveryCodeId: consume.recoveryCodeId },
+          },
+        })
       }
       await tx.session.create({
         data: {
@@ -936,6 +964,7 @@ export class LoginService {
       this.logger.error(`登录失败审计未写入：${error instanceof Error ? error.message : String(error)}`)
     }
     const count = await this.failures.increment(loginName)
+    // 第 5 次失败锁定并结束当次出错的会话；其他已建立的会话继续有效（规格 §4）。
     if (user && count >= LOCK_AFTER) {
       await this.lockUser(user)
       if (endSessionId) await this.sessions.endOne(endSessionId)

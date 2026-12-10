@@ -682,6 +682,49 @@ describe('免问窗口', () => {
     expect(swapped.status).toBe(200)
   })
 
+  it('名单保留已停用的组织可以提交；新增停用组织被 409 拒（规格 §13 只约束新加入）', async () => {
+    const app = ctx.app!
+    const baseUrl = ctx.baseUrl!
+    const nowMs = Date.now()
+    const actor = await temporaryAdmin(app, nowMs, 'secadmin')
+    const session = await adminLogin(app, baseUrl, actor, nowMs)
+    expect(session.status).toBe(200)
+    const lead = await childOrg(app, `留头${randomInt(0, 1_000_000)}`)
+    const paused = await childOrg(app, `留停${randomInt(0, 1_000_000)}`)
+    const newcomer = await childOrg(app, `留新${randomInt(0, 1_000_000)}`)
+    const created = await postJson(baseUrl, '/api/admin/taskforces', session.accessToken, {
+      displayName: `保留${lead.displayName.slice(-6)}`,
+      leadOrganizationId: lead.id,
+      cooperatingOrganizationIds: [paused.id],
+    })
+    expect(created.status).toBe(201)
+    const taskforceId = ((await created.json()) as { id: string }).id
+
+    // 名单上的组织随后被停用：原样重提名单不算「新加入」，允许保留。
+    await app.get(PrismaService).organization.update({
+      where: { id: paused.id },
+      data: { enabled: false, disabledReason: 'self' },
+    })
+    const kept = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/organizations`, session.accessToken, {
+      leadOrganizationId: lead.id,
+      cooperatingOrganizationIds: [paused.id],
+    })
+    expect(kept.status).toBe(200)
+    expect(await reachIds(app, taskforceId)).toEqual([lead.id, paused.id])
+
+    // 把另一个停用组织新换进名单：它是「新加入」，必须启用 → 409 且名单不变。
+    await app.get(PrismaService).organization.update({
+      where: { id: newcomer.id },
+      data: { enabled: false, disabledReason: 'self' },
+    })
+    const rejected = await postJson(baseUrl, `/api/admin/taskforces/${taskforceId}/organizations`, session.accessToken, {
+      leadOrganizationId: lead.id,
+      cooperatingOrganizationIds: [paused.id, newcomer.id],
+    })
+    expect(rejected.status).toBe(409)
+    expect(await reachIds(app, taskforceId)).toEqual([lead.id, paused.id])
+  })
+
   it('换成已在名单上的牵头不需要窗口；换进新组织即使同时移除也需要', async () => {
     const app = ctx.app!
     const baseUrl = ctx.baseUrl!

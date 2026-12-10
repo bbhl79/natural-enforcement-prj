@@ -68,10 +68,11 @@ export class AuditController {
     @Body({ schema: AuditQuerySchema, pipes: [zodPipe] }) filter: AuditQuery,
     @Res() res: AuditDownloadResponse,
   ): Promise<void> {
-    const records = await this.audit.exportRecords(authorization, filter)
     res.status(200)
     res.setHeader('content-type', `${AUDIT_EXPORT_CONTENT_TYPE}; charset=utf-8`)
-    for (const record of records) res.write(`${JSON.stringify(record)}\n`)
+    await this.audit.exportRecords(authorization, filter, (batch) => {
+      for (const record of batch) res.write(`${JSON.stringify(record)}\n`)
+    })
     res.end()
   }
 }

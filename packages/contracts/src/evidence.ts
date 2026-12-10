@@ -219,6 +219,9 @@ export const EvidenceRecordDtoSchema = z
     status: EvidenceStatusSchema,
     error: z.string().nullable(),
     createdAt: z.string(),
+    // 与点位 DTO 同口径：所属组织与创建人（创建人允许空：迁移前旧记录不回填）
+    orgId: z.string().min(1),
+    createdBy: z.string().min(1).nullable(),
     mark: SecurityMarkSchema,
     // 同源下载路径（契约内即相对路径；浏览器拿不到内部存储地址）
     contentPath: z.string().regex(/^\/evidence\/[^/]+\/content$/),

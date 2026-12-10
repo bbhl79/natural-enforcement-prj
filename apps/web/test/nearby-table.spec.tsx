@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CallerScope, EnforcementPointDto } from '@ne/contracts'
 import NearbyTable from '../src/components/NearbyTable.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
@@ -60,12 +60,13 @@ describe('NearbyTable（纯展示组件）', () => {
       roles: [{ id: 'role-1', code: 'role-1', permissions, clearance, categories: clearance === 'routine' ? [] : ['clue'] }],
       orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
     })
+    const noopAssign = (): Promise<string | null> => Promise.resolve(null)
     const { rerender } = render(
-      <NearbyTable points={POINTS} loading={false} scope={scope(['point:read', 'mark:assign'], 'routine')} />,
+      <NearbyTable points={POINTS} loading={false} scope={scope(['point:read', 'mark:assign'], 'routine')} onAssignMark={noopAssign} />,
     )
     expect(screen.getAllByTestId('point-mark')).toHaveLength(POINTS.length)
 
-    rerender(<NearbyTable points={POINTS} loading={false} scope={scope(['point:read'], 'controlled')} />)
+    rerender(<NearbyTable points={POINTS} loading={false} scope={scope(['point:read'], 'controlled')} onAssignMark={noopAssign} />)
     expect(screen.queryByTestId('point-mark')).not.toBeInTheDocument()
 
     rerender(
@@ -73,8 +74,49 @@ describe('NearbyTable（纯展示组件）', () => {
         points={[{ ...POINTS[0]!, mark: { clearance: 'restricted', categories: ['clue'] } }]}
         loading={false}
         scope={scope(['mark:assign'], 'routine')}
+        onAssignMark={noopAssign}
       />,
     )
     expect(screen.queryByTestId('point-mark')).not.toBeInTheDocument()
+  })
+
+  it('point-mark 提交所选密级与范畴（#177，规格 §22）', async () => {
+    const scope: CallerScope = {
+      scopeKind: 'orgAffiliation',
+      scopeId: 'scope-1',
+      dataScope: 'all',
+      roles: [
+        {
+          id: 'role-1',
+          code: 'role-1',
+          permissions: ['point:read', 'mark:assign'],
+          clearance: 'controlled',
+          categories: ['informant', 'clue', 'parcel'],
+        },
+      ],
+      orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
+    }
+    const assigned: { id: number; mark: unknown }[] = []
+    render(
+      <NearbyTable
+        points={POINTS}
+        loading={false}
+        scope={scope}
+        onAssignMark={(point, mark) => {
+          assigned.push({ id: point.id, mark })
+          return Promise.resolve(null)
+        }}
+      />,
+    )
+    const row = screen.getByText('越秀公园执法点').closest('tr') as HTMLElement
+    const control = within(row)
+    await control.findByTestId('point-mark-clearance')
+    // 受控 + 两个范畴 → 契约形状 { clearance, categories }，常规时范畴恒为空。
+    fireEvent.change(control.getByTestId('point-mark-clearance'), { target: { value: 'controlled' } })
+    fireEvent.click(control.getByTestId('point-mark-category-clue'))
+    fireEvent.click(control.getByTestId('point-mark-category-parcel'))
+    fireEvent.click(control.getByTestId('point-mark-submit'))
+    await vi.waitFor(() => expect(assigned).toHaveLength(1))
+    expect(assigned[0]).toEqual({ id: 1, mark: { clearance: 'controlled', categories: ['clue', 'parcel'] } })
   })
 })

@@ -175,6 +175,8 @@ describe('HTTP 契约 schema', () => {
       status: 'ready',
       error: null,
       createdAt: '2026-11-28T00:00:00.000Z',
+      orgId: 'org-root',
+      createdBy: null,
       mark: { clearance: 'routine', categories: [] },
       contentPath: '/evidence/0b6c1f60-1f1e-4c55-9a70-1b8e3a7e9d21/content',
     }

@@ -10,8 +10,6 @@ import {
 } from '@nestjs/common'
 import type { AdminUserList, CreateAdminUser, RenameAdminUser, ResetAdminPassword } from '@ne/contracts'
 import { PRESET_ADMIN_ROLES } from '@ne/contracts'
-import { Redis } from 'ioredis'
-import { redisUrl } from '../queue/evidence-queue.constants.js'
 import { AUDIT_FAILURE, type AuditFailure } from '../auth/audit-failure.js'
 import { CLOCK, type Clock } from '../auth/clock.js'
 import { lockPresetHolders } from '../auth/preset-holder-lock.js'
@@ -254,7 +252,7 @@ export class AdminUserService {
       })
       return user.generation
     })
-    await this.writeGeneration(target.id, generation)
+    await this.sessions.publishGeneration(target.id, generation)
     return { id: target.id, mustChangePassword: true }
   }
 
@@ -308,7 +306,7 @@ export class AdminUserService {
       })
       return user.generation
     })
-    await this.writeGeneration(userId, generation)
+    await this.sessions.publishGeneration(userId, generation)
     return { id: userId, enabled: false }
   }
 
@@ -336,17 +334,6 @@ export class AdminUserService {
       if (hashes.length === PASSWORD_HISTORY) break
     }
     return hashes
-  }
-
-  private async writeGeneration(userId: string, generation: number): Promise<void> {
-    const prefix = process.env.AUTH_REDIS_PREFIX
-    if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
-    const redis = new Redis(redisUrl(), { maxRetriesPerRequest: 1, connectTimeout: 2_000 })
-    try {
-      await redis.set(`${prefix}:auth:generation:${userId}`, String(generation))
-    } finally {
-      redis.disconnect()
-    }
   }
 
   private async requireRead(authorization: string | undefined): Promise<void> {
