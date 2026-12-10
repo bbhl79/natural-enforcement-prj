@@ -99,7 +99,7 @@ describe('角色屏幕', () => {
     )
     expect(await screen.findByTestId('role-list')).toBeInTheDocument()
     expect(screen.getByTestId('role-create')).toHaveAccessibleName('建立')
-    expect(screen.getByTestId('role-code-field-view')).toHaveTextContent('field-view')
+    expect(await screen.findByTestId('role-code-field-view')).toHaveTextContent('field-view')
     expect(screen.getByTestId('role-name-field-view')).toHaveTextContent('一线查看')
     expect(screen.getByTestId('role-enabled-field-view')).toHaveTextContent('启用')
     // 权限点、密级、范畴显示中文名，不把契约里的英文标识摆上界面。

@@ -19,23 +19,20 @@ function only(values: readonly string[]): string {
 }
 
 export default function CreatePointForm({
-  scopes = [],
+  scopes,
   onScopeChange,
 }: {
   scopes?: readonly CallerScope[]
   onScopeChange?: (scopeId: string) => void
 }) {
-  const pointScopes = scopes.filter((scope) =>
+  const pointScopes = (scopes ?? []).filter((scope) =>
     scope.roles.some((role) => role.permissions.includes('point:create')),
   )
   const formId = useId()
   const [form] = Form.useForm<FormValues>()
   const { message } = AntApp.useApp()
   const [createPoint, { isLoading }] = useCreatePointMutation()
-  // 作用域已经到达、但没有任何角色能创建时不渲染。
-  // 不能回落到全部作用域，否则没权限的表单仍会出现。
-  // 作用域还没到时保持表单本身，供不传作用域的渲染使用。
-  const choices = scopes.length > 0 ? pointScopes : scopes
+  const choices = pointScopes
   const [scopeId, setScopeId] = useState('')
   const [chosen, setChosen] = useState(false)
   const soleScope = only(choices.map((scope) => scope.scopeId))
@@ -51,7 +48,7 @@ export default function CreatePointForm({
   const [orgByScope, setOrgByScope] = useState<Record<string, string>>({})
   const [markClearance, setMarkClearance] = useState<'' | 'routine' | 'restricted' | 'controlled'>('')
   const orgId = orgByScope[scopeId] ?? only(orgs.map((org) => org.orgId))
-  if (scopes.length > 0 && pointScopes.length === 0) return null
+  if (scopes && pointScopes.length === 0) return null
 
   return (
     <Card size="small" title="新建执法点位（写路径：POST → 真实插入，nearby 自动重查）">

@@ -81,6 +81,12 @@ describe('业务首页的建立区', () => {
     expect(screen.queryByTestId('point-create-form')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
+  it('没有作用域时不出现点位建立区', async () => {
+    renderHome([])
+    expect(await screen.findByTestId('business-shell')).toBeInTheDocument()
+    expect(screen.queryByTestId('point-create-form')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
   it('没有任何角色持有 evidence:create 时不出现证据建立区', async () => {
     renderHome([scope('scope-point', ['point:create'], [ROOT])])
     expect(await screen.findByTestId('point-create-form')).toBeInTheDocument()
