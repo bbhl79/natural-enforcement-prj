@@ -18,6 +18,7 @@ import {
   useRolesQuery,
   useUpdateRoleMutation,
 } from '../api.js'
+import { categoryLabel, clearanceLabel, permissionLabel } from '../lib/labels.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -157,11 +158,11 @@ export function RoleListScreen() {
                   </div>
                   <div className="ne-role__meta">
                     <span className="ne-role__field" data-testid={`role-permissions-${role.code}`}>
-                      {role.permissions.join(' ')}
+                      {role.permissions.map(permissionLabel).join('、')}
                     </span>
                     <span className="ne-role__field" data-testid={`role-clearance-${role.code}`}>
-                      {role.clearance}
-                      {role.categories.length > 0 ? ` ${role.categories.join(' ')}` : ''}
+                      {clearanceLabel(role.clearance)}
+                      {role.categories.length > 0 ? ` ${role.categories.map(categoryLabel).join('、')}` : ''}
                     </span>
                   </div>
                 </div>
@@ -251,7 +252,7 @@ export function RoleListScreen() {
                 >
                   {CLEARANCES.map((item) => (
                     <option key={item} value={item}>
-                      {item}
+                      {clearanceLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -296,7 +297,7 @@ export function RoleListScreen() {
                         setDraft({ ...draft, categories })
                       }}
                     />
-                    {item}
+                    {categoryLabel(item)}
                   </label>
                 ))}
               </div>

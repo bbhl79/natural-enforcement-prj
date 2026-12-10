@@ -84,6 +84,17 @@ export function failureText(failure: Failure): string {
   return failure.message ?? DEFAULT_BY_STATUS[failure.status] ?? UNAVAILABLE_TEXT
 }
 
+const SESSION_KEPT_TEXT = '当前会话仍然有效。'
+
+/**
+ * 登出、退出全部被拒时的一句话（#152）：请求没成功，本地会话就留着，提示要说清这一点。
+ * 令牌失效由 authedFetch 刷新或送回登录页，不走这里。
+ */
+export function leaveFailureText(failure: Failure): string {
+  if (failure.status === 0) return `${NETWORK_TEXT}${SESSION_KEPT_TEXT}`
+  return `退出失败，${SESSION_KEPT_TEXT}请稍后重试。${failure.message ? `（${failure.message}）` : ''}`
+}
+
 export type StepFailure = 'expired' | 'exhausted' | 'rejected' | 'throttled' | 'invalid' | 'unavailable'
 
 /**

@@ -7,15 +7,24 @@ import EvidencePanel, { EvidenceDetails } from '../src/components/EvidencePanel.
 import { setApiFetch } from '../src/api.js'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
-import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { clearLoginNotice, loginNotice } from '../src/session/login-notice.js'
+import { accessToken, forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+class SilentChannel {
+  postMessage(): void {}
+  addEventListener(): void {}
+  removeEventListener(): void {}
+}
 
 afterEach(() => {
   cleanup()
   forgetAccessToken()
+  clearLoginNotice()
   setApiFetch(undefined)
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  window.history.replaceState(null, '', '/')
 })
 
 const UNICODE_NAME = '广州市执法证据（2026）· 現場照片.jpg'
@@ -120,8 +129,61 @@ describe('EvidenceDetails（同源文件证据展示）', () => {
     cleanup()
 
     render(<EvidenceDetails record={record({ status: 'pending', bytes: null, sha256: null })} />)
-    expect(screen.getByText('pending（后台处理中）')).toBeInTheDocument()
+    expect(screen.getByText('后台处理中')).toBeInTheDocument()
+    expect(screen.queryByText(/pending/)).not.toBeInTheDocument()
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('下载被拒时给提示，不静默，也不保存任何字节', async () => {
+    rememberAccessToken('access-from-memory')
+    const saved: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ message: '记录不存在或已被他人改动' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:never')
+    const realClick = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function click() {
+      saved.push(this.href)
+    }
+    try {
+      render(<EvidenceDetails record={record()} />)
+      fireEvent.click(screen.getByTestId('evidence-download'))
+
+      expect(await screen.findByTestId('evidence-download-error')).toHaveTextContent('记录不存在或已被他人改动')
+      expect(saved).toEqual([])
+      expect(accessToken()).toBe('access-from-memory')
+    } finally {
+      HTMLAnchorElement.prototype.click = realClick
+    }
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('下载遇到令牌失效且刷新失败时回登录页并留下提示', async () => {
+    vi.stubGlobal('BroadcastChannel', SilentChannel)
+    rememberAccessToken('expired-access')
+    window.history.replaceState(null, '', '/')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ message: '登录失败' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+    render(<EvidenceDetails record={record()} />)
+    fireEvent.click(screen.getByTestId('evidence-download'))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
+    expect(accessToken()).toBeNull()
+    expect(loginNotice('business')).toBe('登录状态已失效，请重新登录。')
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('failed 状态展示契约内的通用错误文案（不含内部地址）', () => {

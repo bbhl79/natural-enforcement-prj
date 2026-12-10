@@ -6,6 +6,7 @@ import {
   type OrganizationNode,
 } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -207,14 +208,17 @@ function OrgNode({
           )
         ) : null}
         {canManage && !org.isRoot && org.enabled ? (
-          <button
-            className="ne-org__action ne-org__action--danger"
-            data-testid="org-disable"
-            type="button"
-            onClick={() => void onDisable(org.id)}
+          <ConfirmAction
+            testId="org-disable"
+            okText="停用"
+            title={`停用「${org.displayName}」？`}
+            description="停用后该组织及下级将不可用：归属与授予只暂停、不删除，点位和证据只能只读；之后可以重新启用。"
+            onConfirm={() => void onDisable(org.id)}
           >
-            停用
-          </button>
+            <button className="ne-org__action ne-org__action--danger" data-testid="org-disable" type="button">
+              停用
+            </button>
+          </ConfirmAction>
         ) : null}
         {canManage && !org.enabled ? (
           <button

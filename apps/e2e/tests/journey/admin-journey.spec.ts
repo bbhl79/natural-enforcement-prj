@@ -55,6 +55,7 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
     (response) => response.request().method() === 'POST' && response.url().includes('/reset-password'),
   )
   await page.getByTestId('user-reset-password').click()
+  await page.getByTestId('user-reset-password-confirm').click()
   expect((await reset).status()).toBe(200)
   await page.getByTestId('logout').click()
   await expect(page.getByTestId('login-form')).toBeVisible()

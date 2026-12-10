@@ -1,11 +1,12 @@
 // 管理端的失败提示与操作后刷新（#152 界面反馈）：会话条、组织屏、用户屏。
 // 每条用例都先让接口拒绝或成功，再断言屏幕上看得见的结果。浏览器测试只用 data-testid。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
-import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { accessToken, forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const SYSADMIN = ['admin:enter', 'org:manage', 'user:manage']
@@ -184,7 +185,7 @@ describe('组织屏的失败', () => {
     )
     await screen.findByTestId('org-tree')
     await waitFor(() => expect(orgNode('org-child')).toBeTruthy())
-    fireEvent.click(orgNode('org-child').querySelector('[data-testid="org-disable"]') as HTMLElement)
+    await confirmAction('org-disable', orgNode('org-child').querySelector('[data-testid="org-disable"]') as HTMLElement)
 
     expect(await screen.findByTestId('org-error')).toHaveTextContent('还有下级组织在用，不能停用')
     expect(orgNode('org-child').querySelector('[data-testid="org-enabled"]')).toHaveTextContent('启用')
@@ -235,7 +236,9 @@ describe('用户屏的刷新与失败', () => {
     )
     const row = await screen.findByTestId(`user-row-${USER.id}`)
     expect(row).toHaveAttribute('data-enabled', 'true')
-    fireEvent.click(screen.getByTestId('user-disable'))
+    expect(screen.getByTestId('user-disable')).toBeDisabled()
+    fireEvent.click(screen.getByTestId(`user-select-${USER.id}`))
+    await confirmAction('user-disable')
 
     await waitFor(() => expect(screen.getByTestId(`user-row-${USER.id}`)).toHaveAttribute('data-enabled', 'false'))
     expect(listed).toBe(2)
@@ -258,6 +261,7 @@ describe('用户屏的刷新与失败', () => {
       }),
     )
     await screen.findByTestId(`user-row-${USER.id}`)
+    fireEvent.click(screen.getByTestId(`user-select-${USER.id}`))
     fireEvent.change(screen.getByTestId('user-rename-display-name'), { target: { value: '新显示名' } })
     fireEvent.click(screen.getByTestId('user-rename'))
 
@@ -282,10 +286,108 @@ describe('用户屏的刷新与失败', () => {
       }),
     )
     await screen.findByTestId(`user-row-${USER.id}`)
-    fireEvent.click(screen.getByTestId('user-disable'))
+    fireEvent.click(screen.getByTestId(`user-select-${USER.id}`))
+    await confirmAction('user-disable')
 
     expect(await screen.findByTestId('user-step-up-required')).toHaveTextContent('免问窗口')
     expect(window.location.pathname).toBe('/admin/users')
     expect(screen.queryByTestId('user-error')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('管理会话条的登出', () => {
+  it('登出被拒时保留当前会话并给提示，不回登录页', async () => {
+    renderAt(
+      '/admin/users',
+      adminFetch({
+        permissions: SYSADMIN,
+        routes: (request, path) => {
+          if (path === '/api/admin/users' && request.method === 'GET') return json({ users: [USER] })
+          if (path === '/auth/logout') return json({ message: '服务暂时不可用' }, 503)
+          return json({})
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByTestId('logout'))
+
+    expect(await screen.findByTestId('logout-error')).toHaveTextContent('退出失败')
+    expect(screen.getByTestId('logout-error')).toHaveTextContent('当前会话仍然有效')
+    expect(accessToken()).toBe('access-admin')
+    expect(window.location.pathname).toBe('/admin/users')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('登出网络异常时保留当前会话并给提示', async () => {
+    renderAt(
+      '/admin/users',
+      adminFetch({
+        permissions: SYSADMIN,
+        routes: (request, path) => {
+          if (path === '/api/admin/users' && request.method === 'GET') return json({ users: [USER] })
+          if (path === '/auth/logout') throw new TypeError('network down')
+          return json({})
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByTestId('logout'))
+
+    expect(await screen.findByTestId('logout-error')).toHaveTextContent('网络异常，请稍后重试。')
+    expect(accessToken()).toBe('access-admin')
+    expect(window.location.pathname).toBe('/admin/users')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('退出全部先确认：点取消不发请求，确认后才结束会话并回登录页', async () => {
+    const calls: string[] = []
+    renderAt(
+      '/admin/users',
+      adminFetch({
+        permissions: SYSADMIN,
+        routes: (request, path) => {
+          if (path === '/api/admin/users' && request.method === 'GET') return json({ users: [USER] })
+          if (path === '/auth/logout-all') {
+            calls.push(path)
+            return json({})
+          }
+          return json({})
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByTestId('logout-all'))
+    const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('全部会话')
+    expect(calls).toEqual([])
+
+    fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect(calls).toEqual([])
+    expect(accessToken()).toBe('access-admin')
+
+    await confirmAction('logout-all')
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(accessToken()).toBeNull()
+    expect(calls).toEqual(['/auth/logout-all'])
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('自己的登出不加确认，点下去就结束这一条会话', async () => {
+    const calls: string[] = []
+    renderAt(
+      '/admin/users',
+      adminFetch({
+        permissions: SYSADMIN,
+        routes: (request, path) => {
+          if (path === '/api/admin/users' && request.method === 'GET') return json({ users: [USER] })
+          if (path === '/auth/logout') {
+            calls.push(path)
+            return json({})
+          }
+          return json({})
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByTestId('logout'))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(accessToken()).toBeNull()
+    expect(calls).toEqual(['/auth/logout'])
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 })

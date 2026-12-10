@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { SafetyOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
@@ -10,6 +10,7 @@ import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { recoveryCodesPath } from './paths.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
+import { useThrottle } from './throttle.js'
 
 export interface BindScreenProps {
   portal: Portal
@@ -33,6 +34,9 @@ export function BindScreen({
 }: BindScreenProps) {
   const [totp, setTotp] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
   // 失败次数跟着凭证走：换了一张凭证就从头数。
   const [rejected, setRejected] = useState({ token: step.stepToken, count: 0 })
   const failures = rejected.token === step.stepToken ? rejected.count : 0
@@ -41,47 +45,61 @@ export function BindScreen({
     event.preventDefault()
     const code = totp.trim()
     if (!/^\d{6}$/.test(code)) return
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     setError(null)
-    let response: Response
     try {
-      response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
-      })
-    } catch {
-      setError(NETWORK_TEXT)
-      return
-    }
-    if (!response.ok) {
-      const failed = failures + 1
-      setRejected({ token: step.stepToken, count: failed })
-      const kind = classifyStepFailure(response.status, step.issuedAt, failed)
-      const text = stepFailureText(kind, REJECTED)
-      if (kind === 'expired' || kind === 'exhausted') {
-        onExpired?.()
-        backToLogin(portal, text)
+      let response: Response
+      try {
+        response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ stepToken: step.stepToken, totp: code }),
+        })
+      } catch {
+        setError(NETWORK_TEXT)
         return
       }
-      setError(text)
-      return
+      // 429 是这个地址被退避，不是动态口令不对，也不计入这张凭证的失败次数。
+      if (response.status === 429) {
+        await throttle.hold(response)
+        return
+      }
+      if (!response.ok) {
+        const failed = failures + 1
+        setRejected({ token: step.stepToken, count: failed })
+        const kind = classifyStepFailure(response.status, step.issuedAt, failed)
+        const text = stepFailureText(kind, REJECTED)
+        if (kind === 'expired' || kind === 'exhausted') {
+          onExpired?.()
+          backToLogin(portal, text)
+          return
+        }
+        setError(text)
+        return
+      }
+      let result: ReturnType<typeof LoginResultSchema.parse>
+      try {
+        result = LoginResultSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      if ('stepToken' in result || !('recoveryCodes' in result)) {
+        setError('绑定未完成，请重新登录。')
+        return
+      }
+      rememberAccessToken(result.accessToken)
+      onSession(result.accessToken)
+      onCodes({ portal, codes: result.recoveryCodes })
+      window.history.pushState(null, '', recoveryCodesPath(portal))
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
-    let result: ReturnType<typeof LoginResultSchema.parse>
-    try {
-      result = LoginResultSchema.parse(await response.json())
-    } catch {
-      setError(UNAVAILABLE_TEXT)
-      return
-    }
-    if ('stepToken' in result || !('recoveryCodes' in result)) {
-      setError('绑定未完成，请重新登录。')
-      return
-    }
-    rememberAccessToken(result.accessToken)
-    onSession(result.accessToken)
-    onCodes({ portal, codes: result.recoveryCodes })
-    window.history.pushState(null, '', recoveryCodesPath(portal))
-    window.dispatchEvent(new PopStateEvent('popstate'))
   }
 
   return (
@@ -110,8 +128,18 @@ export function BindScreen({
               onChange={(event) => setTotp(event.target.value)}
             />
           </Form.Item>
-          {error ? <ErrorNotice testId="login-bind-error">{error}</ErrorNotice> : null}
-          <Button data-testid="login-bind-submit" htmlType="submit" type="primary" size="large" block>
+          {throttle.notice ?? error ? (
+            <ErrorNotice testId="login-bind-error">{throttle.notice ?? error}</ErrorNotice>
+          ) : null}
+          <Button
+            data-testid="login-bind-submit"
+            htmlType="submit"
+            type="primary"
+            size="large"
+            block
+            loading={submitting}
+            disabled={submitting || throttle.blocked}
+          >
             绑定
           </Button>
         </Form>

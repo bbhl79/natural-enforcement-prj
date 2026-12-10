@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { Button, Checkbox, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
@@ -8,6 +8,7 @@ import { clearLoginNotice, loginNotice } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
+import { useThrottle } from './throttle.js'
 
 export interface LoginScreenProps {
   portal: Portal
@@ -41,6 +42,8 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(remembered !== '')
   const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
   // 被送回登录页时留下的提示（步骤过期、登录状态失效），提交或离开登录屏后清掉。
   const [error, setError] = useState<string | null>(() => loginNotice(portal))
   const [forgot, setForgot] = useState(false)
@@ -54,6 +57,9 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
     setSubmitting(true)
     setError(null)
     try {
@@ -62,6 +68,11 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ loginName, password, portal }),
       })
+      // 429 是这个地址被退避，不是用户名或口令不对：提示说清是操作过于频繁、还要等多久。
+      if (response.status === 429) {
+        await throttle.hold(response)
+        return
+      }
       const parsed = LoginResultSchema.safeParse(await response.json())
       if (!parsed.success) {
         setError('登录失败，请检查用户名与口令后重试。')
@@ -100,6 +111,7 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
     } catch {
       setError('网络异常，请稍后重试。')
     } finally {
+      busy.current = false
       setSubmitting(false)
     }
   }
@@ -113,7 +125,7 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
           ? '请输入管理账号信息，进入监督监管与执法协同管理端。'
           : '请输入您的账号信息以继续使用系统。'
       }
-      notice={error}
+      notice={throttle.notice ?? error}
     >
       <form data-testid="login-form" onSubmit={(event) => void submit(event)}>
         <Form component="div" layout="vertical">
@@ -159,6 +171,7 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
             size="large"
             block
             loading={submitting}
+            disabled={submitting || throttle.blocked}
           >
             登录
           </Button>

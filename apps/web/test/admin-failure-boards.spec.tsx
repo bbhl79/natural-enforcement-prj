@@ -6,6 +6,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const ME = 'from-session'
@@ -190,7 +191,7 @@ describe('会话屏的刷新与失败', () => {
     )
     const row = await screen.findByTestId(`session-person-${OTHER}`)
     expect(row).toHaveTextContent('管理端')
-    fireEvent.click(within(row).getByTestId('session-revoke'))
+    await confirmAction('session-revoke', within(row).getByTestId('session-revoke'))
 
     await waitFor(() => expect(screen.getByTestId(`session-person-${OTHER}`)).toHaveTextContent('无在线会话'))
     expect(listed).toBe(2)
@@ -215,7 +216,7 @@ describe('会话屏的刷新与失败', () => {
       }),
     )
     const row = await screen.findByTestId(`session-person-${OTHER}`)
-    fireEvent.click(within(row).getByTestId('session-revoke'))
+    await confirmAction('session-revoke', within(row).getByTestId('session-revoke'))
 
     expect(await screen.findByTestId('session-error')).toHaveTextContent('目标会话已经结束')
     expect(screen.getByTestId(`session-person-${OTHER}`)).toHaveTextContent('管理端')

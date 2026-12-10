@@ -14,6 +14,8 @@ import {
   type AdminUserList,
 } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { presetRoleLabel } from '../lib/labels.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -80,7 +82,8 @@ export function AdminUserScreen({
     await load()
   }
 
-  const target = users.find((user) => user.id === selectedId) ?? users[0]
+  // 操作对象必须显式选中：没有选中行时没有对象，动作按钮禁用。
+  const target = users.find((user) => user.id === selectedId)
 
   const renameUser = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -112,8 +115,7 @@ export function AdminUserScreen({
     await load()
   }
 
-  const reset = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
+  const reset = async (): Promise<void> => {
     if (!target) return
     const response = await post(ADMIN_USER_ROUTES.resetPassword.replace(':id', target.id), {
       password: resetPassword,
@@ -137,7 +139,9 @@ export function AdminUserScreen({
       {error ? <ErrorNotice testId="user-error">{error}</ErrorNotice> : null}
       <ContentCard
         title="用户列表"
-        description="选择一行后进行改名、停用、启用或重置口令。"
+        description={
+          canManage ? '选择一行后进行改名、停用、启用或重置口令。' : '只读查看：当前账号没有用户管理权限。'
+        }
         extra={<span className="ne-muted">共 {users.length} 位</span>}
       >
         <div className="ne-table">
@@ -145,7 +149,7 @@ export function AdminUserScreen({
             <span>登录名 / 显示名</span>
             <span>状态</span>
             <span>角色</span>
-            <span>操作</span>
+            {canManage ? <span>操作</span> : null}
           </div>
           {users.map((user) => (
             <div
@@ -167,18 +171,21 @@ export function AdminUserScreen({
                 </StatusTag>
               </div>
               <div data-label="角色">
-                <StatusTag tone="brand">{user.presetAdminRole ?? '自定义'}</StatusTag>
+                <StatusTag tone="brand">{presetRoleLabel(user.presetAdminRole)}</StatusTag>
               </div>
-              <div className="ne-table__cell--actions" data-label="操作">
-                <Button
-                  data-testid={`user-select-${user.id}`}
-                  htmlType="button"
-                  size="small"
-                  onClick={() => setSelectedId(user.id)}
-                >
-                  选择
-                </Button>
-              </div>
+              {canManage ? (
+                <div className="ne-table__cell--actions" data-label="操作">
+                  {selectedId === user.id ? <StatusTag tone="success">当前</StatusTag> : null}
+                  <Button
+                    data-testid={`user-select-${user.id}`}
+                    htmlType="button"
+                    size="small"
+                    onClick={() => setSelectedId(user.id)}
+                  >
+                    选择
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ))}
           {users.length === 0 ? <EmptyState>暂无用户</EmptyState> : null}
@@ -223,7 +230,10 @@ export function AdminUserScreen({
             </form>
           </ContentCard>
 
-          <ContentCard title="用户操作" description={target ? `当前对象：${target.displayName}` : '先在列表中选择用户。'}>
+          <ContentCard
+            title="用户操作"
+            description={target ? `当前对象：${target.displayName}（${target.loginName}）` : '请先选择用户。'}
+          >
             <form data-testid="user-rename-form" className="ne-form" onSubmit={(event) => void renameUser(event)}>
               <FormField label="新显示名" htmlFor="user-rename-display-name">
                 <Input
@@ -234,24 +244,38 @@ export function AdminUserScreen({
                   onChange={(event) => setRenameName(event.target.value)}
                 />
               </FormField>
-              <Button data-testid="user-rename" htmlType="submit">
+              <Button data-testid="user-rename" htmlType="submit" disabled={!target}>
                 改显示名
               </Button>
             </form>
 
             <div className="ne-row">
-              <Button data-testid="user-disable" htmlType="button" danger onClick={() => void setEnabled(false)}>
-                停用
-              </Button>
-              <Button data-testid="user-enable" htmlType="button" onClick={() => void setEnabled(true)}>
+              <ConfirmAction
+                testId="user-disable"
+                okText="停用"
+                title={`停用「${target?.displayName ?? ''}」？`}
+                description="停用后该用户不能登录，其步骤凭证作废，并结束全部会话；之后可以重新启用。"
+                onConfirm={() => void setEnabled(false)}
+              >
+                <Button data-testid="user-disable" htmlType="button" danger disabled={!target}>
+                  停用
+                </Button>
+              </ConfirmAction>
+              <Button
+                data-testid="user-enable"
+                htmlType="button"
+                disabled={!target}
+                onClick={() => void setEnabled(true)}
+              >
                 重新启用
               </Button>
             </div>
 
+            {/* 回车不绕过确认：重置口令只能经确认按钮提交。 */}
             <form
               data-testid="user-reset-password-form"
               className="ne-form"
-              onSubmit={(event) => void reset(event)}
+              onSubmit={(event) => event.preventDefault()}
             >
               <FormField label="新口令" htmlFor="user-reset-password-value">
                 <Input.Password
@@ -263,9 +287,17 @@ export function AdminUserScreen({
                   onChange={(event) => setResetPassword(event.target.value)}
                 />
               </FormField>
-              <Button data-testid="user-reset-password" htmlType="submit">
-                重置口令
-              </Button>
+              <ConfirmAction
+                testId="user-reset-password"
+                okText="重置口令"
+                title={`重置「${target?.displayName ?? ''}」的口令？`}
+                description="重置后该用户的全部会话立即结束，下次登录必须先改密。"
+                onConfirm={() => void reset()}
+              >
+                <Button data-testid="user-reset-password" htmlType="button" disabled={!target}>
+                  重置口令
+                </Button>
+              </ConfirmAction>
             </form>
           </ContentCard>
         </div>

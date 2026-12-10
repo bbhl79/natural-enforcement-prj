@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { SafetyOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
@@ -15,6 +15,7 @@ import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { forcedPasswordPath, recoveryCodesPath, secondFactorPath } from './paths.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
+import { useThrottle } from './throttle.js'
 
 export interface SecondFactorScreenProps {
   portal: Portal
@@ -39,6 +40,9 @@ export function SecondFactorScreen({
   const [totp, setTotp] = useState('')
   const [recoveryCode, setRecoveryCode] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
   // 失败次数跟着凭证走：换了一张凭证就从头数。
   const [rejected, setRejected] = useState({ token: step.stepToken, count: 0 })
   const failures = rejected.token === step.stepToken ? rejected.count : 0
@@ -60,63 +64,77 @@ export function SecondFactorScreen({
           ? { stepToken: step.stepToken, recoveryCode: recovery }
           : null
     if (!body) return
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     setError(null)
-    let response: Response
     try {
-      response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    } catch {
-      setError(NETWORK_TEXT)
-      return
-    }
-    if (!response.ok) {
-      const failed = failures + 1
-      setRejected({ token: step.stepToken, count: failed })
-      const kind = classifyStepFailure(response.status, step.issuedAt, failed)
-      const text = stepFailureText(
-        kind,
-        'recoveryCode' in body ? '恢复码不正确或已使用，请重新输入。' : '动态口令不正确，请重新输入。',
-      )
-      if (kind === 'expired' || kind === 'exhausted') {
-        onExpired?.()
-        backToLogin(portal, text)
+      let response: Response
+      try {
+        response = await fetchImpl(new URL(AUTH_ROUTES.secondFactor, resolveApiBaseUrl()), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      } catch {
+        setError(NETWORK_TEXT)
         return
       }
-      setError(text)
-      return
-    }
-    let result: ReturnType<typeof LoginResultSchema.parse>
-    try {
-      result = LoginResultSchema.parse(await response.json())
-    } catch {
-      setError(UNAVAILABLE_TEXT)
-      return
-    }
-    if ('stepToken' in result) {
-      if (result.step === 'changePassword') {
-        onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
-        go(forcedPasswordPath(portal))
+      // 429 是这个地址被退避，不是动态口令或恢复码不对，也不计入这张凭证的失败次数。
+      if (response.status === 429) {
+        await throttle.hold(response)
         return
       }
-      if (result.step === 'secondFactor') {
-        onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
-        go(secondFactorPath(portal))
+      if (!response.ok) {
+        const failed = failures + 1
+        setRejected({ token: step.stepToken, count: failed })
+        const kind = classifyStepFailure(response.status, step.issuedAt, failed)
+        const text = stepFailureText(
+          kind,
+          'recoveryCode' in body ? '恢复码不正确或已使用，请重新输入。' : '动态口令不正确，请重新输入。',
+        )
+        if (kind === 'expired' || kind === 'exhausted') {
+          onExpired?.()
+          backToLogin(portal, text)
+          return
+        }
+        setError(text)
         return
       }
-      setError('登录流程状态异常，请重新登录。')
-      return
+      let result: ReturnType<typeof LoginResultSchema.parse>
+      try {
+        result = LoginResultSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      if ('stepToken' in result) {
+        if (result.step === 'changePassword') {
+          onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
+          go(forcedPasswordPath(portal))
+          return
+        }
+        if (result.step === 'secondFactor') {
+          onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
+          go(secondFactorPath(portal))
+          return
+        }
+        setError('登录流程状态异常，请重新登录。')
+        return
+      }
+      rememberAccessToken(result.accessToken)
+      onSession(result.accessToken)
+      if ('recoveryCodes' in result && onCodes) {
+        onCodes({ portal, codes: result.recoveryCodes })
+        go(recoveryCodesPath(portal))
+        return
+      }
+      go(portal === 'admin' ? '/admin' : '/')
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
-    rememberAccessToken(result.accessToken)
-    onSession(result.accessToken)
-    if ('recoveryCodes' in result && onCodes) {
-      onCodes({ portal, codes: result.recoveryCodes })
-      go(recoveryCodesPath(portal))
-      return
-    }
-    go(portal === 'admin' ? '/admin' : '/')
   }
 
   return (
@@ -147,8 +165,18 @@ export function SecondFactorScreen({
               onChange={(event) => setRecoveryCode(event.target.value)}
             />
           </Form.Item>
-          {error ? <ErrorNotice testId="login-mfa-error">{error}</ErrorNotice> : null}
-          <Button data-testid="login-mfa-submit" htmlType="submit" type="primary" size="large" block>
+          {throttle.notice ?? error ? (
+            <ErrorNotice testId="login-mfa-error">{throttle.notice ?? error}</ErrorNotice>
+          ) : null}
+          <Button
+            data-testid="login-mfa-submit"
+            htmlType="submit"
+            type="primary"
+            size="large"
+            block
+            loading={submitting}
+            disabled={submitting || throttle.blocked}
+          >
             校验
           </Button>
         </Form>

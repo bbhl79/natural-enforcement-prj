@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
 import {
@@ -10,10 +10,14 @@ import {
 } from '../api.js'
 import App from '../App.js'
 import { AppShell } from '../ui/AppShell.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { DesignGallery } from '../ui/DesignGallery.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { AdminHome } from './AdminHome.js'
+import { authedFetch } from './authed-fetch.js'
+import { failureOfError, leaveFailureText, readFailure } from './failure.js'
 import { accessToken, forgetAccessToken } from './memory.js'
-import { accountRecoveryPath } from './paths.js'
+import { accountRecoveryPath, loginPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
 
 export interface BusinessAppProps {
@@ -55,19 +59,33 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
   const scopes = useCallerScopesQuery()
   const health = useHealthQuery(undefined, { pollingInterval: 10_000 })
-  const leave = (path: string, body?: string): void => {
-    const token = accessToken()
-    forgetAccessToken()
-    window.history.pushState(null, '', '/login')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    void (fetchImpl ?? fetch)(new URL(path, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body ? { body } : {}),
-    })
+  const [leaving, setLeaving] = useState(false)
+  const leavingRef = useRef(false)
+  const [leaveError, setLeaveError] = useState<string | null>(null)
+  // 请求成功才清本地令牌并回登录页；被拒或网络异常时当前会话留着，并给一句提示。
+  const leave = async (path: string, body?: string): Promise<void> => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
+    setLeaveError(null)
+    try {
+      const response = await authedFetch(fetchImpl ?? fetch, new URL(path, resolveApiBaseUrl()), {
+        method: 'POST',
+        ...(body ? { headers: { 'content-type': 'application/json' }, body } : {}),
+      })
+      if (!response.ok) {
+        setLeaveError(leaveFailureText(await readFailure(response)))
+        return
+      }
+      forgetAccessToken()
+      window.history.pushState(null, '', loginPath('business'))
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    } catch (caught) {
+      setLeaveError(leaveFailureText(failureOfError(caught)))
+    } finally {
+      leavingRef.current = false
+      setLeaving(false)
+    }
   }
   const online = health.data?.status === 'ok'
 
@@ -120,13 +138,23 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             data-testid="logout"
             htmlType="button"
             size="small"
-            onClick={() => leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'business' }))}
+            disabled={leaving}
+            onClick={() => void leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'business' }))}
           >
             登出
           </Button>
-          <Button data-testid="logout-all" htmlType="button" size="small" onClick={() => leave(AUTH_ROUTES.logoutAll)}>
-            退出全部
-          </Button>
+          <ConfirmAction
+            testId="logout-all"
+            okText="退出全部"
+            title="退出全部会话？"
+            description="该账号在业务端与管理端的全部会话都会结束，需要重新登录。"
+            onConfirm={() => void leave(AUTH_ROUTES.logoutAll)}
+          >
+            <Button data-testid="logout-all" htmlType="button" size="small" disabled={leaving}>
+              退出全部
+            </Button>
+          </ConfirmAction>
+          {leaveError ? <ErrorNotice testId="logout-error">{leaveError}</ErrorNotice> : null}
         </div>
       }
       pageTitle="执法点位"

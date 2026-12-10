@@ -6,6 +6,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(() => {
@@ -134,9 +135,34 @@ describe('专班屏幕', () => {
       }),
     )
     expect(await screen.findByTestId('taskforce-list')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('taskforce-archive'))
+    await confirmAction('taskforce-archive')
     expect(await screen.findByTestId('taskforce-step-up-required')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/taskforces')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('归档先确认：气泡写明专班和后果，点取消不发请求', async () => {
+    const writes: string[] = []
+    renderAt(
+      screenFetch({
+        onWrite: (path, method) => {
+          writes.push(`${method} ${path}`)
+          return json({})
+        },
+      }),
+    )
+    expect(await screen.findByTestId('taskforce-list')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('taskforce-archive'))
+
+    const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('专项')
+    expect(popup).toHaveTextContent('全部成员授予立即失效')
+    expect(writes).toEqual([])
+    fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect(writes).toEqual([])
+
+    await confirmAction('taskforce-archive')
+    await waitFor(() => expect(writes).toEqual([`POST /api/admin/taskforces/${TASKFORCE.id}/archive`]))
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('牵头组织与成员按名称选择，不要求填标识', async () => {

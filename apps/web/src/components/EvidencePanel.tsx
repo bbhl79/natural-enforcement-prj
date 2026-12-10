@@ -19,23 +19,30 @@ import type { CallerScope, EvidenceRecordDto } from '@ne/contracts'
 import { neApi, resolveApiBaseUrl, useUploadEvidenceMutation } from '../api.js'
 import { useAppDispatch } from '../store.js'
 import { formatBytes, shortSha } from '../lib/format.js'
+import { clearanceLabel } from '../lib/labels.js'
 import { canAssignMark } from '../lib/mark-visibility.js'
 import { scopeLabel } from '../lib/scope-label.js'
-import { accessToken } from '../session/memory.js'
+import { authedFetch } from '../session/authed-fetch.js'
+import { failureText, NETWORK_TEXT, readFailure } from '../session/failure.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { FormField } from '../ui/FormField.js'
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
-  pending: { color: 'processing', label: 'pending（后台处理中）' },
+  pending: { color: 'processing', label: '后台处理中' },
   ready: { color: 'success', label: 'ready（sha256 已回写）' },
   failed: { color: 'error', label: 'failed' },
 }
 
-async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<void> {
-  const token = accessToken()
-  const response = await fetch(new URL(record.contentPath, resolveApiBaseUrl()), {
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-  })
-  if (!response.ok) return
+/** 取同源字节并由页面保存。被拒或网络异常时返回一句提示，不静默。 */
+async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<string | null> {
+  let response: Response
+  try {
+    // 带访问令牌的请求：令牌失效时静默刷新一次；刷新失败由 authedFetch 送回登录页并留下提示。
+    response = await authedFetch(fetch, new URL(record.contentPath, resolveApiBaseUrl()))
+  } catch {
+    return NETWORK_TEXT
+  }
+  if (!response.ok) return failureText(await readFailure(response))
   const blob = await response.blob()
   const href = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
@@ -43,6 +50,7 @@ async function saveEvidenceBytes(record: EvidenceRecordDto): Promise<void> {
   anchor.download = record.originalName
   anchor.click()
   URL.revokeObjectURL(href)
+  return null
 }
 
 export function EvidenceDetails({
@@ -52,7 +60,13 @@ export function EvidenceDetails({
   record: EvidenceRecordDto
   scope?: CallerScope
 }) {
+  const [downloadError, setDownloadError] = useState<string | null>(null)
   const tag = STATUS_TAG[record.status] ?? { color: 'default', label: record.status }
+  const download = async (): Promise<void> => {
+    setDownloadError(null)
+    const failed = await saveEvidenceBytes(record)
+    if (failed !== null) setDownloadError(failed)
+  }
   return (
     <Descriptions className="mt-4" size="small" bordered column={1}>
       <Descriptions.Item label="记录 ID">
@@ -80,11 +94,12 @@ export function EvidenceDetails({
           data-testid="evidence-download"
           htmlType="button"
           onClick={() => {
-            void saveEvidenceBytes(record)
+            void download()
           }}
         >
           下载
         </Button>
+        {downloadError ? <ErrorNotice testId="evidence-download-error">{downloadError}</ErrorNotice> : null}
       </Descriptions.Item>
       {record.error && (
         <Descriptions.Item label="错误">
@@ -248,9 +263,9 @@ export default function EvidencePanel({
                 }
               >
                 <option value="" />
-                <option value="routine">routine</option>
-                <option value="restricted">restricted</option>
-                <option value="controlled">controlled</option>
+                <option value="routine">{clearanceLabel('routine')}</option>
+                <option value="restricted">{clearanceLabel('restricted')}</option>
+                <option value="controlled">{clearanceLabel('controlled')}</option>
               </select>
             </FormField>
           )}

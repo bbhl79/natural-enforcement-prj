@@ -15,6 +15,7 @@ import {
   type TaskforceList,
 } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -173,18 +174,26 @@ export function TaskforceScreen({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
               >
                 编入
               </Button>
-              <Button
-                data-testid="taskforce-archive"
-                htmlType="button"
-                danger
-                autoInsertSpace={false}
-                onClick={() => {
+              <ConfirmAction
+                testId="taskforce-archive"
+                okText="归档"
+                title={`归档「${first?.displayName ?? ''}」？`}
+                description="归档后不能再打开，该专班上的全部成员授予立即失效。"
+                onConfirm={() => {
                   if (!first) return
                   void send(ADMIN_TASKFORCE_ROUTES.archive.replace(':id', first.id), 'POST', null)
                 }}
               >
-                归档
-              </Button>
+                <Button
+                  data-testid="taskforce-archive"
+                  htmlType="button"
+                  danger
+                  autoInsertSpace={false}
+                  disabled={!first}
+                >
+                  归档
+                </Button>
+              </ConfirmAction>
             </div>
           </div>
         </ContentCard>

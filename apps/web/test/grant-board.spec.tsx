@@ -6,6 +6,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(() => {
@@ -427,5 +428,58 @@ describe('授权屏幕', () => {
     expect(row).toHaveTextContent('广州市规划和自然资源局')
     expect(row).not.toHaveTextContent(AFFILIATION.id)
     expect(row).not.toHaveTextContent(AFFILIATION.organizationId)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('解除组织归属先确认：气泡写明组织和后果，点取消不发请求', async () => {
+    const calls: string[] = []
+    renderAt(
+      boardFetch({
+        onWrite: (path, method) => {
+          calls.push(`${method} ${path}`)
+          return json({ id: AFFILIATION.id, removed: true })
+        },
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    await screen.findByTestId(`affiliation-row-${AFFILIATION.id}`)
+    fireEvent.click(screen.getByTestId('affiliation-remove'))
+
+    const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('广州市规划和自然资源局')
+    expect(popup).toHaveTextContent('角色授予会一并解除')
+    expect(calls).toEqual([])
+    fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect(calls).toEqual([])
+
+    await confirmAction('affiliation-remove')
+    await waitFor(() => expect(calls).toEqual([`DELETE /api/admin/affiliations/${AFFILIATION.id}`]))
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('归属上的三员角色显示中文名，自定义角色仍显示标识', async () => {
+    renderAt(
+      boardFetch({
+        affiliations: [
+          {
+            ...AFFILIATION,
+            roles: [
+              { code: 'sysadmin', preset: true },
+              { code: 'field-view', preset: false },
+            ],
+          },
+        ],
+      }),
+    )
+    expect(await screen.findByTestId('grant-board')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('grant-user'), { target: { value: USER.id } })
+    const roles = await screen.findByTestId(`affiliation-roles-${AFFILIATION.id}`)
+    expect(roles).toHaveTextContent('系统管理员')
+    expect(roles).not.toHaveTextContent('sysadmin')
+    expect(roles).toHaveTextContent('field-view')
+
+    const picker = screen.getByTestId('role-select')
+    expect(within(picker).getByRole('option', { name: '系统管理员' })).toHaveValue('sysadmin')
+    expect(within(picker).getByRole('option', { name: 'field-view' })).toHaveValue('field-view')
   }, SLOW_QEMU_TIMEOUT_MS)
 })

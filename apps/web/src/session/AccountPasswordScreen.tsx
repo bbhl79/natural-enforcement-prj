@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { LockOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, PasswordChangedSchema, type Portal } from '@ne/contracts'
@@ -10,6 +10,7 @@ import { authedFetch } from './authed-fetch.js'
 import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
 import { forgetAccessToken } from './memory.js'
 import { loginPath } from './paths.js'
+import { useThrottle } from './throttle.js'
 
 export interface AccountPasswordScreenProps {
   portal: Portal
@@ -29,37 +30,54 @@ export function AccountPasswordScreen({ portal, fetchImpl = fetch, onSignedOut }
   const [currentPassword, setCurrentPassword] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     setError(null)
-    let response: Response
     try {
-      response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.password, resolveApiBaseUrl()), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ currentPassword, password }),
-      })
-    } catch {
-      setError(NETWORK_TEXT)
-      return
+      let response: Response
+      try {
+        response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.password, resolveApiBaseUrl()), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ currentPassword, password }),
+        })
+      } catch {
+        setError(NETWORK_TEXT)
+        return
+      }
+      // 429 是这个地址被退避，不是当前口令不对。
+      if (response.status === 429) {
+        await throttle.hold(response)
+        return
+      }
+      if (!response.ok) {
+        // 会话还在时的 401 就是当前口令不对；令牌失效由 authedFetch 刷新或送回登录页。
+        if (response.status === 401) setError(WRONG_CURRENT)
+        else if (response.status === 400) setError(REJECTED_NEW)
+        else setError(failureText(await readFailure(response)))
+        return
+      }
+      try {
+        PasswordChangedSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      forgetAccessToken()
+      onSignedOut()
+      go(loginPath(portal))
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
-    if (!response.ok) {
-      // 会话还在时的 401 就是当前口令不对；令牌失效由 authedFetch 刷新或送回登录页。
-      if (response.status === 401) setError(WRONG_CURRENT)
-      else if (response.status === 400) setError(REJECTED_NEW)
-      else setError(failureText(await readFailure(response)))
-      return
-    }
-    try {
-      PasswordChangedSchema.parse(await response.json())
-    } catch {
-      setError(UNAVAILABLE_TEXT)
-      return
-    }
-    forgetAccessToken()
-    onSignedOut()
-    go(loginPath(portal))
   }
 
   return (
@@ -97,8 +115,17 @@ export function AccountPasswordScreen({ portal, fetchImpl = fetch, onSignedOut }
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Form.Item>
-              {error ? <ErrorNotice testId="account-password-error">{error}</ErrorNotice> : null}
-              <Button data-testid="account-password-submit" htmlType="submit" type="primary" block>
+              {throttle.notice ?? error ? (
+                <ErrorNotice testId="account-password-error">{throttle.notice ?? error}</ErrorNotice>
+              ) : null}
+              <Button
+                data-testid="account-password-submit"
+                htmlType="submit"
+                type="primary"
+                block
+                loading={submitting}
+                disabled={submitting || throttle.blocked}
+              >
                 改密
               </Button>
             </Form>

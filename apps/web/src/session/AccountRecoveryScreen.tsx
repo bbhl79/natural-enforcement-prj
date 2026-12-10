@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { SafetyOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, RecoveryCodesIssuedSchema, type Portal } from '@ne/contracts'
@@ -8,6 +8,7 @@ import { ContentCard } from '../ui/ContentCard.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { authedFetch } from './authed-fetch.js'
 import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
+import { useThrottle } from './throttle.js'
 
 export interface AccountRecoveryScreenProps {
   portal: Portal
@@ -31,37 +32,54 @@ export function AccountRecoveryScreen({
 }: AccountRecoveryScreenProps) {
   const [totp, setTotp] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const code = totp.trim()
     if (!/^\d{6}$/.test(code)) return
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     setError(null)
-    let response: Response
     try {
-      response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.recoveryCodesRegenerate, resolveApiBaseUrl()), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ totp: code }),
-      })
-    } catch {
-      setError(NETWORK_TEXT)
-      return
+      let response: Response
+      try {
+        response = await authedFetch(fetchImpl, new URL(AUTH_ROUTES.recoveryCodesRegenerate, resolveApiBaseUrl()), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ totp: code }),
+        })
+      } catch {
+        setError(NETWORK_TEXT)
+        return
+      }
+      // 429 是这个地址被退避，不是动态口令不对。
+      if (response.status === 429) {
+        await throttle.hold(response)
+        return
+      }
+      if (!response.ok) {
+        // 会话还在时的 401 就是动态口令不对；令牌失效由 authedFetch 刷新或送回登录页。
+        if (response.status === 401) setError(WRONG_TOTP)
+        else setError(failureText(await readFailure(response)))
+        return
+      }
+      let issued: ReturnType<typeof RecoveryCodesIssuedSchema.parse>
+      try {
+        issued = RecoveryCodesIssuedSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      onCodes(issued.recoveryCodes)
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
-    if (!response.ok) {
-      // 会话还在时的 401 就是动态口令不对；令牌失效由 authedFetch 刷新或送回登录页。
-      if (response.status === 401) setError(WRONG_TOTP)
-      else setError(failureText(await readFailure(response)))
-      return
-    }
-    let issued: ReturnType<typeof RecoveryCodesIssuedSchema.parse>
-    try {
-      issued = RecoveryCodesIssuedSchema.parse(await response.json())
-    } catch {
-      setError(UNAVAILABLE_TEXT)
-      return
-    }
-    onCodes(issued.recoveryCodes)
   }
 
   return (
@@ -103,8 +121,17 @@ export function AccountRecoveryScreen({
                   onChange={(event) => setTotp(event.target.value)}
                 />
               </Form.Item>
-              {error ? <ErrorNotice testId="account-recovery-error">{error}</ErrorNotice> : null}
-              <Button data-testid="account-recovery-submit" htmlType="submit" type="primary" block>
+              {throttle.notice ?? error ? (
+                <ErrorNotice testId="account-recovery-error">{throttle.notice ?? error}</ErrorNotice>
+              ) : null}
+              <Button
+                data-testid="account-recovery-submit"
+                htmlType="submit"
+                type="primary"
+                block
+                loading={submitting}
+                disabled={submitting || throttle.blocked}
+              >
                 重新生成
               </Button>
             </Form>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { LockOutlined } from '@ant-design/icons'
 import { Button, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
@@ -10,6 +10,7 @@ import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
 import type { StepCredential } from './step.js'
+import { useThrottle } from './throttle.js'
 
 export interface ForcedPasswordScreenProps {
   portal: Portal
@@ -34,6 +35,9 @@ export function ForcedPasswordScreen({
 }: ForcedPasswordScreenProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const throttle = useThrottle()
   // 失败次数跟着凭证走：换了一张凭证就从头数。
   const [rejected, setRejected] = useState({ token: step.stepToken, count: 0 })
   const failures = rejected.token === step.stepToken ? rejected.count : 0
@@ -45,65 +49,79 @@ export function ForcedPasswordScreen({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    // 提交中不再受理第二次：一次输错只记一次鉴别失败。
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     setError(null)
-    let response: Response
     try {
-      response = await fetchImpl(new URL(AUTH_ROUTES.loginPassword, resolveApiBaseUrl()), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ stepToken: step.stepToken, password }),
-      })
-    } catch {
-      setError(NETWORK_TEXT)
-      return
-    }
-    if (!response.ok) {
-      const failed = failures + 1
-      setRejected({ token: step.stepToken, count: failed })
-      const kind = classifyStepFailure(response.status, step.issuedAt, failed)
-      if (kind === 'expired' || kind === 'exhausted') {
-        onExpired?.()
-        backToLogin(portal, kind === 'exhausted' ? EXHAUSTED : stepFailureText(kind, REJECTED))
-        return
-      }
-      setError(stepFailureText(kind, REJECTED))
-      return
-    }
-    let result: ReturnType<typeof LoginResultSchema.parse>
-    try {
-      result = LoginResultSchema.parse(await response.json())
-    } catch {
-      setError(UNAVAILABLE_TEXT)
-      return
-    }
-    if ('stepToken' in result) {
-      if (result.step === 'secondFactor') {
-        onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
-        go(secondFactorPath(portal))
-        return
-      }
-      if (result.step === 'bindSecondFactor') {
-        onStep({
-          portal,
-          step: 'bindSecondFactor',
-          stepToken: result.stepToken,
-          otpauthUri: result.otpauthUri,
-          secret: result.secret,
+      let response: Response
+      try {
+        response = await fetchImpl(new URL(AUTH_ROUTES.loginPassword, resolveApiBaseUrl()), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ stepToken: step.stepToken, password }),
         })
-        go(bindPath(portal))
+      } catch {
+        setError(NETWORK_TEXT)
         return
       }
-      if (result.step === 'changePassword') {
-        onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
-        go(forcedPasswordPath(portal))
+      // 429 是这个地址被退避，不是新口令没通过校验，也不计入这张凭证的失败次数。
+      if (response.status === 429) {
+        await throttle.hold(response)
         return
       }
-      setError('登录流程状态异常，请重新登录。')
-      return
+      if (!response.ok) {
+        const failed = failures + 1
+        setRejected({ token: step.stepToken, count: failed })
+        const kind = classifyStepFailure(response.status, step.issuedAt, failed)
+        if (kind === 'expired' || kind === 'exhausted') {
+          onExpired?.()
+          backToLogin(portal, kind === 'exhausted' ? EXHAUSTED : stepFailureText(kind, REJECTED))
+          return
+        }
+        setError(stepFailureText(kind, REJECTED))
+        return
+      }
+      let result: ReturnType<typeof LoginResultSchema.parse>
+      try {
+        result = LoginResultSchema.parse(await response.json())
+      } catch {
+        setError(UNAVAILABLE_TEXT)
+        return
+      }
+      if ('stepToken' in result) {
+        if (result.step === 'secondFactor') {
+          onStep({ portal, step: 'secondFactor', stepToken: result.stepToken })
+          go(secondFactorPath(portal))
+          return
+        }
+        if (result.step === 'bindSecondFactor') {
+          onStep({
+            portal,
+            step: 'bindSecondFactor',
+            stepToken: result.stepToken,
+            otpauthUri: result.otpauthUri,
+            secret: result.secret,
+          })
+          go(bindPath(portal))
+          return
+        }
+        if (result.step === 'changePassword') {
+          onStep({ portal, step: 'changePassword', stepToken: result.stepToken })
+          go(forcedPasswordPath(portal))
+          return
+        }
+        setError('登录流程状态异常，请重新登录。')
+        return
+      }
+      rememberAccessToken(result.accessToken)
+      onSession(result.accessToken)
+      go(portal === 'admin' ? '/admin' : '/')
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
-    rememberAccessToken(result.accessToken)
-    onSession(result.accessToken)
-    go(portal === 'admin' ? '/admin' : '/')
   }
 
   return (
@@ -125,8 +143,18 @@ export function ForcedPasswordScreen({
               onChange={(event) => setPassword(event.target.value)}
             />
           </Form.Item>
-          {error ? <ErrorNotice testId="login-password-error">{error}</ErrorNotice> : null}
-          <Button data-testid="login-password-submit" htmlType="submit" type="primary" size="large" block>
+          {throttle.notice ?? error ? (
+            <ErrorNotice testId="login-password-error">{throttle.notice ?? error}</ErrorNotice>
+          ) : null}
+          <Button
+            data-testid="login-password-submit"
+            htmlType="submit"
+            type="primary"
+            size="large"
+            block
+            loading={submitting}
+            disabled={submitting || throttle.blocked}
+          >
             改密
           </Button>
         </Form>

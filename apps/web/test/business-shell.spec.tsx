@@ -1,11 +1,12 @@
 // 业务壳（#165，规格 §8、§22）：登出只结束这一条会话并回到 /login；退出全部结束该用户全部会话。
 // 改密只展示入口，不提交自愿改密。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { accessToken, forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 afterEach(() => {
@@ -78,7 +79,7 @@ describe('业务壳', () => {
     ]))
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('退出全部结束该用户全部会话', async () => {
+  it('退出全部先确认，确认后结束该用户全部会话', async () => {
     const seen: string[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
@@ -110,10 +111,63 @@ describe('业务壳', () => {
 
     renderShell(fetchImpl)
     fireEvent.click(screen.getByTestId('logout-all'))
+    const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('全部会话')
+    expect(seen).toEqual([])
 
+    fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect(seen).toEqual([])
+    expect(accessToken()).toBe('access-this-session')
+
+    await confirmAction('logout-all')
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(accessToken()).toBeNull()
     await waitFor(() => expect(seen).toEqual(['POST /auth/logout-all']))
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('登出被拒时保留当前会话并给提示，不回登录页', async () => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth/logout') {
+        return new Response(JSON.stringify({ message: '服务暂时不可用' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (path === '/health') {
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ center: { lat: 23.1, lng: 113.2 }, radiusM: 8000, points: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    renderShell(fetchImpl)
+    fireEvent.click(screen.getByTestId('logout'))
+
+    expect(await screen.findByTestId('logout-error')).toHaveTextContent('退出失败')
+    expect(screen.getByTestId('logout-error')).toHaveTextContent('当前会话仍然有效')
+    expect(accessToken()).toBe('access-this-session')
+    expect(window.location.pathname).toBe('/')
+    expect(screen.queryByTestId('login-form')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('已绑定双因素时展示恢复码，未绑定时不展示', async () => {

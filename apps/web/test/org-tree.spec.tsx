@@ -1,10 +1,11 @@
 // 组织屏幕（#171，规格 §22）。只替换 org-tree 占位。浏览器测试只用 data-testid。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const SYSADMIN = ['admin:enter', 'org:manage', 'user:manage']
@@ -156,11 +157,39 @@ describe('组织屏', () => {
         },
       }),
     )
-    fireEvent.click(await waitForNodeButton('org-child', 'org-disable'))
+    await confirmAction('org-disable', await waitForNodeButton('org-child', 'org-disable'))
     await waitFor(() => expect(screen.getByTestId('org-tree')).toHaveAttribute('data-stayed', 'true'))
     expect(window.location.pathname).toBe('/admin/orgs')
     expect(calls).toEqual(['/api/admin/orgs/org-child/disable'])
     expect(screen.queryByTestId('user-list')).not.toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('停用先确认：气泡写明对象和后果，点取消不发请求', async () => {
+    const calls: string[] = []
+    renderAt(
+      '/admin/orgs',
+      orgFetch({
+        permissions: SYSADMIN,
+        organizations: [root, child],
+        onOrg: (path) => {
+          calls.push(path)
+          return json({ organizations: [root, child] })
+        },
+      }),
+    )
+    fireEvent.click(await waitForNodeButton('org-child', 'org-disable'))
+
+    const popup = await screen.findByRole('tooltip')
+    expect(popup).toHaveTextContent('一级')
+    expect(popup).toHaveTextContent('停用后该组织及下级将不可用')
+    expect(calls).toEqual([])
+
+    fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect(calls).toEqual([])
+
+    await confirmAction('org-disable', await waitForNodeButton('org-child', 'org-disable'))
+    await waitFor(() => expect(calls).toEqual(['/api/admin/orgs/org-child/disable']))
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('其他菜单仍是占位', async () => {

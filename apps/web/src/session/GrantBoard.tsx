@@ -22,7 +22,9 @@ import {
   type TaskforceMember,
 } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
+import { presetRoleLabel } from '../lib/labels.js'
 import { dataScopeLabel } from '../lib/scope-label.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -64,11 +66,20 @@ function resolveTarget(
   return firstMembership ? { kind: 'taskforce', membership: firstMembership } : undefined
 }
 
-function rolesOf(target: Target | undefined): string[] {
+interface HeldRole {
+  code: string
+  label: string
+}
+
+/** 已授予的角色：三员角色显示中文名，自定义角色显示操作者自己起的标识。 */
+function rolesOf(target: Target | undefined): HeldRole[] {
   if (!target) return []
   return target.kind === 'affiliation'
-    ? target.affiliation.roles.map((role) => role.code)
-    : target.membership.member.roles.map((role) => role.code)
+    ? target.affiliation.roles.map((role) => ({
+        code: role.code,
+        label: role.preset ? presetRoleLabel(role.code) : role.code,
+      }))
+    : target.membership.member.roles.map((role) => ({ code: role.code, label: role.code }))
 }
 
 function describeTarget(target: Target | undefined, organizations: readonly OrganizationNode[]): string {
@@ -192,7 +203,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
   const target = resolveTarget(targetKey, affiliations, memberships)
   const selected = target?.kind === 'affiliation' ? target.affiliation : undefined
   const targetRoles = rolesOf(target)
-  const revokeCode = targetRoles.includes(revokeRole) ? revokeRole : targetRoles[0]
+  const revokeCode = targetRoles.some((role) => role.code === revokeRole) ? revokeRole : targetRoles[0]?.code
 
   // 被拒时列表保持原样：挡路关系要列出来给人看，不能顺手把归属清掉。
   const send = async (path: string, method: string, body: unknown): Promise<void> => {
@@ -431,27 +442,34 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
                 value={revokeCode}
                 onChange={(event) => setRevokeRole(event.target.value)}
               >
-                {targetRoles.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
+                {targetRoles.map((role) => (
+                  <option key={role.code} value={role.code}>
+                    {role.label}
                   </option>
                 ))}
               </select>
             </FormField>
           ) : null}
           <div className="ne-row">
-            <Button
-              data-testid="affiliation-remove"
-              htmlType="button"
-              danger
-              autoInsertSpace={false}
-              disabled={!selected}
-              onClick={() => {
+            <ConfirmAction
+              testId="affiliation-remove"
+              okText="解除"
+              title={`解除「${selected ? orgName(organizations, selected.organizationId) : ''}」的组织归属？`}
+              description="这条归属上的角色授予会一并解除，之后需要重新建立归属。"
+              onConfirm={() => {
                 if (selected) void send(ADMIN_AFFILIATION_ROUTES.remove.replace(':id', selected.id), 'DELETE', null)
               }}
             >
-              解除
-            </Button>
+              <Button
+                data-testid="affiliation-remove"
+                htmlType="button"
+                danger
+                autoInsertSpace={false}
+                disabled={!selected}
+              >
+                解除
+              </Button>
+            </ConfirmAction>
             <Button
               data-testid="scope-narrow"
               htmlType="button"
@@ -535,7 +553,7 @@ export function GrantBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }) 
                   data-label="角色"
                   data-testid={`affiliation-roles-${affiliation.id}`}
                 >
-                  {affiliation.roles.map((role) => role.code).join(' ')}
+                  {affiliation.roles.map((role) => (role.preset ? presetRoleLabel(role.code) : role.code)).join(' ')}
                 </div>
                 <div className="ne-table__cell--actions" data-label="操作">
                   {selected?.id === affiliation.id ? <StatusTag tone="success">当前</StatusTag> : null}

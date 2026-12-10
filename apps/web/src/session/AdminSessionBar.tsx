@@ -3,12 +3,21 @@ import { Button } from 'antd'
 import { ADMIN_STEP_UP_ROUTES, AUTH_ROUTES, StepUpOpenedSchema } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
 import { formatRemaining } from '../lib/format.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { StatusTag } from '../ui/StatusTag.js'
 import { authedFetch } from './authed-fetch.js'
-import { NETWORK_TEXT, TOO_MANY_REQUESTS_TEXT, UNAVAILABLE_TEXT } from './failure.js'
-import { accessToken, forgetAccessToken } from './memory.js'
+import {
+  failureOfError,
+  leaveFailureText,
+  NETWORK_TEXT,
+  readFailure,
+  TOO_MANY_REQUESTS_TEXT,
+  UNAVAILABLE_TEXT,
+} from './failure.js'
+import { forgetAccessToken } from './memory.js'
 import { accountPasswordPath, accountRecoveryPath, loginPath } from './paths.js'
+import { useThrottle } from './throttle.js'
 
 /** 打开免问窗口被拒时给操作者的一句话。会话失效由 authedFetch 刷新或送回登录页，不走这里。 */
 function stepUpFailureText(status: number, open: boolean): string {
@@ -34,6 +43,10 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const busy = useRef(false)
+  const throttle = useThrottle()
+  const [leaving, setLeaving] = useState(false)
+  const leavingRef = useRef(false)
+  const [leaveError, setLeaveError] = useState<string | null>(null)
   const totpRef = useRef<HTMLInputElement>(null)
   const [openedUntil, setOpenedUntil] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
@@ -49,19 +62,30 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
     return () => window.clearTimeout(timer)
   }, [open, expiresAt, tick])
 
-  const leave = (path: string, body?: string): void => {
-    const token = accessToken()
-    forgetAccessToken()
-    window.history.pushState(null, '', loginPath('admin'))
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    void fetchImpl(new URL(path, resolveApiBaseUrl()), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body ? { body } : {}),
-    })
+  // 请求成功才清本地令牌并回登录页；被拒或网络异常时当前会话留着，并给一句提示。
+  const leave = async (path: string, body?: string): Promise<void> => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
+    setLeaveError(null)
+    try {
+      const response = await authedFetch(fetchImpl, new URL(path, resolveApiBaseUrl()), {
+        method: 'POST',
+        ...(body ? { headers: { 'content-type': 'application/json' }, body } : {}),
+      })
+      if (!response.ok) {
+        setLeaveError(leaveFailureText(await readFailure(response)))
+        return
+      }
+      forgetAccessToken()
+      window.history.pushState(null, '', loginPath('admin'))
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    } catch (caught) {
+      setLeaveError(leaveFailureText(failureOfError(caught)))
+    } finally {
+      leavingRef.current = false
+      setLeaving(false)
+    }
   }
 
   const submitStepUp = async (): Promise<void> => {
@@ -78,6 +102,11 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         body: JSON.stringify({ totp }),
       })
       if (!response.ok) {
+        // 429 是这个地址被退避，不是动态口令不对。
+        if (response.status === 429) {
+          await throttle.hold(response)
+          return
+        }
         setError(stepUpFailureText(response.status, open))
         return
       }
@@ -148,14 +177,17 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
             className="ne-session__confirm"
             data-testid="step-up-submit"
             type="button"
-            disabled={submitting}
+            disabled={submitting || throttle.blocked}
             onClick={() => void submitStepUp()}
           >
             打开免问窗口
           </button>
         </form>
       ) : null}
-      {error ? <ErrorNotice testId="step-up-error">{error}</ErrorNotice> : null}
+      {throttle.notice ?? error ? (
+        <ErrorNotice testId="step-up-error">{throttle.notice ?? error}</ErrorNotice>
+      ) : null}
+      {leaveError ? <ErrorNotice testId="logout-error">{leaveError}</ErrorNotice> : null}
       {current.data?.mfaBound ? (
         <Button
           data-testid="recovery-codes"
@@ -184,13 +216,22 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         data-testid="logout"
         htmlType="button"
         size="small"
-        onClick={() => leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'admin' }))}
+        disabled={leaving}
+        onClick={() => void leave(AUTH_ROUTES.logout, JSON.stringify({ portal: 'admin' }))}
       >
         登出
       </Button>
-      <Button data-testid="logout-all" htmlType="button" size="small" onClick={() => leave(AUTH_ROUTES.logoutAll)}>
-        退出全部
-      </Button>
+      <ConfirmAction
+        testId="logout-all"
+        okText="退出全部"
+        title="退出全部会话？"
+        description="该账号在业务端与管理端的全部会话都会结束，需要重新登录。"
+        onConfirm={() => void leave(AUTH_ROUTES.logoutAll)}
+      >
+        <Button data-testid="logout-all" htmlType="button" size="small" disabled={leaving}>
+          退出全部
+        </Button>
+      </ConfirmAction>
     </div>
   )
 }

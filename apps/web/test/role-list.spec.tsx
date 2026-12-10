@@ -102,8 +102,11 @@ describe('角色屏幕', () => {
     expect(screen.getByTestId('role-code-field-view')).toHaveTextContent('field-view')
     expect(screen.getByTestId('role-name-field-view')).toHaveTextContent('一线查看')
     expect(screen.getByTestId('role-enabled-field-view')).toHaveTextContent('启用')
-    expect(screen.getByTestId('role-permissions-field-view')).toHaveTextContent('business:enter point:read')
-    expect(screen.getByTestId('role-clearance-field-view')).toHaveTextContent('restricted clue')
+    // 权限点、密级、范畴显示中文名，不把契约里的英文标识摆上界面。
+    expect(screen.getByTestId('role-permissions-field-view')).toHaveTextContent('进入一线业务、查看点位')
+    expect(screen.getByTestId('role-clearance-field-view')).toHaveTextContent('受限 线索')
+    expect(screen.getByTestId('role-permissions-secadmin')).toHaveTextContent('管理角色')
+    expect(screen.getByTestId('role-clearance-secadmin')).toHaveTextContent('常规')
     const preset = within(screen.getByTestId('role-row-secadmin'))
     expect(preset.queryByTestId('role-edit')).not.toBeInTheDocument()
     expect(preset.queryByTestId('role-disable')).not.toBeInTheDocument()
@@ -115,5 +118,26 @@ describe('角色屏幕', () => {
     expect(await screen.findByTestId('role-step-up-required')).toBeInTheDocument()
     expect(screen.getByTestId('role-list')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/roles')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('修改表单里的密级下拉和范畴勾选显示中文名，值仍是契约里的标识', async () => {
+    rememberAccessToken('access-sec')
+    window.history.replaceState(null, '', '/admin/roles')
+    render(
+      <WebProviders store={createAppStore()}>
+        <BusinessApp fetchImpl={roleFetch()} />
+      </WebProviders>,
+    )
+    fireEvent.click(await screen.findByTestId('role-edit'))
+
+    const clearance = screen.getByTestId('role-clearance')
+    expect(clearance).toHaveValue('restricted')
+    expect(
+      Array.from(within(clearance).getAllByRole('option')).map((option) => option.textContent),
+    ).toEqual(['常规', '受限', '受控'])
+    expect(screen.getByLabelText('举报人')).toHaveAttribute('data-testid', 'role-category-informant')
+    expect(screen.getByLabelText('线索')).toHaveAttribute('data-testid', 'role-category-clue')
+    expect(screen.getByLabelText('图斑')).toHaveAttribute('data-testid', 'role-category-parcel')
+    expect(screen.getByLabelText('查看点位')).toHaveAttribute('data-testid', 'role-permission-point:read')
   }, SLOW_QEMU_TIMEOUT_MS)
 })

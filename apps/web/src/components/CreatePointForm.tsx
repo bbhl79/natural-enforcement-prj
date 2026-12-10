@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Button, Card, Form, Input, InputNumber, App as AntApp } from 'antd'
 import type { CallerScope } from '@ne/contracts'
 import { useCreatePointMutation } from '../api.js'
+import { clearanceLabel } from '../lib/labels.js'
 import { scopeLabel } from '../lib/scope-label.js'
 
 type FormValues = {
@@ -142,9 +143,9 @@ export default function CreatePointForm({
                   }
                 >
                   <option value="" />
-                  <option value="routine">routine</option>
-                  <option value="restricted">restricted</option>
-                  <option value="controlled">controlled</option>
+                  <option value="routine">{clearanceLabel('routine')}</option>
+                  <option value="restricted">{clearanceLabel('restricted')}</option>
+                  <option value="controlled">{clearanceLabel('controlled')}</option>
                 </select>
               </Form.Item>
             )}

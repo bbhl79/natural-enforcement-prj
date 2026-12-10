@@ -5,6 +5,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { confirmAction } from './confirm.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const ME = 'from-session'
@@ -120,8 +121,40 @@ describe('会话与锁定屏', () => {
       boardFetch(() => json({ message: '免问窗口未开', statusCode: 403, code: 'STEP_UP_REQUIRED' }, 403)),
     )
     const other = await screen.findByTestId(`session-person-${OTHER}`, {}, { timeout: SLOW_QEMU_TIMEOUT_MS })
-    fireEvent.click(within(other).getByTestId('session-unlock'))
+    await confirmAction('session-unlock', within(other).getByTestId('session-unlock'))
     await waitFor(() => expect(window.location.pathname).toBe('/admin/sessions'))
     expect(screen.getByTestId('session-board')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('三个动作都先确认：气泡写明对象和后果，点取消不发请求', async () => {
+    const calls: string[] = []
+    renderBoard(
+      boardFetch((path) => {
+        calls.push(path)
+        return json({})
+      }),
+    )
+    const other = await screen.findByTestId(`session-person-${OTHER}`, {}, { timeout: SLOW_QEMU_TIMEOUT_MS })
+    const cases = [
+      { testId: 'session-unlock', path: '/api/admin/sessions/other-person/unlock', consequence: '锁定立即解除' },
+      { testId: 'session-revoke', path: '/api/admin/sessions/other-person/revoke', consequence: '全部会话立即结束' },
+      { testId: 'mfa-unbind', path: '/api/admin/sessions/other-person/unbind', consequence: '恢复码整组作废' },
+    ]
+    for (const item of cases) {
+      fireEvent.click(within(other).getByTestId(item.testId))
+      const popup = await screen.findByRole('tooltip')
+      expect(popup).toHaveTextContent('一线')
+      expect(popup).toHaveTextContent(item.consequence)
+      expect(calls).toEqual([])
+      fireEvent.click(within(popup).getByRole('button', { name: '取消' }))
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+      expect(calls).toEqual([])
+
+      await confirmAction(item.testId, within(other).getByTestId(item.testId))
+      await waitFor(() => expect(calls).toEqual([item.path]))
+      calls.length = 0
+      // 气泡收起之后才开下一个，否则页面上会同时有两个气泡。
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument(), { timeout: 3000 })
+    }
   }, SLOW_QEMU_TIMEOUT_MS)
 })

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button } from 'antd'
 import { ADMIN_SESSION_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl, useCurrentUserQuery } from '../api.js'
+import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { ContentCard } from '../ui/ContentCard.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -128,31 +129,39 @@ export function SessionBoard({ fetchImpl = fetch }: { fetchImpl?: typeof fetch }
                     <span className="ne-muted">当前账号</span>
                   ) : (
                     <>
-                      <Button
-                        data-testid="session-unlock"
-                        htmlType="button"
-                        size="small"
-                        onClick={() => void act(person.loginName, 'unlock')}
+                      <ConfirmAction
+                        testId="session-unlock"
+                        okText="提前解锁"
+                        title={`提前解锁「${person.displayName}」？`}
+                        description="锁定立即解除，不必再等 15 分钟到期。"
+                        onConfirm={() => void act(person.loginName, 'unlock')}
                       >
-                        提前解锁
-                      </Button>
-                      <Button
-                        data-testid="session-revoke"
-                        htmlType="button"
-                        size="small"
-                        danger
-                        onClick={() => void act(person.loginName, 'revoke')}
+                        <Button data-testid="session-unlock" htmlType="button" size="small">
+                          提前解锁
+                        </Button>
+                      </ConfirmAction>
+                      <ConfirmAction
+                        testId="session-revoke"
+                        okText="强制结束"
+                        title={`强制结束「${person.displayName}」的全部会话？`}
+                        description="该用户在业务端与管理端的全部会话立即结束，需要重新登录。"
+                        onConfirm={() => void act(person.loginName, 'revoke')}
                       >
-                        强制结束
-                      </Button>
-                      <Button
-                        data-testid="mfa-unbind"
-                        htmlType="button"
-                        size="small"
-                        onClick={() => void act(person.loginName, 'unbind')}
+                        <Button data-testid="session-revoke" htmlType="button" size="small" danger>
+                          强制结束
+                        </Button>
+                      </ConfirmAction>
+                      <ConfirmAction
+                        testId="mfa-unbind"
+                        okText="解除绑定"
+                        title={`解除「${person.displayName}」的双因素绑定？`}
+                        description="该用户的恢复码整组作废，全部会话结束，下次登录需要重新绑定动态口令。"
+                        onConfirm={() => void act(person.loginName, 'unbind')}
                       >
-                        解除绑定
-                      </Button>
+                        <Button data-testid="mfa-unbind" htmlType="button" size="small">
+                          解除绑定
+                        </Button>
+                      </ConfirmAction>
                     </>
                   )}
                 </div>
