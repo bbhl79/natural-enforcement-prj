@@ -19,6 +19,8 @@ import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const TEMP_PASSWORD = 'Temp-Passw0rd!'
 const LOCK_MS = 15 * 60 * 1000
+/** 业务会话的空闲寿命（规格 §5）。到期判定拿库里记下的时刻比，不看 Redis 键的剩余时间。 */
+const BUSINESS_IDLE_MS = 30 * 60 * 1000
 const ctx: { app?: INestApplication; baseUrl?: string } = {}
 
 beforeAll(async () => {
@@ -397,6 +399,140 @@ describe('连续鉴别失败锁定', () => {
   })
 })
 
+describe('锁定期间的其他会话', () => {
+  it('另一条已建立的会话在锁定期间仍能调用，拨过它自己的到期时刻后失效', async () => {
+    const issuedAt = 1_700_100_800_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { mustChangePassword: false })
+      const login = await postLogin(baseUrl, user.loginName, user.password)
+      expect(login.status).toBe(200)
+      const body = (await login.json()) as { accessToken?: string }
+      expect(typeof body.accessToken).toBe('string')
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      const locked = await app.get(PrismaService).user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(locked.lockedUntil?.getTime()).toBe(issuedAt + LOCK_MS)
+
+      // 锁定期间，另一条已建立的会话仍能调用需鉴权接口；刷新也还通。
+      const during = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${body.accessToken}` },
+      })
+      expect(during.status).toBe(200)
+      const alive = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `ne_refresh=${refreshValue(login)}` },
+        body: JSON.stringify({ portal: 'business' }),
+      })
+      expect(alive.status).toBe(200)
+      const rotated = refreshValue(alive)
+
+      // 这条会话自己的到期时刻：拿库里记下的时间戳，不看 Redis 键的剩余时间。
+      const row = await app.get(PrismaService).session.findFirstOrThrow({
+        where: { userId: user.id, revokedAt: null },
+        select: { id: true, idleExpiresAt: true, absoluteExpiresAt: true },
+      })
+      const expiresAt = row.idleExpiresAt.getTime()
+      expect(expiresAt).toBe(issuedAt + BUSINESS_IDLE_MS)
+
+      // 拨过它自己的到期时刻：访问令牌先过期，同一条会话的刷新也一并被拒，
+      // 会话按自己的寿命结束，不是被这场锁定结束的。
+      clock.set({ epochMs: expiresAt })
+      const after = await fetch(`${baseUrl}/auth/me`, {
+        headers: { authorization: `Bearer ${body.accessToken}` },
+      })
+      expect(after.status).toBe(401)
+      const refreshed = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `ne_refresh=${rotated}` },
+        body: JSON.stringify({ portal: 'business' }),
+      })
+      expect(refreshed.status).toBe(401)
+      const ended = await app.get(PrismaService).session.findUniqueOrThrow({
+        where: { id: row.id },
+        select: { revokedAt: true },
+      })
+      expect(ended.revokedAt).not.toBeNull()
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('锁定期间用另一条已有会话读业务数据成功，同一时刻用步骤凭证读业务数据被拒', async () => {
+    const issuedAt = 1_700_100_900_000
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const db = app.get(PrismaService)
+      const user = await temporaryUser(app, {
+        mustChangePassword: true,
+        permissions: ['business:enter', 'point:create', 'point:read'],
+      })
+
+      // 先拿步骤凭证（改密步骤），再建会话：口令到期那一步会把这名用户的会话全部结束
+      // 并把世代号加一，所以顺序反过来就拿不到「会话与步骤凭证并存」的状态。
+      const pending = await loginChangePassword(baseUrl, user)
+      await db.user.update({ where: { id: user.id }, data: { mustChangePassword: false } })
+      const session = await loginBusiness(baseUrl, user)
+      // 造一个这个用户看得见的点位：锁定期间读的是业务数据本身。
+      const created = await fetch(`${baseUrl}/enforcement-points`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${session.accessToken}` },
+        body: JSON.stringify({
+          name: `锁定点位${user.loginName.slice(-6)}`,
+          lat: 23.13,
+          lng: 113.265,
+          scopeKind: 'orgAffiliation',
+          scopeId: user.scopeId,
+          orgId: user.orgId,
+        }),
+      })
+      expect(created.status).toBe(201)
+      const pointId = ((await created.json()) as { id: number }).id
+
+      // 锁定：连续五次失败。
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin(baseUrl, user.loginName, 'wrong-password')).status).toBe(401)
+      }
+      const locked = await db.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { lockedUntil: true },
+      })
+      expect(locked.lockedUntil?.getTime()).toBe(issuedAt + LOCK_MS)
+
+      // 锁定期间，另一条已建立的会话读业务数据成功。
+      const nearby = await fetch(`${baseUrl}/enforcement-points/nearby?lat=23.13&lng=113.265&radiusM=1000`, {
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      })
+      expect(nearby.status).toBe(200)
+      const points = (await nearby.json()) as { points: Array<{ id: number }> }
+      expect(points.points.some((point) => point.id === pointId)).toBe(true)
+
+      // 同一时刻，步骤凭证读业务数据被拒。
+      const asStep = await fetch(`${baseUrl}/enforcement-points/nearby?lat=23.13&lng=113.265&radiusM=1000`, {
+        headers: { authorization: `Bearer ${pending.stepToken}` },
+      })
+      expect(asStep.status).toBe(401)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
 describe('地址计数是原子的', () => {
   const prefix = process.env.AUTH_REDIS_PREFIX
   if (!prefix) throw new Error('缺少 AUTH_REDIS_PREFIX')
@@ -504,13 +640,14 @@ function stepProbeModule(clock: MutableClock) {
 
 async function temporaryUser(
   app: INestApplication,
-  options: { mustChangePassword: boolean },
-): Promise<{ id: string; loginName: string; password: string }> {
+  options: { mustChangePassword: boolean; permissions?: string[] },
+): Promise<{ id: string; loginName: string; password: string; scopeId: string; orgId: string }> {
   const db = app.get(PrismaService)
   const root = await db.organization.findFirst({ where: { isRoot: true }, select: { id: true } })
   if (!root) throw new Error('根组织不存在')
   const id = randomUUID()
   const loginName = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+  const permissions = options.permissions ?? ['business:enter']
   await db.user.create({
     data: {
       id,
@@ -534,7 +671,7 @@ async function temporaryUser(
                   clearance: 'routine',
                   categories: [],
                   enabled: true,
-                  permissions: { create: [{ permissionId: 'business:enter' }] },
+                  permissions: { create: permissions.map((permissionId) => ({ permissionId })) },
                 },
               },
             },
@@ -543,7 +680,25 @@ async function temporaryUser(
       },
     },
   })
-  return { id, loginName, password: TEMP_PASSWORD }
+  const affiliation = await db.organizationAffiliation.findFirst({
+    where: { userId: id },
+    select: { id: true, organizationId: true },
+  })
+  if (!affiliation) throw new Error('临时用户没有归属')
+  return {
+    id,
+    loginName,
+    password: TEMP_PASSWORD,
+    scopeId: affiliation.id,
+    orgId: affiliation.organizationId,
+  }
+}
+
+/** 刷新 Cookie 里的令牌。 */
+function refreshValue(res: Response): string {
+  const line = res.headers.getSetCookie().find((item) => item.startsWith('ne_refresh='))
+  if (!line) throw new Error('登录响应缺少 ne_refresh')
+  return (line.split(';')[0] ?? '').slice('ne_refresh='.length)
 }
 
 function changePassword(

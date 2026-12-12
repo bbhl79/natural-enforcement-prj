@@ -220,6 +220,21 @@ function pendingRecord(id = PENDING_ID): EvidenceRecordDto {
   })
 }
 
+/** 同一条记录的终态形态：worker 回写了字节数与 sha256。 */
+function readyRecord(id = PENDING_ID): EvidenceRecordDto {
+  return record({
+    id,
+    status: 'ready',
+    bytes: 262144,
+    sha256: 'a'.repeat(64),
+    contentPath: `/evidence/${id}/content`,
+  })
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 describe('证据处理状态轮询', () => {
   function installPendingFetch(): { reads: () => number } {
     let reads = 0
@@ -257,6 +272,31 @@ describe('证据处理状态轮询', () => {
       target: { files: [new File([new Uint8Array([1])], 'a.txt')] },
     })
     fireEvent.click(screen.getByText('上传并入队'))
+  }
+
+  /** 上传先给 pending，第一次读状态就回终态：用来观察终态之后还有没有新的请求。 */
+  function installReadyFetch(): { reads: () => number } {
+    let reads = 0
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/evidence') {
+        return new Response(JSON.stringify(pendingRecord()), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (path === `/evidence/${PENDING_ID}`) {
+        reads += 1
+        return new Response(JSON.stringify(readyRecord()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }
+    setApiFetch(fetchImpl)
+    return { reads: () => reads }
   }
 
   it('pending 时最多请求 40 次，第 41 次不会发出', async () => {
@@ -297,5 +337,22 @@ describe('证据处理状态轮询', () => {
     expect(pending.reads()).toBe(40)
     await vi.advanceTimersByTimeAsync(20 * 5)
     expect(pending.reads()).toBe(40)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('证据进入终态后不再发出新的轮询请求', async () => {
+    // 用真实计时器：终态要靠 React 提交后 effect 清理才停得下来，假计时器会把清理挡在队列外。
+    const ready = installReadyFetch()
+    await upload()
+
+    await waitFor(() => expect(screen.getByTestId('evidence-status')).toHaveAttribute('data-status', 'ready'), {
+      timeout: 5000,
+    })
+    // 给终态后的清理留出时间：这段时间里读数允许停在最后一个请求上。
+    await sleep(200)
+    const settled = ready.reads()
+    expect(settled).toBeGreaterThan(0)
+
+    await sleep(300)
+    expect(ready.reads()).toBe(settled)
   }, SLOW_QEMU_TIMEOUT_MS)
 })

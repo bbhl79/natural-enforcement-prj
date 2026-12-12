@@ -104,9 +104,21 @@ case "$cmd" in
     {
       printf 'compose args:'
       for a in "$@"; do printf ' %s' "$a"; done
-      printf ' | WORKSPACE_IMAGE=%s DB_IMAGE=%s DB_PASSWORD=%s WEB_PORT_SPEC=%s\n' \
-        "${WORKSPACE_IMAGE:-}" "${DB_IMAGE:-}" "${DB_PASSWORD:-}" "${WEB_PORT_SPEC:-}"
+      printf ' | WORKSPACE_IMAGE=%s DB_IMAGE=%s DB_PASSWORD=%s WEB_PORT_SPEC=%s origins=%s\n' \
+        "${WORKSPACE_IMAGE:-}" "${DB_IMAGE:-}" "${DB_PASSWORD:-}" "${WEB_PORT_SPEC:-}" \
+        "${AUTH_ALLOWED_ORIGINS:-}"
     } >> "$STATE/calls.log"
+    # web 容器在引擎里的生死：up 拉起来，rm 拆掉（真实引擎语义：容器没了）
+    has_rm=0; has_up=0; has_web=0
+    for a in "$@"; do
+      [[ "$a" == "rm" ]] && has_rm=1
+      [[ "$a" == "up" ]] && has_up=1
+      [[ "$a" == "web" ]] && has_web=1
+    done
+    if (( has_web )); then
+      if (( has_rm )); then : > "$STATE/web-removed"; fi
+      if (( has_up )); then rm -f "$STATE/web-removed"; fi
+    fi
     [[ "${1:-}" == "version" ]] && echo "2.40.3"
     # web 绑定失败注入（#62）：显式端口冲突时 compose up -d web 非零退出
     if [[ "${MOCK_COMPOSE_WEB_FAIL:-}" == "1" ]]; then
@@ -237,6 +249,7 @@ case "$cmd" in
     case "$fmt" in
       *Health.Status*)
         [[ "${MOCK_WEB_RUNNING:-}" == "1" ]] && { printf 'healthy\n'; exit 0; }
+        [[ "${MOCK_API_RUNNING:-}" == "1" ]] && { printf 'healthy\n'; exit 0; }
         exit 1 ;;
       *'.Image'*)
         # 容器镜像 = 创建它的 compose 调用注入的 WORKSPACE_IMAGE（真实引擎语义：创建时固化）
@@ -244,17 +257,24 @@ case "$cmd" in
       *) exit 0 ;;
     esac ;;
   ps)
-    fmt=""; want_web=0; prev=""
+    fmt=""; want_web=0; want_api=0; prev=""
     for a in "$@"; do
       [[ "$prev" == "--format" ]] && fmt="$a"
-      case "$a" in *service=web*) want_web=1 ;; esac
+      case "$a" in *service=web*) want_web=1 ;; *service=api*) want_api=1 ;; esac
       prev="$a"
     done
     # web 容器 fixture（#62）：MOCK_WEB_RUNNING=1 时按格式回 ID 或名称
-    if (( want_web )) && [[ "${MOCK_WEB_RUNNING:-}" == "1" ]]; then
+    if (( want_web )) && [[ "${MOCK_WEB_RUNNING:-}" == "1" && ! -f "$STATE/web-removed" ]]; then
       case "$fmt" in
         *ID*) printf 'webcid-mock\n' ;;
         *) printf 'web-1\n' ;;
+      esac
+    fi
+    # api 容器 fixture：api 在跑时 refresh_api_auth_env 才会重建它
+    if (( want_api )) && [[ "${MOCK_API_RUNNING:-}" == "1" ]]; then
+      case "$fmt" in
+        *ID*) printf 'apicid-mock\n' ;;
+        *) printf 'api-1\n' ;;
       esac
     fi
     # 端口占用者 fixture（#62 绑定冲突诊断）：原始 Ports 文本行
@@ -641,7 +661,7 @@ grep -q -- '--profile web rm -sf web' "$MOCK_DOCKER_STATE/calls.log" \
 : > "$MOCK_DOCKER_STATE/calls.log"
 run w1 env MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=49152 DEVENV_WORKTREE_ID="wt-alpha" DEVENV_STATE_DIR="$SANDBOX/state-w1" "$DEVENV" --json web
 [[ "$RC" == 0 ]] && pass "W1 自动分配 web 成功" || fail "W1" "rc=$RC err=$(tail -3 "$SANDBOX/w1.err")"
-grep -- '--profile web up -d web' "$MOCK_DOCKER_STATE/calls.log" | grep -qE 'WEB_PORT_SPEC=4173$' \
+grep -- '--profile web up -d web' "$MOCK_DOCKER_STATE/calls.log" | grep -qE 'WEB_PORT_SPEC=4173 origins=' \
   && pass "W1 注入裸容器端口（WEB_PORT_SPEC=4173，引擎分配）" \
   || fail "W1" "注入不符：$(grep -- '--profile web up' "$MOCK_DOCKER_STATE/calls.log")"
 if tail -1 "$SANDBOX/w1.out" | jq -e '.command == "web" and .status == "ok" and .exitCode == 0 and .port == "49152" and .url == "http://localhost:49152"' >/dev/null 2>&1; then
@@ -659,7 +679,7 @@ fi
 : > "$MOCK_DOCKER_STATE/calls.log"
 run w2 env MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=8080 DEVENV_WORKTREE_ID="wt-alpha" DEVENV_STATE_DIR="$SANDBOX/state-w2" "$DEVENV" --json web --port 8080
 [[ "$RC" == 0 ]] && pass "W2 显式端口 web 成功" || fail "W2" "rc=$RC err=$(tail -3 "$SANDBOX/w2.err")"
-grep -- '--profile web up -d web' "$MOCK_DOCKER_STATE/calls.log" | grep -qE 'WEB_PORT_SPEC=8080:4173$' \
+grep -- '--profile web up -d web' "$MOCK_DOCKER_STATE/calls.log" | grep -qE 'WEB_PORT_SPEC=8080:4173 origins=' \
   && pass "W2 注入固定发布（WEB_PORT_SPEC=8080:4173）" \
   || fail "W2" "注入不符：$(grep -- '--profile web up' "$MOCK_DOCKER_STATE/calls.log")"
 tail -1 "$SANDBOX/w2.out" | jq -e '.port == "8080" and .url == "http://localhost:8080"' >/dev/null 2>&1 \
@@ -782,6 +802,42 @@ C1_OWNERS="$(awk '/^  [a-z0-9]+:/{svc=$1} /^    ports:$/{print svc}' "$MINI/deve
 [[ "$C1_OWNERS" == "web:" ]] \
   && pass "C1 compose 仅 web 发布宿主端口（调试零端口不变量）" \
   || fail "C1" "ports: 出现在：$C1_OWNERS"
+
+# ---------------------------------------------------------------------------
+# 11. web 与 api 的合法源跟着 web 端口走（#162 验收 6）
+#     devenv web 成功返回后 api 的合法源含本 worktree 的两个宿主源；
+#     restart 时 web 在跑就带上它当前的源；web --down 之后旧源不再生效。
+#     这里走的是 devenv web / devenv restart 命令本身，不只是帮手函数。
+# ---------------------------------------------------------------------------
+api_origins() { # 从 compose 调用日志里取最后一次重建 api 时的合法源
+  grep -- '--force-recreate' "$MOCK_DOCKER_STATE/calls.log" | grep -- ' api ' | tail -1 | sed -n 's/.*origins=//p'
+}
+
+: > "$MOCK_DOCKER_STATE/calls.log"
+run w6 env MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=8080 MOCK_API_RUNNING=1 \
+  DEVENV_WORKTREE_ID="wt-alpha" DEVENV_STATE_DIR="$SANDBOX/state-w6" "$DEVENV" web --port 8080
+[[ "$RC" == 0 ]] && pass "W6 devenv web 成功返回" || fail "W6" "rc=$RC err=$(tail -3 "$SANDBOX/w6.err")"
+W6_ORIGINS="$(api_origins)"
+[[ "$W6_ORIGINS" == "http://localhost:8080,http://127.0.0.1:8080" ]] \
+  && pass "W6 web 就绪后 api 的合法源含本 worktree 的两个宿主源" \
+  || fail "W6" "origins=${W6_ORIGINS:-空}"
+
+: > "$MOCK_DOCKER_STATE/calls.log"
+run w7 env MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=8080 MOCK_API_RUNNING=1 \
+  DEVENV_WORKTREE_ID="wt-alpha" DEVENV_STATE_DIR="$SANDBOX/state-w7" "$DEVENV" restart api
+[[ "$RC" == 0 ]] && pass "W7 devenv restart api 成功" || fail "W7" "rc=$RC err=$(tail -3 "$SANDBOX/w7.err")"
+W7_ORIGINS="$(api_origins)"
+[[ "$W7_ORIGINS" == "http://localhost:8080,http://127.0.0.1:8080" ]] \
+  && pass "W7 restart 时 web 在跑就带上它当前的源" \
+  || fail "W7" "origins=${W7_ORIGINS:-空}"
+
+: > "$MOCK_DOCKER_STATE/calls.log"
+run w8 env MOCK_WEB_RUNNING=1 MOCK_WEB_PORT=8080 MOCK_API_RUNNING=1 \
+  DEVENV_WORKTREE_ID="wt-alpha" DEVENV_STATE_DIR="$SANDBOX/state-w8" "$DEVENV" web --down
+[[ "$RC" == 0 ]] && pass "W8 devenv web --down 成功" || fail "W8" "rc=$RC err=$(tail -3 "$SANDBOX/w8.err")"
+W8_ORIGINS="$(api_origins)"
+[[ -z "$W8_ORIGINS" ]] \
+  && pass "W8 web 下线后旧源不再生效" || fail "W8" "origins=$W8_ORIGINS"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

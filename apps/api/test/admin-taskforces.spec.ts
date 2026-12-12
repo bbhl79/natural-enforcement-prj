@@ -504,6 +504,49 @@ describe('归档', () => {
     expect(me.status).toBe(200)
   })
 
+  it('归档后这个专班不再出现在作用域列表里：用仍然有效的会话断言，不靠 401 推断', async () => {
+    const app = ctx.app!
+    const baseUrl = ctx.baseUrl!
+    const nowMs = Date.now()
+    const actor = await temporaryAdmin(app, nowMs, 'secadmin')
+    const session = await adminLogin(app, baseUrl, actor, nowMs)
+    expect(session.status).toBe(200)
+    const member = await temporaryField(app, nowMs, ['business:enter'])
+    const lead = await childOrg(app, `归档作用域${member.loginName.slice(-6)}`)
+    const role = await customRole(app, `t178z-${member.loginName.slice(-6)}`, ['business:enter'])
+    const taskforce = await establish(app, baseUrl, session, nowMs, member, lead, role.code)
+    const business = await businessLogin(baseUrl, member)
+    expect(business.status).toBe(200)
+
+    const before = await fetch(`${baseUrl}/auth/scopes`, {
+      headers: { authorization: `Bearer ${business.accessToken}` },
+    })
+    expect(before.status).toBe(200)
+    const beforeScopes = (await before.json()) as { scopes: Array<{ scopeKind: string; scopeId: string }> }
+    expect(
+      beforeScopes.scopes.some(
+        (scope) => scope.scopeKind === 'taskforce' && scope.scopeId === taskforce.membershipId,
+      ),
+    ).toBe(true)
+
+    const archived = await withWindow(app, session.sessionId, nowMs, () =>
+      postJson(baseUrl, `/api/admin/taskforces/${taskforce.taskforceId}/archive`, session.accessToken, null),
+    )
+    expect(archived.status).toBe(200)
+
+    // 归档没有连带结束这条会话（成员还有另一条 business:enter），所以还能问作用域。
+    const me = await fetch(`${baseUrl}/auth/me`, { headers: { authorization: `Bearer ${business.accessToken}` } })
+    expect(me.status).toBe(200)
+
+    const after = await fetch(`${baseUrl}/auth/scopes`, {
+      headers: { authorization: `Bearer ${business.accessToken}` },
+    })
+    expect(after.status).toBe(200)
+    const afterScopes = (await after.json()) as { scopes: Array<{ scopeKind: string; scopeId: string }> }
+    expect(afterScopes.scopes.some((scope) => scope.scopeKind === 'taskforce')).toBe(false)
+    expect(afterScopes.scopes.map((scope) => scope.scopeId)).not.toContain(taskforce.membershipId)
+  })
+
   it('已归档专班不能再打开，也不能再编入成员', async () => {
     const app = ctx.app!
     const baseUrl = ctx.baseUrl!

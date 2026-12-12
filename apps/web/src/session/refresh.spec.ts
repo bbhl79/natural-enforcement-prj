@@ -1,7 +1,18 @@
 // 跨标签刷新（#165，规格 §8）：同一时刻只有一个刷新在飞。
-// 有 Web Locks 时用它互斥；没有时（含 http://web:4173）页内单飞。两种都用带端的 BroadcastChannel 广播，失败也广播。
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { refreshChannelName, createRefreshCoordinator, type LockPort, type RefreshChannel, type RefreshOutcome } from './refresh.js'
+// 有 Web Locks 时用它互斥；没有时（含 http://web:4173）用共享记录加广播选主。
+// 两种都用带端的 BroadcastChannel 广播，失败也广播。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  refreshChannelName,
+  createRefreshCoordinator,
+  isRefreshClaim,
+  type ClaimStore,
+  type LockPort,
+  type RefreshChannel,
+  type RefreshClaim,
+  type RefreshMessage,
+  type RefreshOutcome,
+} from './refresh.js'
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -10,9 +21,9 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-function syncChannel(): RefreshChannel & { messages: RefreshOutcome[] } {
-  const listeners = new Set<(message: RefreshOutcome) => void>()
-  const messages: RefreshOutcome[] = []
+function syncChannel(): RefreshChannel & { messages: RefreshMessage[] } {
+  const listeners = new Set<(message: RefreshMessage) => void>()
+  const messages: RefreshMessage[] = []
   return {
     messages,
     post(message) {
@@ -24,6 +35,63 @@ function syncChannel(): RefreshChannel & { messages: RefreshOutcome[] } {
       return () => listeners.delete(listener)
     },
   }
+}
+
+/**
+ * 广播总线：每个标签页一个通道对象，消息异步送达别的通道。
+ * 和真的 BroadcastChannel 一样，晚登记的标签页也能收到已经发出的消息。
+ */
+function broadcastBus(): { tab: () => RefreshChannel & { messages: RefreshMessage[] } } {
+  const tabs: Array<{ listeners: Set<(message: RefreshMessage) => void>; messages: RefreshMessage[] }> = []
+  return {
+    tab() {
+      const self = { listeners: new Set<(message: RefreshMessage) => void>(), messages: [] as RefreshMessage[] }
+      tabs.push(self)
+      return {
+        messages: self.messages,
+        post(message) {
+          self.messages.push(message)
+          setTimeout(() => {
+            for (const other of tabs) {
+              if (other === self) continue
+              for (const listener of [...other.listeners]) listener(message)
+            }
+          }, 0)
+        },
+        listen(listener) {
+          self.listeners.add(listener)
+          return () => {
+            self.listeners.delete(listener)
+          }
+        },
+      }
+    },
+  }
+}
+
+/** 共享的「正在刷新」记录，浏览器里落在 localStorage 上，这里用内存实现。 */
+function sharedClaimStore(): ClaimStore & { record: RefreshClaim | null } {
+  const store = {
+    record: null as RefreshClaim | null,
+    read(): RefreshClaim | null {
+      return store.record
+    },
+    claim(claim: RefreshClaim): void {
+      if (store.record && store.record.at <= claim.at) return
+      store.record = claim
+    },
+    replace(claim: RefreshClaim): void {
+      store.record = claim
+    },
+    clear(id: string): void {
+      if (store.record && store.record.id === id) store.record = null
+    },
+  }
+  return store
+}
+
+function outcomes(messages: RefreshMessage[]): RefreshOutcome[] {
+  return messages.filter((message): message is RefreshOutcome => !isRefreshClaim(message))
 }
 
 function sharedLock(): LockPort & { names: string[] } {
@@ -49,11 +117,16 @@ describe('业务端刷新互斥', () => {
     vi.resetModules()
   })
 
+  beforeEach(() => {
+    // 浏览器里这份记录落在 localStorage 上，测试之间别串味。
+    if (typeof window !== 'undefined') window.localStorage.clear()
+  })
+
   it('广播名带端', () => {
     expect(refreshChannelName('business')).toBe('ne-refresh-business')
   })
 
-  it('两个标签同时刷新时只有一个打到服务端，另一个拿到同一次结果', async () => {
+  it('两个标签同时刷新时只有一个打到服务端，另一个标签拿到同一次结果', async () => {
     const lock = sharedLock()
     const channel = syncChannel()
     const bodies: unknown[] = []
@@ -75,7 +148,7 @@ describe('业务端刷新互斥', () => {
     expect(refreshCount).toBe(1)
     expect(bodies).toEqual([{ portal: 'business' }])
     expect(lock.names).toEqual(['ne-refresh-business', 'ne-refresh-business'])
-    expect(channel.messages).toEqual([{ ok: true, accessToken: 'renewed-once' }])
+    expect(outcomes(channel.messages)).toEqual([{ ok: true, accessToken: 'renewed-once' }])
   })
 
   it('http://web:4173 上 navigator.locks 存在但回调不执行，改走页内单飞', async () => {
@@ -122,7 +195,7 @@ describe('业务端刷新互斥', () => {
     expect(left).toEqual({ ok: true, accessToken: 'in-page' })
     expect(right).toEqual(left)
     expect(refreshCount).toBe(1)
-    expect(channel.messages).toEqual([{ ok: true, accessToken: 'in-page' }])
+    expect(outcomes(channel.messages)).toEqual([{ ok: true, accessToken: 'in-page' }])
   })
 
   it('摘下来的 window.fetch 仍能发出刷新', async () => {
@@ -163,7 +236,7 @@ describe('业务端刷新互斥', () => {
     expect(left).toEqual({ ok: false, status: 401 })
     expect(right).toEqual(left)
     expect(refreshCount).toBe(1)
-    expect(channel.messages).toEqual([{ ok: false, status: 401 }])
+    expect(outcomes(channel.messages)).toEqual([{ ok: false, status: 401 }])
   })
 
   it('持锁标签关掉后，等锁的标签重新刷新，不无限挂起', async () => {
@@ -228,8 +301,173 @@ describe('业务端刷新互斥', () => {
       }),
     ])
     expect(outcome).toEqual({ ok: true, accessToken: 'after-close' })
-    expect(channel.messages).toEqual([{ ok: true, accessToken: 'after-close' }])
+    expect(outcomes(channel.messages)).toEqual([{ ok: true, accessToken: 'after-close' }])
     await expect(holderResult).rejects.toThrow()
     expect(attempts).toBe(2)
+  })
+})
+
+describe('没有 Web Locks 时的跨标签单飞（验收 23）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('两个标签同时刷新，只有一个打到服务端，另一个拿到同一次结果', async () => {
+    const bus = broadcastBus()
+    const claims = sharedClaimStore()
+    let refreshCount = 0
+    const fetchImpl: typeof fetch = async () => {
+      refreshCount += 1
+      return json({ accessToken: 'only-once' })
+    }
+    const first = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'first',
+      electionWindowMs: 30,
+    })
+    const second = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'second',
+      electionWindowMs: 30,
+    })
+
+    const [left, right] = await Promise.all([first.refresh(), second.refresh()])
+
+    expect(left).toEqual({ ok: true, accessToken: 'only-once' })
+    expect(right).toEqual(left)
+    expect(refreshCount).toBe(1)
+  })
+
+  it('晚一个标签页打开，主位还在飞就等它的结果，不重复打服务端', async () => {
+    const bus = broadcastBus()
+    const claims = sharedClaimStore()
+    let refreshCount = 0
+    let release: () => void = () => {}
+    const fetchImpl: typeof fetch = async () => {
+      refreshCount += 1
+      if (refreshCount === 1) {
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+      }
+      return json({ accessToken: 'shared' })
+    }
+    const holder = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'holder',
+      electionWindowMs: 20,
+    })
+    const latecomer = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'latecomer',
+      electionWindowMs: 20,
+    })
+
+    const holderResult = holder.refresh()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const latecomerResult = latecomer.refresh()
+    release()
+    const [held, late] = await Promise.all([holderResult, latecomerResult])
+
+    expect(held).toEqual({ ok: true, accessToken: 'shared' })
+    expect(late).toEqual(held)
+    expect(refreshCount).toBe(1)
+  })
+
+  it('主位标签关掉了，等的标签自己顶上，不无限挂起', async () => {
+    const bus = broadcastBus()
+    const claims = sharedClaimStore()
+    let refreshCount = 0
+    const fetchImpl: typeof fetch = async () => {
+      refreshCount += 1
+      if (refreshCount === 1) {
+        // 第一个标签的刷新一直没回来：它被关掉了。
+        return new Promise<Response>(() => undefined)
+      }
+      return json({ accessToken: 'took-over' })
+    }
+    const holder = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'holder',
+      electionWindowMs: 20,
+      claimTimeoutMs: 60,
+    })
+    const waiter = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'waiter',
+      electionWindowMs: 20,
+      claimTimeoutMs: 60,
+    })
+
+    void holder.refresh()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const outcome = await Promise.race([
+      waiter.refresh(),
+      new Promise<RefreshOutcome>((_resolve, reject) => {
+        setTimeout(() => reject(new Error('等待刷新挂起')), 2000)
+      }),
+    ])
+
+    expect(outcome).toEqual({ ok: true, accessToken: 'took-over' })
+    expect(refreshCount).toBe(2)
+  })
+
+  it('刷新失败也广播，没有 Web Locks 时等的标签不再打服务端', async () => {
+    const bus = broadcastBus()
+    const claims = sharedClaimStore()
+    let refreshCount = 0
+    const fetchImpl: typeof fetch = async () => {
+      refreshCount += 1
+      return json({ message: 'no' }, 401)
+    }
+    const first = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'first',
+      electionWindowMs: 30,
+    })
+    const second = createRefreshCoordinator({
+      portal: 'business',
+      fetchImpl,
+      locks: null,
+      channel: bus.tab(),
+      claims,
+      newId: () => 'second',
+      electionWindowMs: 30,
+    })
+
+    const [left, right] = await Promise.all([first.refresh(), second.refresh()])
+
+    expect(left).toEqual({ ok: false, status: 401 })
+    expect(right).toEqual(left)
+    expect(refreshCount).toBe(1)
   })
 })

@@ -37,7 +37,9 @@ export function AuthLayout({ portal, title, subtitle, children, footer, notice }
           <span className="ne-auth__mark" aria-hidden="true">
             <SafetyCertificateFilled />
           </span>
-          <p className="ne-auth__mobile-system">{SYSTEM_NAME}</p>
+          <p className="ne-auth__mobile-system" data-testid="system-name-mobile">
+            {SYSTEM_NAME}
+          </p>
         </div>
         <aside className="ne-auth__brand">
           <span className="ne-auth__decor ne-auth__decor--ring" aria-hidden="true" />
@@ -47,7 +49,9 @@ export function AuthLayout({ portal, title, subtitle, children, footer, notice }
             <span className="ne-auth__mark" aria-hidden="true">
               <SafetyCertificateFilled />
             </span>
-            <h1 className="ne-auth__system">{SYSTEM_NAME}</h1>
+            <h1 className="ne-auth__system" data-testid="system-name">
+              {SYSTEM_NAME}
+            </h1>
             <p className="ne-auth__system-sub">自然资源行政执法 · 监督监管与执法协同</p>
             <ul className="ne-auth__bullets">
               {VALUES.map((item) => (

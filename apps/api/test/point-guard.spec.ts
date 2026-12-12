@@ -2,7 +2,13 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { INestApplication } from '@nestjs/common'
-import { EnforcementPointDtoSchema, NearbyResultSchema } from '@ne/contracts'
+import {
+  AssignMarkSchema,
+  CreateEnforcementPointSchema,
+  EnforcementPointDtoSchema,
+  ENFORCEMENT_POINT_ENDPOINTS,
+  NearbyResultSchema,
+} from '@ne/contracts'
 import { createApp } from '../src/bootstrap.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
@@ -433,3 +439,158 @@ describe('点位路由不接受别的凭证', () => {
     }
   })
 })
+
+describe('重名的点位', () => {
+  it('另一个组织里已有同名点位时返回现有的 409，响应不带那条点位的 id 和组织', async () => {
+    const db = ctx.app!.get(PrismaService)
+    const root = await db.organization.findFirstOrThrow({ where: { isRoot: true }, select: { id: true } })
+    const orgA = await db.organization.create({
+      data: { displayName: `${PREFIX}甲`, parentId: root.id, enabled: true },
+      select: { id: true },
+    })
+    const orgB = await db.organization.create({
+      data: { displayName: `${PREFIX}乙`, parentId: root.id, enabled: true },
+      select: { id: true },
+    })
+    const ownerA = await caller({ organizationId: orgA.id, dataScope: 'org' })
+    const ownerB = await caller({ organizationId: orgB.id, dataScope: 'org' })
+
+    // 名字里不带数字：响应里除了这条消息不该再冒出别的标识，便于逐字段断言。
+    const name = `跨组织重名${letters()}`
+    const created = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerA.token}` },
+      body: JSON.stringify({
+        name,
+        lat: 23.13,
+        lng: 113.265,
+        scopeKind: 'orgAffiliation',
+        scopeId: ownerA.scopeId,
+        orgId: orgA.id,
+      }),
+    })
+    expect(created.status).toBe(201)
+    const pointId = ((await created.json()) as { id: number }).id
+
+    // 另一个组织建同名点位：返回现有的 409。
+    const conflict = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerB.token}` },
+      body: JSON.stringify({
+        name,
+        lat: 23.14,
+        lng: 113.27,
+        scopeKind: 'orgAffiliation',
+        scopeId: ownerB.scopeId,
+        orgId: orgB.id,
+      }),
+    })
+    expect(conflict.status).toBe(409)
+    const body = (await conflict.json()) as {
+      message?: string
+      error?: string
+      statusCode?: number
+      code?: string
+      id?: number
+      orgId?: string
+      organizationId?: string
+      createdBy?: string
+    }
+    expect(body.statusCode).toBe(409)
+    expect(body.message).toContain(name)
+    // 逐字段断言：响应里没有那条点位的 id，也没有任何组织标识。
+    expect(body.id).toBeUndefined()
+    expect(body.orgId).toBeUndefined()
+    expect(body.organizationId).toBeUndefined()
+    expect(body.createdBy).toBeUndefined()
+    expect(Object.values(body).filter((value) => typeof value === 'number')).toEqual([409])
+    expect(body.message).not.toContain(orgA.id)
+    expect(body.message).not.toContain(orgB.id)
+    expect(body.message).not.toContain(ownerA.id)
+    expect(body.message).not.toContain(ownerB.id)
+    expect(body.message).not.toContain(String(pointId))
+  })
+})
+
+describe('创建人之后不能改', () => {
+  it('新记录的创建人是当前用户，之后没有任何接口能改它', async () => {
+    const owner = await caller()
+    const db = ctx.app!.get(PrismaService)
+    const created = await fetch(`${ctx.baseUrl}/enforcement-points`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        name: `创建人${letters()}`,
+        lat: 23.2,
+        lng: 113.4,
+        scopeKind: 'orgAffiliation',
+        scopeId: owner.scopeId,
+        orgId: owner.orgId,
+      }),
+    })
+    expect(created.status).toBe(201)
+    const { id } = (await created.json()) as { id: number }
+
+    // 点位的写接口只有建与改标记两个，请求体里都没有创建人这个字段。
+    expect(
+      ENFORCEMENT_POINT_ENDPOINTS.filter((endpoint) => endpoint.method !== 'get').map(
+        (endpoint) => `${endpoint.method} ${endpoint.path}`,
+      ),
+    ).toEqual(['post /enforcement-points', 'post /enforcement-points/:id/mark'])
+    expect(Object.keys(CreateEnforcementPointSchema.shape)).not.toContain('createdBy')
+    expect(Object.keys(AssignMarkSchema.shape)).not.toContain('createdBy')
+
+    // 改标记：合法请求改不动创建人。
+    const marker = await caller({ permissions: ['business:enter', 'point:read', 'mark:assign'] })
+    const marked = await fetch(`${ctx.baseUrl}/enforcement-points/${id}/mark`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${marker.token}` },
+      body: JSON.stringify({
+        scopeKind: 'orgAffiliation',
+        scopeId: marker.scopeId,
+        mark: { clearance: 'routine', categories: [] },
+      }),
+    })
+    expect(marked.status).toBe(200)
+
+    // 请求体里带创建人字段的改标记请求被契约拒绝，库里也不变。
+    const withCreator = await fetch(`${ctx.baseUrl}/enforcement-points/${id}/mark`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${marker.token}` },
+      body: JSON.stringify({
+        scopeKind: 'orgAffiliation',
+        scopeId: marker.scopeId,
+        mark: { clearance: 'routine', categories: [] },
+        createdBy: 'someone-else',
+      }),
+    })
+    expect(withCreator.status).toBe(400)
+
+    const row = await db.enforcementPoint.findUniqueOrThrow({
+      where: { id },
+      select: { createdById: true, organizationId: true },
+    })
+    expect(row.createdById).toBe(owner.id)
+    expect(row.organizationId).toBe(owner.orgId)
+
+    const got = await fetch(`${ctx.baseUrl}/enforcement-points/${id}`, {
+      headers: { authorization: `Bearer ${owner.token}` },
+    })
+    expect(got.status).toBe(200)
+    expect(EnforcementPointDtoSchema.parse(await got.json())).toMatchObject({
+      id,
+      createdBy: owner.id,
+      orgId: owner.orgId,
+    })
+  })
+})
+
+/** 只用字母的随机后缀：名字里不出现数字，便于断言响应里没有别的标识。 */
+function letters(): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz'
+  let out = ''
+  for (let index = 0; index < 6; index += 1) {
+    out += alphabet.charAt(randomInt(0, alphabet.length))
+  }
+  return out
+}

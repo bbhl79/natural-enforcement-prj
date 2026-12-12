@@ -49,7 +49,15 @@ export default function NearbyTable({
             title: '名称',
             dataIndex: 'name',
             ellipsis: true,
-            render: (name: string) => cell('名称', <span title={name}>{name}</span>),
+            // 名称单元格带 data-point-name：浏览器测试按「testid + 名称」定位新建的点位，
+            // 不用整句文案断言，也不靠列位置猜。
+            render: (name: string) =>
+              cell(
+                '名称',
+                <span data-testid="point-name-cell" data-point-name={name} title={name}>
+                  {name}
+                </span>,
+              ),
           },
           {
             title: '距离',

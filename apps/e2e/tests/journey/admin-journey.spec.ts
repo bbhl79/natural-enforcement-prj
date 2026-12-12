@@ -166,6 +166,25 @@ test('系统管理员建组织与用户，安全管理员授角色被挡住，�
   expect(record.eventType?.length).toBeGreaterThan(0)
 })
 
+test('刷新 /admin/orgs 得到 HTML，管理端外壳仍在、菜单可达', async ({ page }) => {
+  // 深路径刷新靠 web 的 SPA 回退：/admin/orgs 不是契约路径，由 preview 返回 index.html。
+  await seedAdminSession(page, 'sysadmin', { browser: true })
+  await page.goto(`${WEB_BASE}/admin/orgs`)
+  await expect(page.getByTestId('admin-shell')).toBeVisible()
+  await expect(page.getByTestId('org-tree')).toBeVisible()
+
+  const reloaded = await page.reload()
+  expect(reloaded?.status()).toBe(200)
+  expect(reloaded?.headers()['content-type'] ?? '').toContain('text/html')
+
+  // 刷新后页面仍然可用：外壳在、菜单可达、菜单项能打开并且取得到数据。
+  await expect(page.getByTestId('admin-shell')).toBeVisible()
+  await expect(page.getByTestId('admin-menu')).toBeVisible()
+  await page.getByTestId('menu-users').click()
+  await expect(page.getByTestId('user-list')).toBeVisible()
+  await expect(page.locator('[data-testid^="user-row-"]').first()).toBeVisible()
+})
+
 function localDateTime(at: Date): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return (

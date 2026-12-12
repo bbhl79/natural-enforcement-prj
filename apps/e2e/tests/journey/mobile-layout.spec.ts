@@ -8,7 +8,6 @@ import { WEB_BASE } from '../common.js'
 import { provisionFieldUser } from './provision.js'
 import { seedAdminSession } from './seed-admin.js'
 
-const SYSTEM_NAME = '广州市规划和自然资源局监督监管与执法协同系统'
 const NEXT_PASSWORD = 'Field-Pass2!'
 
 test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
@@ -28,7 +27,7 @@ test('管理端 390：菜单可达、列表带标签、页面不横向溢出', a
 
   await page.goto(`${WEB_BASE}/admin/login`)
   await expect(page.getByTestId('login-form')).toBeVisible()
-  await expect(page.getByText(SYSTEM_NAME).first()).toBeVisible()
+  await expect(page.getByTestId('system-name-mobile')).toBeVisible()
   await expectNoOverflow(page, '管理端登录页')
 
   // 种子安全管理员的登录与免问窗口都由 @ne/auth-testkit 的 signInAdmin 完成。
@@ -82,7 +81,7 @@ test('业务端 390：首次登录各屏与工作台不横向溢出，地图不�
 
   await page.goto(`${WEB_BASE}/login`)
   await expect(page.getByTestId('login-form')).toBeVisible()
-  await expect(page.getByText(SYSTEM_NAME).first()).toBeVisible()
+  await expect(page.getByTestId('system-name-mobile')).toBeVisible()
   await expectNoOverflow(page, '业务端登录页')
 
   await page.getByTestId('login-name').fill(person.loginName)
@@ -118,7 +117,7 @@ test('业务端 390：首次登录各屏与工作台不横向溢出，地图不�
   const scopeOptions = await page.getByTestId('point-scope').locator('option').allInnerTexts()
   expect(scopeOptions.join(' '), '作用域选择器没有显示组织名').toContain('广州市规划和自然资源局')
 
-  await page.getByRole('tab', { name: '证据文件' }).click()
+  await page.getByTestId('tab-evidence').click()
   await expect(page.getByTestId('evidence-create-form')).toBeVisible()
   await page.waitForTimeout(800)
   await expectNoOverflow(page, '业务端证据页')
