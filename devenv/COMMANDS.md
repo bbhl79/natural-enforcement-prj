@@ -94,7 +94,7 @@ AGENTS.md 只放关键入口与指针。命令帮助（`devenv --help`）与本�
 | 预取镜像锁中的上游镜像（分阶段、有进度/超时、可中断续跑；机器级拉取锁） | `devenv prefetch` | 0 或 3/4/5/6 | 预取镜像锁中的上游镜像（分阶段、可中断续跑） |
 | 固定快照构建工具镜像 + 安装依赖 + turbo build（幂等；构建前跑供应链静态门禁；记录快照哈希与不可变镜像标识） | `devenv build [--lockgen]` | 0 或 3/4/6 | 固定快照构建（tools + install + turbo build；幂等） |
 | 启动 db/redis/rustfs → 迁移幂等应用 → api/worker，等待真实健康终态（幂等） | `devenv up` | 0 或 3/4/5/6 | 启动 db/redis/rustfs/api/worker 并等待真实健康终态（幂等） |
-| 停止（连带清掉不在 compose 文件中的本项目容器；--volumes 再清数据卷——**命名卷含全部 per-run 库，钉住 run 的取证数据环境随之消失**：有钉住（或登记册不可判定）时先 WARN 再拒绝，须显式 `--force`/`--ignore-pins`；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes] [--force\|--ignore-pins]` | 0 或 2/3/4/6 | 停止本 worktree 栈（--volumes 清数据卷；钉住时须 --force/--ignore-pins；不含 web） |
+| 停止（连带清掉不在 compose 文件中的本项目容器；拆栈前先摘掉本项目里「运行时记录已丢失」的悬空容器——compose 列举容器时每条都要 inspect，一条悬空就整条列举失败，栈拆不掉；--volumes 再清数据卷——**命名卷含全部 per-run 库，钉住 run 的取证数据环境随之消失**：有钉住（或登记册不可判定）时先 WARN 再拒绝，须显式 `--force`/`--ignore-pins`；仅本 worktree 项目范围；不含 profile 隔离的 web——用 `web --down`） | `devenv down [--volumes] [--force\|--ignore-pins]` | 0 或 2/3/4/6 | 停止本 worktree 栈（--volumes 清数据卷；钉住时须 --force/--ignore-pins；不含 web） |
 | 重启 | `devenv restart [svc...]` | 0 或 3/6 | 重启（默认全部） |
 | 启动前端并发布宿主端口（零端口不变量的唯一例外；省略 --port 由引擎运行时分配空闲端口并回读实际端口进终值/status，--port N 显式固定发布；up 与 --down 路径均持栈排他锁） | `devenv web [--port N] [--down]` | 0 或 2/3/4/5/6 | 启动前端并发布宿主端口（零端口不变量唯一例外；与栈命令互斥） |
 | 容器状态（人读表含发布端口） | `devenv ps [-a]` | 0 或 3 | 容器状态（含发布端口；--json 输出 JSONL） |
