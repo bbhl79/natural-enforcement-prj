@@ -423,6 +423,9 @@ cmd_down() {
       die 4 "存在钉住 run（或登记册不可判定）：down --volumes 会连带清掉其取证数据环境——确认后加 --force 或 --ignore-pins"
     fi
   fi
+  # 悬空容器记录（运行时记录已丢失）会让 compose 列举本项目容器失败，栈拆不掉：
+  # 先摘掉这类记录（只动本项目的容器），再拆。
+  stack_dangling_repair "$PROJECT_NAME" || true
   run_step "栈停止" compose down "${args[@]}"
   final ok 0 volumes="$vol"
 }

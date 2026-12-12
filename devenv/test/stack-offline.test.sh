@@ -51,7 +51,10 @@ for _imp in "$REPO_ROOT"/apps/* "$REPO_ROOT"/packages/*; do
   cp "$_imp/package.json" "$SANDBOX/$_rel/package.json"
 done
 
-  # mock docker：version 输出可配置 JSON；compose version 正常；ps 空；image inspect 未构建
+  # mock docker：version 输出可配置 JSON；compose version 正常；ps 空；image inspect 未构建。
+  # MOCK_DOCKER_GHOST_ID：造一条「运行时记录已丢失」的容器——列举容器时报
+  # container not known，摘掉（rm -f）之后列举恢复正常；MOCK_DOCKER_GHOST_STUBBORN=1
+  # 让摘除无效（引擎仍报同样错误），用来验修复不会绕圈。
   cat > "$SANDBOX/stubbin/docker" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -63,7 +66,17 @@ case "${1:-}" in
   compose)
     [[ "${2:-}" == "version" ]] && { echo "2.40.3"; exit 0; }
     exit 0 ;;
-  ps)     exit 0 ;;
+  ps)
+    if [[ -n "${MOCK_DOCKER_GHOST_ID:-}" && ! -f "${MOCK_DOCKER_GHOST_REMOVED_FILE:-/nonexistent}" ]]; then
+      echo "Error response from daemon: getting container from store \"${MOCK_DOCKER_GHOST_ID}\": container not known" >&2
+      exit 1
+    fi
+    exit 0 ;;
+  rm)
+    if [[ "${2:-}" == "-f" && "${3:-}" == "${MOCK_DOCKER_GHOST_ID:-}" && "${MOCK_DOCKER_GHOST_STUBBORN:-}" != "1" ]]; then
+      : > "${MOCK_DOCKER_GHOST_REMOVED_FILE:?}"
+    fi
+    exit 0 ;;
   image)  exit 1 ;;  # 未构建
   info)   exit 0 ;;
   *)      exit 0 ;;
@@ -202,6 +215,8 @@ source "$REPO_ROOT/devenv/lib/output.sh"
 source "$REPO_ROOT/devenv/lib/lock.sh"
 # shellcheck source=../lib/engine.sh
 source "$REPO_ROOT/devenv/lib/engine.sh"
+# shellcheck source=../lib/stack.sh
+source "$REPO_ROOT/devenv/lib/stack.sh"
 
 # T13 互斥：持锁期间第二个取得超时 → exit 6；持锁方退出（trap）后锁释放
 (
@@ -489,6 +504,41 @@ if (( HAVE_SOCKETS )); then
     fail "T29" "期望 exit 3 且并列两候选，实际 rc=${rc29}：$(cat "$OUT/t29.err")"
   fi
 fi
+
+# ---------------------------------------------------------------------------
+# 悬空容器记录：compose 列举项目容器失败时先摘掉那条记录，栈才拆得掉
+# ---------------------------------------------------------------------------
+# 造一条「运行时记录已丢失」的容器：列举容器报 container not known（整条列举失败，
+# compose 因此拆不掉这个项目的栈，reclaim-images 的容器引用扫描也 fail closed）。
+# 修复后 down 会先摘掉这条记录再拆。
+export MOCK_DOCKER_GHOST_ID="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+export MOCK_DOCKER_GHOST_REMOVED_FILE="$SANDBOX/ghost-removed"
+
+# T30 摘掉悬空容器记录后，列举恢复（0）
+rm -f "$MOCK_DOCKER_GHOST_REMOVED_FILE"
+set +e
+stack_dangling_repair "proj-dangling" > "$OUT/t30.out" 2> "$OUT/t30.err"
+rc30=$?
+set -e
+[[ "$rc30" == "0" ]] && pass "T30 摘掉悬空容器记录后列举恢复" \
+  || fail "T30" "期望 rc=0，实际 rc=${rc30}（stderr: $(cat "$OUT/t30.err")）"
+[[ -f "$MOCK_DOCKER_GHOST_REMOVED_FILE" ]] && pass "T30 悬空容器记录被摘掉" \
+  || fail "T30" "悬空容器记录没有被摘掉"
+grep -q '悬空容器记录' "$OUT/t30.err" \
+  && pass "T30 报告了悬空容器" || fail "T30" "没有报告悬空容器（stderr: $(cat "$OUT/t30.err")）"
+
+# T31 摘不掉时不得绕圈：同一 ID 再报即放弃（rc=1），不无限重试
+export MOCK_DOCKER_GHOST_STUBBORN=1
+rm -f "$MOCK_DOCKER_GHOST_REMOVED_FILE"
+set +e
+stack_dangling_repair "proj-dangling" > "$OUT/t31.out" 2> "$OUT/t31.err"
+rc31=$?
+set -e
+unset MOCK_DOCKER_GHOST_STUBBORN
+[[ "$rc31" == "1" ]] && pass "T31 摘不掉时放弃并报出来" \
+  || fail "T31" "期望 rc=1，实际 rc=${rc31}（stderr: $(cat "$OUT/t31.err")）"
+grep -q '摘不掉' "$OUT/t31.err" \
+  && pass "T31 摘不掉时报了出来" || fail "T31" "没有报出摘不掉（stderr: $(cat "$OUT/t31.err")）"
 
 # ---------------------------------------------------------------------------
 echo "------------------------------------------------------------"

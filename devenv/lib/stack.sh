@@ -408,6 +408,36 @@ images_load() {
   IMAGES_LOADED=1
 }
 
+# --- 悬空容器记录（compose 列举项目容器的前提）------------------------------
+# 容器的引擎记录还在，运行时（容器目录）已经没了：inspect 报 "container not known"。
+# 列举本项目容器时每条都要 inspect，于是整条列举失败——compose 拆不掉这个项目的栈，
+# reclaim-images 的容器引用扫描也跟着 fail closed。
+# 错误信息里带着那条查不到的容器 ID：据此把它摘掉，再重试列举。
+# 只动本项目的容器（compose 项目标签），不碰别的项目。
+stack_dangling_repair() { # <compose 项目名>；0=无需修或已修好，1=还有摘不掉的
+  local project="$1" out id last=""
+  local -i attempt
+  for attempt in 1 2 3 4 5 6 7 8; do
+    if out="$(docker ps -aq --filter "label=com.docker.compose.project=$project" 2>&1)"; then
+      return 0
+    fi
+    id="$(printf '%s\n' "$out" | sed -n 's/.*getting container from store "\([0-9a-f]\{64\}\)".*/\1/p' | head -1)"
+    if [[ -z "$id" ]]; then
+      warn "列举本项目容器失败，且错误里没有可摘的容器 ID：${out##*$'\n'}"
+      return 1
+    fi
+    if [[ "$id" == "$last" ]]; then
+      warn "悬空容器记录 ${id:0:12} 摘不掉（引擎仍报 container not known）"
+      return 1
+    fi
+    last="$id"
+    note "摘掉悬空容器记录 ${id:0:12}（运行时记录已丢失，compose 列举不到它，栈就拆不掉）"
+    docker rm -f "$id" >/dev/null 2>&1 || podman rm -f "$id" >/dev/null 2>&1 || true
+  done
+  warn "本项目仍有摘不掉的悬空容器记录"
+  return 1
+}
+
 compose() {
   images_load
   command -v docker >/dev/null 2>&1 || die 3 "docker CLI 不在 PATH"
