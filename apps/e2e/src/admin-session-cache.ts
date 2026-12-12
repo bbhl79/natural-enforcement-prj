@@ -77,10 +77,18 @@ export function adminSessionCache(dir: string): AdminSessionCache {
   }
 
   /** 补字段写回：保留记录里的其它字段，testkit 下次读到时也认得。 */
-  const patch = async (loginName: string, fields: Partial<StoredSession>): Promise<void> => {
+  const patch = async (
+    loginName: string,
+    fields: Partial<StoredSession>,
+    required: boolean,
+  ): Promise<void> => {
     const file = await locate(loginName)
-    // 没有会话文件就不补写：文件形状由 testkit 拥有，帮手不凭空造一条。
-    if (!file) return
+    if (!file) {
+      // 免问窗口那个字段：会话文件不存在时后续 seedAdminSession 会自己开路，不用补写。
+      // 「刷新 Cookie 已交给页面」这个标记不同：记不下就等于保护没了，要报出来。
+      if (required) throw new Error(`会话文件不在了，记不下「刷新 Cookie 已交给页面」（${loginName}）`)
+      return
+    }
     const stored = await parse(file)
     if (!stored) return
     const temporary = `${file}.${process.pid}.tmp`
@@ -104,7 +112,8 @@ export function adminSessionCache(dir: string): AdminSessionCache {
     files,
     parse,
     handedOver: async (loginName) => (await read(loginName))?.refreshHandedOver === true,
-    markRefreshHandedOver: (loginName) => patch(loginName, { refreshHandedOver: true }),
-    rememberStepUpWindow: (loginName, expiresAt) => patch(loginName, { stepUpExpiresAt: expiresAt }),
+    markRefreshHandedOver: (loginName) => patch(loginName, { refreshHandedOver: true }, true),
+    rememberStepUpWindow: (loginName, expiresAt) =>
+      patch(loginName, { stepUpExpiresAt: expiresAt }, false),
   }
 }

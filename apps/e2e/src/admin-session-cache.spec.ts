@@ -71,11 +71,16 @@ describe('种子三员的会话缓存', () => {
   it('没有会话文件时不凭空造一条', async () => {
     const cache = adminSessionCache(dir)
 
-    await cache.markRefreshHandedOver('tester-b')
     await cache.rememberStepUpWindow('tester-b', 1_700_000_000_000)
 
     expect(await cache.read('tester-b')).toBeNull()
     expect(await cache.files()).toEqual([])
+  })
+
+  it('记不下「已交给页面」时报出来：保护没了不能当没事发生', async () => {
+    const cache = adminSessionCache(dir)
+
+    await expect(cache.markRefreshHandedOver('tester-b')).rejects.toThrow(/记不下/)
   })
 
   it('只认自己那一个登录名的记录', async () => {
