@@ -151,6 +151,64 @@ describe('POST /auth/login/second-factor', () => {
     }
   })
 
+  it('把注入时钟往回拨出窗口之后，拨钟前的那枚动态口令被拒绝', async () => {
+    const issuedAt = freshStep()
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app)
+      const step = await loginAdminStep(baseUrl, user)
+      const code = totpCode(user.secret, totpStep(issuedAt))
+
+      // 往回拨：当前步落到窗口外（窗口是当前步的前后各 1 步）。
+      clock.set({ epochMs: issuedAt - 60_000 })
+      const submitted = await submitFactor(baseUrl, step.stepToken, code)
+      expect(submitted.status).toBe(401)
+      const body = (await submitted.json()) as { accessToken?: string }
+      expect(body.accessToken).toBeUndefined()
+      expect(submitted.headers.getSetCookie().some((line) => line.startsWith('ne_refresh='))).toBe(false)
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
+  it('拨钟时刻落在窗口内前后各 1 步时，那枚动态口令都被接受', async () => {
+    const issuedAt = freshStep()
+    const clock = new MutableClock()
+    clock.set({ epochMs: issuedAt })
+    const app = await createApp({ logger: false, clock })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryAdmin(app)
+      const current = totpStep(issuedAt)
+      // 上一时间步（delta = -1）与后一时间步（delta = +1）各一枚：口令值不同，
+      // 也不会撞上防重放里已经用掉的时间步。
+      const previous = totpCode(user.secret, current - 1)
+      const next = totpCode(user.secret, current + 1)
+      expect(previous).not.toBe(next)
+
+      const first = await loginAdminStep(baseUrl, user)
+      const acceptedPrevious = await submitFactor(baseUrl, first.stepToken, previous)
+      expect(acceptedPrevious.status).toBe(200)
+      const previousBody = (await acceptedPrevious.json()) as { accessToken?: string }
+      expect(typeof previousBody.accessToken).toBe('string')
+
+      const second = await loginAdminStep(baseUrl, user)
+      const acceptedNext = await submitFactor(baseUrl, second.stepToken, next)
+      expect(acceptedNext.status).toBe(200)
+      const nextBody = (await acceptedNext.json()) as { accessToken?: string }
+      expect(typeof nextBody.accessToken).toBe('string')
+    } finally {
+      clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+
   it('同一枚动态口令在允许窗口内不能再交一次', async () => {
     const issuedAt = freshStep()
     const clock = new MutableClock()

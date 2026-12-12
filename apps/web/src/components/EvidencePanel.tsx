@@ -82,7 +82,10 @@ export function EvidenceDetails({
         <span data-testid="evidence-file-name">{record.originalName}</span>
       </Descriptions.Item>
       <Descriptions.Item label="状态">
-        <Tag color={tag.color}>{tag.label}</Tag>
+        {/* 状态用 data-status 表达，浏览器测试据此判终态，不认这句文案。 */}
+        <Tag color={tag.color} data-testid="evidence-status" data-status={record.status}>
+          {tag.label}
+        </Tag>
       </Descriptions.Item>
       <Descriptions.Item label="字节数">{formatBytes(record.bytes)}</Descriptions.Item>
       <Descriptions.Item label="sha256（worker 回写）">
@@ -297,6 +300,9 @@ export default function EvidencePanel({
       )}
       <Upload.Dragger
         maxCount={1}
+        // 文件输入框在 antd 的 Upload 里是隐藏的原生 input：data-testid 由 Upload 透传到它身上，
+        // 浏览器测试据此定位文件选择，不去猜 input[type=file]。
+        data-testid="evidence-file-input"
         beforeUpload={(f) => {
           // 阻止 antd 自动上传；保留 originFileObj 供手工构造原始字节请求
           setFileList([{ uid: f.uid, name: f.name, originFileObj: f }])

@@ -7,11 +7,14 @@ import {
   Get,
   Headers,
   Module,
+  UseGuards,
   type INestApplication,
 } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import type { OpenAPIObject, OperationObject } from '@nestjs/swagger'
 import {
+  ADMIN_STEP_UP_ROUTES,
+  ADMIN_USER_ROUTES,
   encodeOriginalName,
   EVIDENCE_CONTENT_TYPE,
   EVIDENCE_ROUTES,
@@ -21,11 +24,15 @@ import {
 import { Redis } from 'ioredis'
 import { SignJWT, decodeJwt, exportJWK, importJWK, type JWK } from 'jose'
 import { createApp } from '../src/bootstrap.js'
+import { AUDIT_FAILURE, NoAuditFailure } from '../src/auth/audit-failure.js'
 import { CLOCK, MutableClock, SystemClock } from '../src/auth/clock.js'
+import { LoginService } from '../src/auth/login.service.js'
+import { portalGuard } from '../src/auth/portal.guard.js'
+import { SessionService } from '../src/auth/session.service.js'
 import { StepCredentialGuard } from '../src/auth/step-credential.guard.js'
 import { EnforcementPointRepo } from '../src/enforcement-point/enforcement-point.repo.js'
 import { EvidenceRepo } from '../src/evidence/evidence.repo.js'
-import { createPasswordHasher } from '../src/identity/password-hasher.js'
+import { createPasswordHasher, type PasswordHasher } from '../src/identity/password-hasher.js'
 import { verifyOpenApiCompleteness } from '../src/openapi.js'
 import { PrismaModule } from '../src/prisma/prisma.module.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
@@ -339,33 +346,56 @@ describe('登录成功与审计同一事务', () => {
 
 describe('用户不存在与口令错误', () => {
   it('两者是同一句 401，用户不存在时仍做一次等代价的口令计算', async () => {
-    const user = await temporaryUser(ctx.app!, { permission: 'business:enter' })
-    const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
-    const wrong = await jfetch('/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName: user.loginName, password: 'wrong-password', portal: 'business' }),
-    })
-    const unknown = await jfetch('/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ loginName: unknownLogin, password: user.password, portal: 'business' }),
-    })
-    expect(wrong.status).toBe(401)
-    expect(unknown.status).toBe(401)
-    expect(await unknown.json()).toEqual(await wrong.json())
+    // 实现里的 hasher 是私有字段，没有注入点：这里在应用实例上换掉它，记录登录路径上
+    // 真的做了哪几次口令校验。只比对响应体的话，登录路径不再调用 verify 也一样会过。
+    const app = await createApp({ logger: false })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryUser(app, { permission: 'business:enter' })
+      const target = app.get(LoginService) as unknown as { hasher: PasswordHasher }
+      const real = target.hasher
+      const checks: Array<{ phc: string | null; ok: boolean; ms: number }> = []
+      target.hasher = {
+        hash: (password: string) => real.hash(password),
+        verify: async (password: string, phc: string | null) => {
+          const started = performance.now()
+          const result = await real.verify(password, phc)
+          checks.push({ phc, ok: result.ok, ms: performance.now() - started })
+          return result
+        },
+      }
 
-    const samples = [user.passwordHash, null]
-    const elapsed: number[] = []
-    for (const phc of samples) {
-      const started = performance.now()
-      const checked = await createPasswordHasher().verify(user.password, phc)
-      elapsed.push(performance.now() - started)
-      expect(checked.ok).toBe(phc !== null)
+      const unknownLogin = `139${randomInt(0, 100_000_000).toString().padStart(8, '0')}`
+      const wrong = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: user.loginName, password: 'wrong-password', portal: 'business' }),
+      })
+      const unknown = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: unknownLogin, password: user.password, portal: 'business' }),
+      })
+      expect(wrong.status).toBe(401)
+      expect(unknown.status).toBe(401)
+      expect(await unknown.json()).toEqual(await wrong.json())
+
+      // 两次登录各做了一次口令校验：用户不存在那一次拿的是空哈希。
+      expect(checks).toHaveLength(2)
+      expect(checks[0]?.phc).toBe(user.passwordHash)
+      expect(checks[0]?.ok).toBe(false)
+      expect(checks[1]?.phc).toBeNull()
+      expect(checks[1]?.ok).toBe(false)
+      // 等代价：空哈希走的是同一套 argon2id 参数，不是提前返回。
+      const known = checks[0]?.ms ?? 0
+      const missing = checks[1]?.ms ?? 0
+      expect(missing).toBeGreaterThan(5)
+      expect(missing).toBeGreaterThan(known * 0.25)
+      expect(missing).toBeLessThan(known * 4)
+    } finally {
+      await app.close()
     }
-    const [known, missing] = elapsed
-    expect(missing).toBeGreaterThan(known! * 0.5)
-    expect(missing).toBeLessThan(known! * 2)
   })
 })
 
@@ -468,6 +498,79 @@ describe('步骤凭证不能当访问令牌', () => {
       expect(open.status).not.toBe(401)
     } finally {
       await app.close()
+    }
+  })
+
+  @Controller('/_test-only/admin')
+  class TestAdminController {
+    @Get()
+    @UseGuards(portalGuard('admin'))
+    read(): { ok: true } {
+      return { ok: true }
+    }
+  }
+
+  @Module({
+    imports: [PrismaModule],
+    controllers: [TestAdminController],
+    providers: [
+      StepCredentialGuard,
+      SessionService,
+      { provide: CLOCK, useClass: SystemClock },
+      { provide: AUDIT_FAILURE, useClass: NoAuditFailure },
+    ],
+  })
+  class TestAdminModule {}
+
+  it('步骤凭证放进 Authorization 调管理接口也被拒绝，且不建立管理会话或免问窗口', async () => {
+    const user = await temporaryUser(ctx.app!, {
+      permission: 'business:enter',
+      mustChangePassword: true,
+    })
+    const { stepToken } = await loginForStep(ctx.baseUrl!, user)
+
+    // 真实管理接口：用户列表与打开免问窗口。步骤凭证不是访问令牌，两个都被拒绝。
+    const list = await jfetch(ADMIN_USER_ROUTES.list, {
+      headers: { authorization: `Bearer ${stepToken}` },
+    })
+    expect(list.status).toBe(401)
+    const stepUp = await jfetch(ADMIN_STEP_UP_ROUTES.stepUp, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${stepToken}` },
+      body: JSON.stringify({ totp: '000000' }),
+    })
+    expect(stepUp.status).toBe(401)
+    expect(((await stepUp.json()) as { stepUpExpiresAt?: string }).stepUpExpiresAt).toBeUndefined()
+
+    // 没有因此建立任何会话，也没有开过免问窗口。
+    const db = ctx.app!.get(PrismaService)
+    const sessions = await db.session.findMany({
+      where: { userId: user.id },
+      select: { portal: true, stepUpExpiresAt: true },
+    })
+    expect(sessions).toEqual([])
+
+    // 只存在于测试文件的局部管理路由：被拒的正是「这是一张步骤凭证」这件事，
+    // 不是「令牌无效」的副作用——不带令牌时是另一句拒绝。
+    const guarded = await NestFactory.create(TestAdminModule, { logger: false })
+    guarded.useGlobalGuards(guarded.get(StepCredentialGuard))
+    try {
+      await guarded.listen(0)
+      const baseUrl = await guarded.getUrl()
+      const rejected = await fetch(`${baseUrl}/_test-only/admin`, {
+        headers: { authorization: `Bearer ${stepToken}` },
+      })
+      expect(rejected.status).toBe(401)
+      const rejectedBody = (await rejected.json()) as { message?: string }
+      expect(rejectedBody.message).toContain('步骤凭证不能调用业务或管理接口')
+
+      const anonymous = await fetch(`${baseUrl}/_test-only/admin`)
+      expect(anonymous.status).toBe(401)
+      const anonymousBody = (await anonymous.json()) as { message?: string }
+      expect(anonymousBody.message).toContain('访问令牌无效')
+      expect(anonymousBody.message).not.toBe(rejectedBody.message)
+    } finally {
+      await guarded.close()
     }
   })
 })

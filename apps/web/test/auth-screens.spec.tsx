@@ -728,4 +728,43 @@ describe('尚未实现的步骤与已有会话', () => {
     expect(screen.getByTestId('change-password')).toBeInTheDocument()
     expect(accessToken()).toBe('access-sec-existing')
   }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('持有业务会话打开 /admin 时看到管理端登录屏，不放行管理端', async () => {
+    rememberAccessToken('access-business')
+    const seen: string[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      seen.push(path)
+      if (path === '/auth/scopes') {
+        return json({
+          scopes: [
+            {
+              scopeKind: 'orgAffiliation',
+              scopeId: 'aff-business',
+              dataScope: 'all',
+              roles: [{ id: 'role-business', code: 'field', permissions: ['business:enter'], clearance: 'routine', categories: [] }],
+              orgs: [{ orgId: 'org-root', displayName: '广州市规划和自然资源局' }],
+            },
+          ],
+        })
+      }
+      if (path === '/auth/me') {
+        return json({ loginName: 'from-session', displayName: '一线', portal: 'business', mfaBound: false, stepUpExpiresAt: null, permissions: ['business:enter'] })
+      }
+      if (path === '/health') return json({ status: 'ok', uptime: 1 })
+      return json({})
+    }
+    renderAt('/admin', fetchImpl)
+
+    // 端由路径决定：业务会话对不上管理端，打开 /admin 落到管理端登录屏。
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/login'))
+    expect(screen.getByTestId('login-form')).toBeInTheDocument()
+    expect(screen.queryByTestId('admin-shell')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-session-bar')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('org-tree')).not.toBeInTheDocument()
+    // 管理端登录屏不建立业务会话：没有提交过登录，也没有留下业务会话。
+    expect(seen).not.toContain('/auth/login')
+    expect(accessToken()).toBeNull()
+  }, SLOW_QEMU_TIMEOUT_MS)
 })

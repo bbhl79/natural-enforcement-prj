@@ -103,7 +103,7 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           : { name: '正在载入', loginName: '', meta: '业务端', testId: 'current-user' }
       }
       status={
-        <span className="ne-shell__status">
+        <span className="ne-shell__status" data-testid="api-status" data-online={online ? 'true' : 'false'}>
           <span className={online ? 'ne-shell__dot' : 'ne-shell__dot ne-shell__dot--off'} />
           {online ? 'api 在线' : 'api 不可达'}
         </span>

@@ -37,7 +37,8 @@ export default function App({ scopes = [] }: { scopes?: readonly CallerScope[] }
     },
     {
       key: 'evidence',
-      label: '证据文件',
+      // 页签文字不变，只是外面套一层带 data-testid 的元素：浏览器测试按 testid 点页签。
+      label: <span data-testid="tab-evidence">证据文件</span>,
       children: tab === 'evidence' ? <EvidencePanel scopes={scopes} /> : null,
     },
     // @gen:page-item
