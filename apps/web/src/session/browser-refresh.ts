@@ -5,6 +5,7 @@ import {
   createRefreshCoordinator,
   refreshChannelName,
   refreshLockName,
+  type ClaimStore,
   type LockPort,
   type RefreshChannel,
   type RefreshOutcome,
@@ -45,6 +46,67 @@ function browserLocks(): LockPort | null {
   }
 }
 
+/**
+ * 跨标签共享的「正在刷新」记录，落在 localStorage 上。
+ *
+ * 广播没有历史：晚一个标签页打开的浏览器看不到前面那次刷新还在飞，
+ * 记录让那一次刷新仍然算数，两边不会各打一次服务端。
+ * localStorage 不可用（隐私模式、被禁）时退回到没有记录的选主，
+ * 同时开始的标签页仍然只打一次。
+ */
+function browserClaims(portal: Portal): ClaimStore | null {
+  if (typeof window === 'undefined') return null
+  let storage: Storage
+  try {
+    storage = window.localStorage
+  } catch {
+    return null
+  }
+  const key = `ne-refresh-claim-${portal}`
+  const read = (): { id: string; at: number } | null => {
+    try {
+      const raw = storage.getItem(key)
+      if (!raw) return null
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed !== 'object' || parsed === null) return null
+      const { id, at } = parsed as { id?: unknown; at?: unknown }
+      if (typeof id !== 'string' || typeof at !== 'number') return null
+      return { id, at }
+    } catch {
+      return null
+    }
+  }
+  const write = (claim: { id: string; at: number }): void => {
+    try {
+      storage.setItem(key, JSON.stringify(claim))
+    } catch {
+      // 存不下就当没有记录，退回只靠广播选主。
+    }
+  }
+  return {
+    read,
+    claim(claim) {
+      const current = read()
+      // 留着更早的那条：先开始的才是主位。
+      if (current && current.at <= claim.at) return
+      write(claim)
+    },
+    replace(claim) {
+      write(claim)
+    },
+    clear(id) {
+      const current = read()
+      if (current && current.id === id) {
+        try {
+          storage.removeItem(key)
+        } catch {
+          // 清不掉就留着，下一轮按时刻过期。
+        }
+      }
+    },
+  }
+}
+
 export const BUSINESS_REFRESH_LOCK = refreshLockName('business')
 
 function currentPortal(): Portal {
@@ -61,6 +123,7 @@ async function runRefresh(fetchImpl: typeof fetch): Promise<RefreshOutcome> {
     fetchImpl,
     locks: typeof navigator === 'undefined' ? null : browserLocks(),
     channel: browserChannel(refreshChannelName(portal)),
+    claims: browserClaims(portal),
   })
   const outcome = await coordinator.refresh()
   if (outcome.ok) rememberAccessToken(outcome.accessToken)
@@ -69,7 +132,8 @@ async function runRefresh(fetchImpl: typeof fetch): Promise<RefreshOutcome> {
 
 /**
  * 页内单飞：同一页里并发的多次刷新（RTK Query 的多个 401、管理端各屏自己的请求）共用同一次，
- * 只打一次服务端。跨标签的互斥仍由 Web Locks 与 BroadcastChannel 负责。
+ * 只打一次服务端。跨标签的互斥由 Web Locks 与 BroadcastChannel 负责；
+ * 没有 Web Locks 的源上由共享记录加广播选主，同样只打一次。
  */
 export function refreshAccess(fetchImpl: typeof fetch = fetch): Promise<RefreshOutcome> {
   if (flight === null) {
