@@ -239,21 +239,38 @@ export class LoginService {
     return this.establish(aged, portal)
   }
 
-  /** 这一次鉴别接受了这枚码，才把它和这张步骤凭证一起作废。没对上则什么都不改。 */
+  /**
+   * 这一次鉴别接受了这枚码，才把它和这张步骤凭证一起作废。没对上则什么都不改。
+   * 作废与使用审计同一事务（规格 §20）：审计写不进去则这枚码不作废。
+   */
   private async consumeRecoveryCode(
+    user: QualifiedUser,
     recoveryCodeId: string,
-    userId: string,
     stepCredentialId: string,
   ): Promise<boolean> {
     const now = this.clock.now()
     try {
       await this.db.$transaction(async (tx) => {
+        if (this.auditFailure.failNext()) throw new AuditWriteFailed()
         const consumed = await tx.recoveryCode.updateMany({
-          where: { id: recoveryCodeId, userId, consumedAt: null },
+          where: { id: recoveryCodeId, userId: user.id, consumedAt: null },
           data: { consumedAt: new Date(now) },
         })
         if (consumed.count !== 1) throw new RecoveryCodeLost()
-        await tx.stepCredential.delete({ where: { id: stepCredentialId } })
+        // 口令到期时这张步骤凭证可能已被结束全部会话那一处删掉；删不动就当它已经作废。
+        await tx.stepCredential.deleteMany({ where: { id: stepCredentialId } })
+        await tx.auditRecord.create({
+          data: {
+            occurredAt: new Date(now),
+            eventType: 'recovery-codes.consumed',
+            success: true,
+            actorLogin: user.loginName,
+            actorDisplay: user.displayName,
+            targetLogin: user.loginName,
+            targetDisplay: user.displayName,
+            afterSnapshot: { recoveryCodeId },
+          },
+        })
       })
       return true
     } catch (error) {
@@ -280,7 +297,7 @@ export class LoginService {
     }
     const aged = await this.applyPasswordAge(user)
     if (aged.mustChangePassword) {
-      const accepted = await this.consumeRecoveryCode(row.id, user.id, stepCredentialId)
+      const accepted = await this.consumeRecoveryCode(user, row.id, stepCredentialId)
       if (!accepted) {
         await this.failAuthentication(user, user.loginName, zone)
         throw new UnauthorizedException(LOGIN_FAILED)

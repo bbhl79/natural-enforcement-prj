@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Redis } from 'ioredis'
 import { createApp } from '../src/bootstrap.js'
 import { MutableClock } from '../src/auth/clock.js'
+import { CountingAuditFailure } from '../src/auth/audit-failure.js'
 import { totpCode, totpStep } from '../src/auth/totp.js'
 import { createPasswordHasher } from '../src/identity/password-hasher.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
@@ -137,6 +138,119 @@ describe('恢复码代替一次动态口令', () => {
       expect(((await again.json()) as { stepToken?: string }).stepToken).toBeUndefined()
     } finally {
       clock.set({ epochMs: null })
+      await app.close()
+    }
+  })
+})
+
+describe('口令到期时用恢复码走改密步骤', () => {
+  it('这枚恢复码被用掉，并留下使用审计', async () => {
+    const user = await temporaryField(ctx.app!)
+    const bound = await loginBind(ctx.baseUrl!, user)
+    const completed = await submitFactor(ctx.baseUrl!, bound.stepToken, codeFor(bound.secret, Date.now()))
+    expect(completed.status).toBe(200)
+    const codes = ((await completed.json()) as { recoveryCodes: string[] }).recoveryCodes
+
+    // 口令到期：轮换期（180 天）已过。登录会先要求改密，但已绑定双因素的用户先过动态口令这一步。
+    const db = ctx.app!.get(PrismaService)
+    await db.user.update({
+      where: { id: user.id },
+      data: { passwordChangedAt: new Date(Date.now() - 181 * 24 * 60 * 60 * 1000) },
+    })
+    const login = await fetch(`${ctx.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+    })
+    expect(login.status).toBe(200)
+    const step = (await login.json()) as { step?: string; stepToken?: string }
+    expect(step.step).toBe('secondFactor')
+
+    const accepted = await submitRecovery(ctx.baseUrl!, step.stepToken!, codes[0]!)
+    expect(accepted.status).toBe(200)
+    const body = (await accepted.json()) as { step?: string; stepToken?: string; accessToken?: string }
+    expect(body.accessToken).toBeUndefined()
+    expect(body.step).toBe('changePassword')
+    expect(body.stepToken?.length).toBeGreaterThan(0)
+
+    // 这一枚恢复码被用掉了：库里不再有它的未用状态。
+    const consumed = await db.recoveryCode.count({
+      where: { userId: user.id, consumedAt: { not: null } },
+    })
+    expect(consumed).toBe(1)
+    // 使用留审计（规格 §19：覆盖恢复码的使用）。
+    const audits = await db.auditRecord.findMany({
+      where: { eventType: 'recovery-codes.consumed', targetLogin: user.loginName },
+    })
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({
+      success: true,
+      actorLogin: user.loginName,
+      targetLogin: user.loginName,
+      afterSnapshot: { recoveryCodeId: expect.any(String) },
+    })
+    const snapshot = JSON.stringify(audits[0])
+    expect(snapshot).not.toContain(codes[0]!)
+  })
+
+  it('审计写不进去时这枚恢复码不被用掉', async () => {
+    const audit = new CountingAuditFailure(0)
+    const app = await createApp({ logger: false, entryMode: 'static-internet', auditFailure: audit })
+    try {
+      await app.listen(0)
+      const baseUrl = await app.getUrl()
+      const user = await temporaryField(app)
+      const bound = await loginBind(baseUrl, user)
+      const completed = await submitFactor(baseUrl, bound.stepToken, codeFor(bound.secret, Date.now()))
+      expect(completed.status).toBe(200)
+      const codes = ((await completed.json()) as { recoveryCodes: string[] }).recoveryCodes
+      const db = app.get(PrismaService)
+      await db.user.update({
+        where: { id: user.id },
+        data: { passwordChangedAt: new Date(Date.now() - 181 * 24 * 60 * 60 * 1000) },
+      })
+      const login = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+      })
+      expect(login.status).toBe(200)
+      const step = (await login.json()) as { step?: string; stepToken?: string }
+      expect(step.step).toBe('secondFactor')
+
+      audit.arm(1)
+      const accepted = await submitRecovery(baseUrl, step.stepToken!, codes[0]!)
+      expect(accepted.status).not.toBe(200)
+      // 审计写不进去则作废不生效：这枚恢复码还在。
+      const left = await db.recoveryCode.count({
+        where: { userId: user.id, consumedAt: null },
+      })
+      expect(left).toBe(10)
+      const audits = await db.auditRecord.findMany({
+        where: { eventType: 'recovery-codes.consumed', targetLogin: user.loginName },
+      })
+      expect(audits).toHaveLength(0)
+
+      // 审计恢复后同一枚恢复码仍然能用：说明上一次确实没有把它作废。
+      const retry = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ loginName: user.loginName, password: user.password, portal: 'business' }),
+      })
+      expect(retry.status).toBe(200)
+      const retryStep = (await retry.json()) as { step?: string; stepToken?: string }
+      expect(retryStep.step).toBe('secondFactor')
+      const again = await submitRecovery(baseUrl, retryStep.stepToken!, codes[0]!)
+      expect(again.status).toBe(200)
+      const used = await db.recoveryCode.count({
+        where: { userId: user.id, consumedAt: { not: null } },
+      })
+      expect(used).toBe(1)
+      const written = await db.auditRecord.findMany({
+        where: { eventType: 'recovery-codes.consumed', targetLogin: user.loginName },
+      })
+      expect(written).toHaveLength(1)
+    } finally {
       await app.close()
     }
   })
