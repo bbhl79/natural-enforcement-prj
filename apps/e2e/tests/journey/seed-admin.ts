@@ -7,12 +7,16 @@
 //      让 signInAdmin 只能选它；紧接着的免问窗口会用前一格，挑的时候一并留出来。
 //   2. 账本和会话文件都按 run 落盘，Playwright 每个文件换一个工作进程也照样共享。
 //   3. 会话可能已被页面登出（管理旅程会在页面上退出），先确认还活着再用。
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+//   4. 同一枚刷新 Cookie 只能交给页面一次：页面接手会话时会自己发一次刷新，
+//      服务端随即轮换刷新 Cookie，并把刚用过的那枚当成重放的对象。缓存里记着
+//      这枚 Cookie 是不是已经交给过页面（见 admin-session-cache.ts 的
+//      refreshHandedOver 标记），要交第二次就先换一条新会话。
+import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
 import { signInAdmin, totpForSeed, type AdminPersona, type SeedSession } from '@ne/auth-testkit'
+import { adminSessionCache } from '../../src/admin-session-cache.js'
 import { API_BASE, RUN_ID, WEB_BASE } from '../common.js'
 import { playwrightFetch } from '../field-session.js'
 
@@ -43,13 +47,8 @@ export interface SeedAdminOptions {
   readonly browser?: boolean
 }
 
-interface StoredSession {
-  loginName?: string
-  portal?: string
-  accessToken?: string
-  stepUpExpiresAt?: number | null
-  usedSteps?: number[]
-}
+/** 种子三员的会话缓存：testkit 写，帮手读并补「已交给页面」的标记。 */
+const sessionCache = adminSessionCache(sessionDir())
 
 /** 拿到这一名三员当前可用的管理会话。 */
 export async function seedAdminSession(
@@ -59,13 +58,18 @@ export async function seedAdminSession(
 ): Promise<SeedSession> {
   const loginName = loginNameOf(persona)
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    // 页面要接手会话：缓存里那枚刷新 Cookie 若已经交给过页面，服务端多半已经轮换过，
+    // 再交一次会被重放保护当成重放，结束那条会话并回 401 —— 先丢掉它，换一条新会话。
+    if (options.browser && (await sessionCache.handedOver(loginName))) {
+      await sessionCache.forget(loginName)
+    }
     const anchor = await reserve(persona, loginName, options)
     const session = await establish(page, persona, options, anchor).catch(() => null)
     if (session && (await alive(page, session.accessToken))) {
       if (options.browser) await handOver(page, session)
       return session
     }
-    await forget(loginName)
+    await sessionCache.forget(loginName)
   }
   throw new Error(`${persona} 的管理会话没能建立`)
 }
@@ -117,19 +121,7 @@ async function reserveOneStep(persona: AdminPersona): Promise<number> {
 
 /** 把 UI 打开的免问窗口到期写回这名三员的会话缓存文件（与 testkit useSession 的键一致）。 */
 async function rememberStepUpWindow(loginName: string, expiresAt: number): Promise<void> {
-  const key = createHash('sha256').update(`${RUN_ID}\0${loginName}\0admin`).digest('hex')
-  const file = join(sessionDir(), `${key}.json`)
-  try {
-    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
-    if (parsed === null || typeof parsed !== 'object') return
-    await writeFile(
-      file,
-      JSON.stringify({ ...(parsed as Record<string, unknown>), stepUpExpiresAt: expiresAt }),
-      { mode: 0o600 },
-    )
-  } catch {
-    // 会话文件不存在时后续 seedAdminSession 会自己开路，不用补写。
-  }
+  await sessionCache.rememberStepUpWindow(loginName, expiresAt)
 }
 
 function establish(
@@ -178,7 +170,7 @@ async function reserve(
 
 async function codesNeeded(loginName: string, options: SeedAdminOptions): Promise<0 | 1 | 2> {
   const now = Date.now()
-  const stored = await readStored(loginName)
+  const stored = await sessionCache.read(loginName)
   if (!stored || !reusable(stored.accessToken ?? '', now)) return options.stepUp ? 2 : 1
   const windowOpen = (stored.stepUpExpiresAt ?? 0) > now + STEP_MS
   return options.stepUp && !windowOpen ? 1 : 0
@@ -188,8 +180,8 @@ async function codesNeeded(loginName: string, options: SeedAdminOptions): Promis
 async function claimedSteps(persona: AdminPersona, loginName: string): Promise<Set<number>> {
   const ledger = await readLedger()
   const steps = new Set<number>(ledger[persona] ?? [])
-  for (const file of await sessionFiles()) {
-    const stored = await parseSession(file)
+  for (const file of await sessionCache.files()) {
+    const stored = await sessionCache.parse(file)
     if (stored?.loginName !== loginName) continue
     for (const step of stored.usedSteps ?? []) steps.add(step)
   }
@@ -212,41 +204,6 @@ async function readLedger(): Promise<Partial<Record<AdminPersona, number[]>>> {
   }
 }
 
-async function readStored(loginName: string): Promise<StoredSession | null> {
-  for (const file of await sessionFiles()) {
-    const stored = await parseSession(file)
-    if (stored?.loginName === loginName && stored.portal === 'admin') return stored
-  }
-  return null
-}
-
-async function sessionFiles(): Promise<string[]> {
-  try {
-    const names = await readdir(sessionDir())
-    return names.filter((name) => name.endsWith('.json')).map((name) => join(sessionDir(), name))
-  } catch {
-    return []
-  }
-}
-
-async function parseSession(file: string): Promise<StoredSession | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
-    if (parsed === null || typeof parsed !== 'object') return null
-    return parsed as StoredSession
-  } catch {
-    return null
-  }
-}
-
-/** 丢掉这一名三员的缓存会话：它可能已被页面登出，或者刚才那一次口令没通过。 */
-async function forget(loginName: string): Promise<void> {
-  for (const file of await sessionFiles()) {
-    const stored = await parseSession(file)
-    if (stored?.loginName === loginName) await rm(file, { force: true })
-  }
-}
-
 async function alive(page: Page, accessToken: string): Promise<boolean> {
   const response = await page.request.get(`${API_BASE}/auth/me`, {
     headers: { authorization: `Bearer ${accessToken}` },
@@ -254,7 +211,10 @@ async function alive(page: Page, accessToken: string): Promise<boolean> {
   return response.status() === 200
 }
 
-/** 页面只认刷新 Cookie：把这一条会话的 Cookie 种到浏览器入口上。 */
+/**
+ * 页面只认刷新 Cookie：把这一条会话的 Cookie 种到浏览器入口上。
+ * 种下就记一笔：这枚 Cookie 页面用一次就被服务端轮换掉，不能再交第二次。
+ */
 async function handOver(page: Page, session: SeedSession): Promise<void> {
   await page.context().addCookies([
     {
@@ -267,6 +227,7 @@ async function handOver(page: Page, session: SeedSession): Promise<void> {
       secure: false,
     },
   ])
+  await sessionCache.markRefreshHandedOver(session.loginName)
 }
 
 function loginNameOf(persona: AdminPersona): string {
