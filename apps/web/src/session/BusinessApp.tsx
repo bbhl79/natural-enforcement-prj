@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
 import {
@@ -20,6 +20,14 @@ import { accessToken, forgetAccessToken } from './memory.js'
 import { accountRecoveryPath, loginPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
 
+// PROTOTYPE(#188) — 一次性布局原型路由，仅存在于 prototype/188-workspace-layout 分支，勿合入 dev。
+// 免登录、纯内存态，便于在 devenv web（vite preview）下直接刷新、改视口与分享 ?variant= 链接。
+const WorkbenchLayoutPrototype = lazy(() =>
+  import('../prototype/workbench/WorkbenchLayoutPrototype.js').then((m) => ({
+    default: m.WorkbenchLayoutPrototype,
+  })),
+)
+
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
 }
@@ -32,6 +40,13 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
   }, [])
+  if (path === '/prototype/workbench' || path.startsWith('/prototype/workbench/')) {
+    return (
+      <Suspense fallback={<span hidden data-testid="prototype-loading" />}>
+        <WorkbenchLayoutPrototype />
+      </Suspense>
+    )
+  }
   if (path === '/design' && (import.meta.env.DEV || accessToken() !== null)) {
     return <DesignGallery />
   }
