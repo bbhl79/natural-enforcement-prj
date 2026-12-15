@@ -2271,6 +2271,16 @@ select.ne-input {
   border-color: var(--ne-color-danger-line);
 }
 
+.ne-workbench__rail-bot-status--unread {
+  font-variant-numeric: tabular-nums;
+}
+
+.ne-workbench__rail-bot-status--draft {
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+  border-color: var(--ne-color-border-strong);
+}
+
 .ne-workbench__rail-workspace {
   flex-wrap: wrap;
 }
@@ -2370,12 +2380,52 @@ select.ne-input {
 }
 
 .ne-workbench__conversation {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.ne-workbench__unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  margin: 2px 0;
+}
+
+.ne-workbench__unread-divider::before,
+.ne-workbench__unread-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ne-color-brand-line);
+}
+
+.ne-workbench__scroll-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  z-index: 1;
+  min-height: 36px;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: 999px;
+  box-shadow: var(--ne-shadow-card);
+  cursor: pointer;
+}
+
+.ne-workbench__scroll-bottom:hover {
+  background: var(--ne-color-brand-tint);
 }
 
 .ne-workbench__conversation-head {
@@ -2419,6 +2469,41 @@ select.ne-input {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ne-workbench__history-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.ne-workbench__load-earlier {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ne-workbench__load-earlier:hover {
+  background: var(--ne-color-brand-tint);
+  border-color: var(--ne-color-brand-line);
+}
+
+.ne-workbench__load-earlier[aria-disabled='true'] {
+  color: var(--ne-color-text-muted);
+  background: var(--ne-color-surface-alt);
+  cursor: default;
+}
+
+.ne-workbench__history-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ne-color-danger);
 }
 
 .ne-workbench__conversation-empty {
