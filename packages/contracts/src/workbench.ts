@@ -116,6 +116,10 @@ export function workbenchClueAcceptApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueAccept.replace(':clueId', encodeSegment(clueId))
 }
 
+export function workbenchClueReassignApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueReassign.replace(':clueId', encodeSegment(clueId))
+}
+
 export function workbenchClueSupervisionsApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueSupervisions.replace(':clueId', encodeSegment(clueId))
 }
@@ -126,6 +130,10 @@ export function workbenchCasesApiPath(): string {
 
 export function workbenchCaseApiPath(caseId: string): string {
   return WORKBENCH_API_ROUTES.case.replace(':caseId', encodeSegment(caseId))
+}
+
+export function workbenchCaseReassignApiPath(caseId: string): string {
+  return WORKBENCH_API_ROUTES.caseReassign.replace(':caseId', encodeSegment(caseId))
 }
 
 export function workbenchCaseSupervisionsApiPath(caseId: string): string {
@@ -448,6 +456,15 @@ export const ReturnToUnassignedRequestSchema = z
   })
   .strict()
 export type ReturnToUnassignedRequest = z.infer<typeof ReturnToUnassignedRequestSchema>
+
+/** 转派线索/案件请求：更换承办人，不改主状态。 */
+export const ReassignRequestSchema = z
+  .object({
+    assigneeId: uuid,
+    expectedRevision: revision,
+  })
+  .strict()
+export type ReassignRequest = z.infer<typeof ReassignRequestSchema>
 
 export const WorkbenchClueParamsSchema = z
   .object({
@@ -1365,6 +1382,25 @@ export const SupervisionRecordSchema = z
   .strict()
 export type SupervisionRecord = z.infer<typeof SupervisionRecordSchema>
 
+/** 督办历史列表（按时间正序）。 */
+export const SupervisionListSchema = z.array(SupervisionRecordSchema)
+export type SupervisionList = z.infer<typeof SupervisionListSchema>
+
+/** 追加督办要求：要求去首尾空白后 1–500 字，携带 expectedRevision；不改主状态。 */
+export const AppendSupervisionRequestSchema = z
+  .object({
+    requirement: z.string().refine(
+      (value) => {
+        const trimmed = value.trim()
+        return trimmed.length >= 1 && trimmed.length <= 500
+      },
+      { message: '督办要求去首尾空白后需为 1–500 字' },
+    ),
+    expectedRevision: revision,
+  })
+  .strict()
+export type AppendSupervisionRequest = z.infer<typeof AppendSupervisionRequestSchema>
+
 // ---------- Bot 目录 ----------
 
 /** 固定 3 个 Bot 目录项；每个 Bot 恰有 3 条建议提问。 */
@@ -1645,6 +1681,88 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     requestBody: AcceptClueRequestSchema,
     responses: {
       200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueReassign,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: ReassignRequestSchema,
+    responses: {
+      200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.caseReassign,
+    bearer: true,
+    pathParams: WorkbenchCaseParamsSchema,
+    requestBody: ReassignRequestSchema,
+    responses: {
+      200: CaseRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.clueSupervisions,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    responses: {
+      200: SupervisionListSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueSupervisions,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: AppendSupervisionRequestSchema,
+    responses: {
+      201: SupervisionRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.caseSupervisions,
+    bearer: true,
+    pathParams: WorkbenchCaseParamsSchema,
+    responses: {
+      200: SupervisionListSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.caseSupervisions,
+    bearer: true,
+    pathParams: WorkbenchCaseParamsSchema,
+    requestBody: AppendSupervisionRequestSchema,
+    responses: {
+      201: SupervisionRecordSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: WorkbenchErrorSchema,

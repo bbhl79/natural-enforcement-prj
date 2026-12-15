@@ -2193,6 +2193,78 @@ select.ne-input {
   }
 }
 
+/* ---------- 督办记录：弹窗、线索详情与工作区只读历史 ---------- */
+
+.ne-workbench__supervision-history {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  background: var(--ne-color-surface-alt);
+}
+
+.ne-workbench__supervision-heading,
+.ne-workbench__supervision-title,
+.ne-workbench__ws-supervision-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ne-color-text);
+}
+
+.ne-workbench__supervision-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ne-workbench__supervision-item {
+  padding: 8px 10px;
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  background: var(--ne-color-surface);
+}
+
+.ne-workbench__supervision-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-workbench__supervision-requirement {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__ws-supervision {
+  flex: none;
+  padding: 8px 20px 10px;
+  border-bottom: 1px solid var(--ne-color-border);
+  background: var(--ne-color-surface);
+}
+
+.ne-workbench__ws-supervision .ne-workbench__supervision-list {
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.ne-workbench__supervision-card .ne-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* ---------- 办案工作页：满宽满高三栏骨架 ---------- */
 
 .ne-shell--workbench {
