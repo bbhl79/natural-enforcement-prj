@@ -7,6 +7,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { accessToken, forgetAccessToken } from '../src/session/memory.js'
+import { DEMO_LIST_CONTEXT_PREFIX } from '../src/workbench/list-context.js'
 
 const LOGIN_NAME = 'typed-on-the-login-screen'
 const PASSWORD = 'typed-on-the-login-screen'
@@ -73,7 +74,15 @@ describe('业务登录屏', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(accessToken()).toBe('access-from-login')
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    // 落到 /workbench 后允许存在非敏感的按用户列表上下文；不得留下令牌或步骤凭证。
+    const sessionKeys = Array.from(
+      { length: window.sessionStorage.length },
+      (_, index) => window.sessionStorage.key(index) ?? '',
+    )
+    expect(sessionKeys.filter((key) => !key.startsWith(DEMO_LIST_CONTEXT_PREFIX))).toEqual([])
+    for (const key of sessionKeys) {
+      expect(window.sessionStorage.getItem(key)).not.toContain('access-from-login')
+    }
     expect(document.cookie).toBe('')
     expect(window.location.href).not.toContain('access-from-login')
     expect(seen.filter((call) => call.url === '/auth/login')).toEqual([

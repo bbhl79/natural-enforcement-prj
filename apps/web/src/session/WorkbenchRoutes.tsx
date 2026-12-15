@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { Button } from 'antd'
 import { SYSTEM_NAME } from '../ui/system-name.js'
+import { resolveDemoActor } from '../workbench/actor.js'
+import { resolveWorkbenchBackPath } from '../workbench/list-context.js'
 import { WorkbenchList } from '../workbench/WorkbenchList.js'
-import { BUSINESS_HOME, matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
+import { matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
 
 interface RouteView {
   testId: string
@@ -91,20 +93,20 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
           </h1>
           <p className="ne-page-head__desc">{view.description}</p>
         </div>
-        {route === null ? (
-          <div className="ne-page-head__extra">
-            <Button
-              data-testid="back-to-workbench"
-              htmlType="button"
-              onClick={() => {
-                window.history.pushState(null, '', BUSINESS_HOME)
-                window.dispatchEvent(new PopStateEvent('popstate'))
-              }}
-            >
-              返回工作台
-            </Button>
-          </div>
-        ) : null}
+        <div className="ne-page-head__extra">
+          <Button
+            data-testid="back-to-workbench"
+            htmlType="button"
+            onClick={() => {
+              // 不使用 history.back()：有记录时 pushState 回已记录列表地址（含 query），否则回 /workbench。
+              const target = resolveWorkbenchBackPath(resolveDemoActor().id)
+              window.history.pushState(null, '', target)
+              window.dispatchEvent(new PopStateEvent('popstate'))
+            }}
+          >
+            返回工作台
+          </Button>
+        </div>
       </div>
     </section>
   )

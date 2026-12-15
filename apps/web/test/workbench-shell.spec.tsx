@@ -75,7 +75,7 @@ describe('工作台列表与演示身份切换接入业务外壳', () => {
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('切换演示身份：只清工作台列表上下文、重置列表 query，新身份就绪后显示其数据', async () => {
-    renderDemo('/workbench?page=2&q=foo')
+    renderDemo('/workbench?q=XS-2026-0001')
     const supervisor = WORKBENCH_SEED_ACTORS.supervisor
     const handler = WORKBENCH_SEED_ACTORS.handler1
     await screen.findByTestId('workbench-row-XS-2026-0001')

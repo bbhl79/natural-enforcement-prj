@@ -194,6 +194,17 @@ describe('设计系统门禁', () => {
     expect(css).toMatch(/\.ne-skip-link\s*\{[^}]*clip:\s*rect\(0 0 0 0\)/)
     expect(css).toMatch(/\.ne-skip-link:focus[^{]*\{[^}]*clip:\s*auto/)
   })
+
+  it('工作台列表仅在表格容器内横向滚动，窄屏行卡片化并保留 data-label 源', () => {
+    const css = stripComments(read(join(srcRoot, 'index.css')))
+    expect(css).toMatch(/\.ne-table--workbench\s*\{[^}]*overflow-x:\s*auto/)
+    expect(css).toMatch(
+      /@media \(max-width: 760px\)[\s\S]*\.ne-table--workbench \.ne-table__row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/,
+    )
+    expect(css).toMatch(
+      /\.ne-table--workbench \.ne-table__head,\s*\.ne-table--workbench \.ne-table__row\s*\{[^}]*min-width:\s*960px/,
+    )
+  })
 })
 
 // 实际相邻底色：纯色表面 + 半透明语义浅底按页面/表面合成后的底色。
