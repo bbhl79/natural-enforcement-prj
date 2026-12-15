@@ -6,7 +6,8 @@
 // - 配额不足 / 存储不可用统一抛 DemoStorageError（结构化 reason），不散落裸异常。
 import { z } from 'zod'
 
-export const DEMO_STORAGE_PREFIX = 'ne:workbench-demo:v1:'
+export const DEMO_NAMESPACE_PREFIX = 'ne:workbench-demo:'
+export const DEMO_STORAGE_PREFIX = `${DEMO_NAMESPACE_PREFIX}v1:`
 export const DEMO_BACKUP_PREFIX = 'ne:workbench-demo-backup:'
 export const DEMO_ACTOR_KEY = 'ne:workbench-demo-actor'
 export const DEMO_SCHEMA_VERSION = 1
@@ -194,10 +195,104 @@ export interface DemoEnvelope<T> {
   readonly data: T
 }
 
+/** 单步迁移：输入 schemaVersion=N 的原始信封，输出 schemaVersion=N+1 的信封。 */
+export type DemoEnvelopeMigration = (
+  envelope: Record<string, unknown>,
+) => Record<string, unknown>
+
+/** 逐版迁移注册表：键为源 schemaVersion，函数负责升级到 N+1；不得跳版。 */
+export type DemoMigrationRegistry = Readonly<Record<number, DemoEnvelopeMigration>>
+
+/**
+ * 生产逐版迁移表。当前 schemaVersion=1 为初始版本，尚无历史版本需迁移；
+ * 每次提升 DEMO_SCHEMA_VERSION 时在此登记对应版本的逐版迁移函数。
+ */
+export const DEMO_SCHEMA_MIGRATIONS: DemoMigrationRegistry = Object.freeze({})
+
+export interface DemoMigrationOptions {
+  /** 目标版本；缺省为当前 DEMO_SCHEMA_VERSION */
+  targetVersion?: number
+  /** 测试可注入自定义逐版迁移表验证迁移管线 */
+  migrations?: DemoMigrationRegistry
+}
+
+export type DemoMigrationResult =
+  | {
+      readonly status: 'ok'
+      readonly schemaVersion: number
+      readonly envelope: Record<string, unknown>
+    }
+  | {
+      readonly status: 'error'
+      readonly reason: 'unsupported_schema_version' | 'invalid_envelope'
+      readonly message: string
+    }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * 按版本顺序逐级执行迁移函数（N → N+1 → … → targetVersion）。
+ * - 更高未知版本或缺失迁移步骤 → unsupported_schema_version；
+ * - 迁移函数抛错、返回非对象或未推进到恰好下一版本 → invalid_envelope。
+ */
+export function migrateDemoEnvelope(
+  parsed: unknown,
+  options: DemoMigrationOptions = {},
+): DemoMigrationResult {
+  if (!isPlainObject(parsed)) {
+    return { status: 'error', reason: 'invalid_envelope', message: '本地演示数据信封损坏，可重置演示数据' }
+  }
+  const targetVersion = options.targetVersion ?? DEMO_SCHEMA_VERSION
+  const migrations = options.migrations ?? DEMO_SCHEMA_MIGRATIONS
+  const rawVersion = parsed['schemaVersion']
+  if (
+    typeof rawVersion !== 'number' ||
+    !Number.isInteger(rawVersion) ||
+    rawVersion < 0
+  ) {
+    return { status: 'error', reason: 'invalid_envelope', message: '本地演示数据信封损坏，可重置演示数据' }
+  }
+  let current = parsed
+  let version = rawVersion
+  if (version > targetVersion) {
+    return {
+      status: 'error',
+      reason: 'unsupported_schema_version',
+      message: `本地演示数据版本（${version}）不受当前版本（${targetVersion}）支持，已隔离备份，可重置演示数据`,
+    }
+  }
+  while (version < targetVersion) {
+    const migration = migrations[version]
+    if (typeof migration !== 'function') {
+      return {
+        status: 'error',
+        reason: 'unsupported_schema_version',
+        message: `本地演示数据版本（${version}）不受当前版本（${targetVersion}）支持，已隔离备份，可重置演示数据`,
+      }
+    }
+    let next: unknown
+    try {
+      next = migration(current)
+    } catch {
+      return { status: 'error', reason: 'invalid_envelope', message: '本地演示数据版本迁移失败，已隔离备份，可重置演示数据' }
+    }
+    if (!isPlainObject(next) || next['schemaVersion'] !== version + 1) {
+      return { status: 'error', reason: 'invalid_envelope', message: '本地演示数据版本迁移失败，已隔离备份，可重置演示数据' }
+    }
+    current = next
+    version += 1
+  }
+  return { status: 'ok', schemaVersion: version, envelope: current }
+}
+
 export interface DemoReadOptions {
   storage?: Storage
   /** 备份键使用的时间戳（缺省当前时间）；测试可注入固定值 */
   now?: string
+  /** 逐版迁移表覆盖（缺省生产注册表）；测试注入用 */
+  migrations?: DemoMigrationRegistry
 }
 
 export interface DemoWriteOptions {
@@ -213,7 +308,13 @@ export type DemoEnvelopeCorruptionReason =
   | 'invalid_data'
 
 export type DemoEnvelopeReadResult<T> =
-  | { readonly status: 'ok'; readonly key: string; readonly envelope: DemoEnvelope<T> }
+  | {
+      readonly status: 'ok'
+      readonly key: string
+      readonly envelope: DemoEnvelope<T>
+      /** 若本次读取经逐版迁移升级，记录原 schemaVersion */
+      readonly migratedFrom?: number
+    }
   | { readonly status: 'missing'; readonly key: string }
   | {
       readonly status: 'reset_needed'
@@ -274,17 +375,29 @@ export function readDemoEnvelope<T>(
     return quarantine(key, raw, 'invalid_json', '本地演示数据不是合法 JSON，已隔离备份，可重置演示数据', storage, options)
   }
 
-  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-    const version = (parsed as Record<string, unknown>)['schemaVersion']
+  let migratedFrom: number | undefined
+  if (isPlainObject(parsed)) {
+    const version = parsed['schemaVersion']
     if (typeof version === 'number' && version !== DEMO_SCHEMA_VERSION) {
-      return quarantine(
-        key,
-        raw,
-        'unsupported_schema_version',
-        `本地演示数据版本（${version}）不受当前版本（${DEMO_SCHEMA_VERSION}）支持，已隔离备份，可重置演示数据`,
-        storage,
-        options,
-      )
+      if (version > DEMO_SCHEMA_VERSION) {
+        return quarantine(
+          key,
+          raw,
+          'unsupported_schema_version',
+          `本地演示数据版本（${version}）不受当前版本（${DEMO_SCHEMA_VERSION}）支持，已隔离备份，可重置演示数据`,
+          storage,
+          options,
+        )
+      }
+      const migrated = migrateDemoEnvelope(parsed, {
+        targetVersion: DEMO_SCHEMA_VERSION,
+        ...(options.migrations ? { migrations: options.migrations } : {}),
+      })
+      if (migrated.status !== 'ok') {
+        return quarantine(key, raw, migrated.reason, migrated.message, storage, options)
+      }
+      migratedFrom = version
+      parsed = migrated.envelope
     }
   }
 
@@ -298,16 +411,23 @@ export function readDemoEnvelope<T>(
     return quarantine(key, raw, 'invalid_data', '本地演示数据校验失败，已隔离备份，可重置演示数据', storage, options)
   }
 
-  return {
-    status: 'ok',
-    key,
-    envelope: {
-      schemaVersion: DEMO_SCHEMA_VERSION,
-      revision: shape.data.revision,
-      updatedAt: shape.data.updatedAt,
-      data: data.data,
-    },
+  const envelope: DemoEnvelope<T> = {
+    schemaVersion: DEMO_SCHEMA_VERSION,
+    revision: shape.data.revision,
+    updatedAt: shape.data.updatedAt,
+    data: data.data,
   }
+  if (migratedFrom !== undefined) {
+    // 迁移成功后回写当前版本信封，保留 revision/updatedAt；回写失败不阻断本次读取。
+    try {
+      writeRawValue(key, JSON.stringify(envelope), storage)
+    } catch {
+      // 存储不可用或配额不足时保留原键，下次读取再迁移。
+    }
+  }
+  return migratedFrom === undefined
+    ? { status: 'ok', key, envelope }
+    : { status: 'ok', key, envelope, migratedFrom }
 }
 
 function peekRevision(storage: Storage, key: string): number | null {
@@ -322,7 +442,15 @@ function peekRevision(storage: Storage, key: string): number | null {
     const parsed: unknown = JSON.parse(raw)
     const version = (parsed as Record<string, unknown> | null)?.['schemaVersion']
     const revision = (parsed as Record<string, unknown> | null)?.['revision']
-    if (version === DEMO_SCHEMA_VERSION && typeof revision === 'number' && Number.isInteger(revision) && revision > 0) {
+    if (
+      typeof version === 'number' &&
+      Number.isInteger(version) &&
+      version >= 0 &&
+      version <= DEMO_SCHEMA_VERSION &&
+      typeof revision === 'number' &&
+      Number.isInteger(revision) &&
+      revision > 0
+    ) {
       return revision
     }
     return null

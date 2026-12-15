@@ -26,6 +26,10 @@ export interface BootstrapOptions extends DemoReadOptions {
   localStorage?: Storage
 }
 
+export interface SeedDemoStorageOptions {
+  storage?: Storage
+}
+
 export interface BootstrapResult {
   readonly status: 'seeded' | 'initialized' | 'reset_needed'
   readonly seeded: boolean
@@ -41,6 +45,36 @@ function seedMeta(): DemoMeta {
 }
 
 /**
+ * 写入完整演示种子（meta、records、C/D/E/F2 工作区、情境 D 未读基线）。
+ * 供首次初始化与产品「重置演示数据」共用，固定 ID/时间戳全部来自种子常量。
+ */
+export function seedWorkbenchDemoStorage(options: SeedDemoStorageOptions = {}): void {
+  const storage = options.storage ?? resolveLocalStorage()
+  const seedTime = WORKBENCH_SEED_TIMESTAMPS.metaInitializedAt
+  writeDemoEnvelope(DEMO_STORAGE_KEYS.meta, seedMeta(), {
+    storage,
+    now: seedTime,
+    revision: 1,
+  })
+  writeRecordsStore(buildWorkbenchSeedRecords(), { storage, now: seedTime, revision: 1 })
+  for (const [workspaceId, data] of Object.entries(buildWorkbenchSeedWorkspaces())) {
+    writeWorkspaceStore(workspaceId, data, { storage, now: seedTime, revision: 1 })
+  }
+  // 个人未读基线：仅初始化/重置种子时写入；meta 已存在时绝不覆盖用户已读状态。
+  writeConversationUnreadEntry(
+    WORKBENCH_SEED_D_UNREAD.userId,
+    {
+      workspaceId: WORKBENCH_SEED_D_UNREAD.workspaceId,
+      botId: WORKBENCH_SEED_D_UNREAD.botId,
+      count: WORKBENCH_SEED_D_UNREAD.count,
+      firstUnreadMessageId: WORKBENCH_SEED_D_UNREAD.firstUnreadMessageId,
+      updatedAt: WORKBENCH_SEED_D_UNREAD.updatedAt,
+    },
+    { storage, now: seedTime, revision: 1 },
+  )
+}
+
+/**
  * 首次进入演示命名空间时写入 meta 与 records 种子。
  * - meta 缺失 → 写入（records 种子固定时间戳、revision 1），返回 seeded；
  * - meta 合法但 records 缺失 → 不回填、不覆盖，报告 reset_needed；
@@ -48,7 +82,11 @@ function seedMeta(): DemoMeta {
  */
 export function bootstrapWorkbenchDemoStorage(options: BootstrapOptions = {}): BootstrapResult {
   const storage = options.localStorage ?? options.storage ?? resolveLocalStorage()
-  const readOptions = { storage, now: options.now }
+  const readOptions = {
+    storage,
+    now: options.now,
+    ...(options.migrations ? { migrations: options.migrations } : {}),
+  }
   const metaRead = readDemoEnvelope(DEMO_STORAGE_KEYS.meta, DemoMetaSchema, readOptions)
 
   if (metaRead.status === 'reset_needed') {
@@ -70,28 +108,6 @@ export function bootstrapWorkbenchDemoStorage(options: BootstrapOptions = {}): B
   }
 
   // meta 缺失：首次初始化写入固定种子（时间戳、revision 均来自种子常量）。
-  const seedTime = WORKBENCH_SEED_TIMESTAMPS.metaInitializedAt
-  writeDemoEnvelope(DEMO_STORAGE_KEYS.meta, seedMeta(), {
-    storage,
-    now: seedTime,
-    revision: 1,
-  })
-  writeRecordsStore(buildWorkbenchSeedRecords(), { storage, now: seedTime, revision: 1 })
-  // 工作区骨架（C/D/E/F2）：固定种子常量，revision 1。
-  for (const [workspaceId, data] of Object.entries(buildWorkbenchSeedWorkspaces())) {
-    writeWorkspaceStore(workspaceId, data, { storage, now: seedTime, revision: 1 })
-  }
-  // 个人未读基线：仅首次初始化写入；meta 已存在时绝不覆盖用户已读状态。
-  writeConversationUnreadEntry(
-    WORKBENCH_SEED_D_UNREAD.userId,
-    {
-      workspaceId: WORKBENCH_SEED_D_UNREAD.workspaceId,
-      botId: WORKBENCH_SEED_D_UNREAD.botId,
-      count: WORKBENCH_SEED_D_UNREAD.count,
-      firstUnreadMessageId: WORKBENCH_SEED_D_UNREAD.firstUnreadMessageId,
-      updatedAt: WORKBENCH_SEED_D_UNREAD.updatedAt,
-    },
-    { storage, now: seedTime, revision: 1 },
-  )
+  seedWorkbenchDemoStorage({ storage })
   return { status: 'seeded', seeded: true, resetNeeded: false, backupKey: null }
 }
