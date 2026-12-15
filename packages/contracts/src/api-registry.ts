@@ -18,6 +18,7 @@ import { AUTH_ENDPOINTS } from './auth.js'
 import { ENFORCEMENT_POINT_ENDPOINTS } from './enforcement-point.js'
 import { EVIDENCE_ENDPOINTS } from './evidence.js'
 import { ORGANIZATION_ENDPOINTS } from './organization.js'
+import { WORKBENCH_ENDPOINTS } from './workbench.js'
 // @gen:endpoint-import
 
 export const API_CONTRACT_ENDPOINTS: readonly ApiContractEndpoint[] = [
@@ -32,5 +33,6 @@ export const API_CONTRACT_ENDPOINTS: readonly ApiContractEndpoint[] = [
   ...ADMIN_USER_ENDPOINTS,
   ...ENFORCEMENT_POINT_ENDPOINTS,
   ...EVIDENCE_ENDPOINTS,
+  ...WORKBENCH_ENDPOINTS,
   // @gen:endpoint-spread
 ]
