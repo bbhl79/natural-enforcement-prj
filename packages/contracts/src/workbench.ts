@@ -6,7 +6,7 @@
 // - API 前缀统一 `/api/workbench/*`，页面路由 `/workbench*` 与之彻底分离、互不占用。
 import { z } from 'zod'
 import type { ApiContractEndpoint } from './api-contract.js'
-import { HttpErrorSchema } from './http-errors.js'
+import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 
 // ---------- 页面路由（与 API 前缀彻底分离） ----------
 
@@ -102,6 +102,14 @@ export function workbenchCluesApiPath(): string {
 
 export function workbenchClueApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clue.replace(':clueId', encodeSegment(clueId))
+}
+
+export function workbenchClueAssignApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueAssign.replace(':clueId', encodeSegment(clueId))
+}
+
+export function workbenchClueReturnToUnassignedApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueReturnToUnassigned.replace(':clueId', encodeSegment(clueId))
 }
 
 export function workbenchClueSupervisionsApiPath(clueId: string): string {
@@ -392,6 +400,58 @@ export const ClueRecordSchema = z
   .strict()
 export type ClueRecord = z.infer<typeof ClueRecordSchema>
 
+export const CLUE_ACCESS_MODES = ['editable', 'readonly'] as const
+export const ClueAccessModeSchema = z.enum(CLUE_ACCESS_MODES)
+export type ClueAccessMode = z.infer<typeof ClueAccessModeSchema>
+
+/** 线索详情（GET /api/workbench/clues/:clueId）：完整记录 + 派生 accessMode。 */
+export const ClueDetailSchema = ClueRecordSchema.extend({
+  accessMode: ClueAccessModeSchema,
+}).strict()
+export type ClueDetail = z.infer<typeof ClueDetailSchema>
+
+/** 承办人候选目录（仅主管可读）：办案人员与主管自己。 */
+export const AssignableUsersSchema = z.array(DemoActorSchema)
+export type AssignableUsers = z.infer<typeof AssignableUsersSchema>
+
+const CLUE_TITLE_MAX = 200
+const CLUE_DESCRIPTION_MAX = 2000
+const CLUE_OPTION_TEXT_MAX = 100
+
+/** 模拟接收线索请求：不含 illegalType，也不携带 expectedRevision。 */
+export const CreateClueRequestSchema = z
+  .object({
+    title: nonBlankBoundedText(CLUE_TITLE_MAX),
+    source: ClueSourceSchema,
+    description: nonBlankBoundedText(CLUE_DESCRIPTION_MAX),
+    region: z.string().max(CLUE_OPTION_TEXT_MAX).nullable().optional(),
+    sourceDetail: z.string().max(CLUE_OPTION_TEXT_MAX).nullable().optional(),
+  })
+  .strict()
+export type CreateClueRequest = z.infer<typeof CreateClueRequestSchema>
+
+export const AssignClueRequestSchema = z
+  .object({
+    assigneeId: uuid,
+    expectedRevision: revision,
+  })
+  .strict()
+export type AssignClueRequest = z.infer<typeof AssignClueRequestSchema>
+
+export const ReturnToUnassignedRequestSchema = z
+  .object({
+    expectedRevision: revision,
+  })
+  .strict()
+export type ReturnToUnassignedRequest = z.infer<typeof ReturnToUnassignedRequestSchema>
+
+export const WorkbenchClueParamsSchema = z
+  .object({
+    clueId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchClueParams = z.infer<typeof WorkbenchClueParamsSchema>
+
 /** 案件记录（确认转案在同一工作区创建的唯一案件）。 */
 export const CaseRecordSchema = z
   .object({
@@ -646,6 +706,69 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     responses: {
       200: BotCatalogSchema,
       401: HttpErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.assignableUsers,
+    bearer: true,
+    responses: {
+      200: AssignableUsersSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.clue,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    responses: {
+      200: ClueDetailSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clues,
+    bearer: true,
+    requestBody: CreateClueRequestSchema,
+    responses: {
+      201: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueAssign,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: AssignClueRequestSchema,
+    responses: {
+      200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueReturnToUnassigned,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: ReturnToUnassignedRequestSchema,
+    responses: {
+      200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
     },
   },
 ]

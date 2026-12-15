@@ -1,0 +1,364 @@
+// 线索详情页（#202 / SPEC §2、§3、§6、§10）：
+// - `/workbench/clues/:clueId`：unassigned/assigned 显示详情与可用操作；
+//   verifying/closed/converted 先呈现只读详情骨架（后续票补工作区/结案/转案入口）；
+// - 无权限或不存在统一「无权访问或记录不存在」+「返回工作台」，不泄露标题或状态；
+// - 文档标题「<编号> <标题> · 系统全称」，无权空态不泄露标题；路由切换聚焦页面 h1；
+// - 「返回工作台」不使用 history.back()：有列表上下文则 pushState 回原地址（含 query）。
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
+import { Button } from 'antd'
+import {
+  CLUE_SOURCE_LABELS,
+  workbenchStatusLabel,
+  type ClueDetail,
+} from '@ne/contracts'
+import { useGetWorkbenchActorQuery, useGetWorkbenchClueQuery } from '../api.js'
+import { formatLocalTime } from '../lib/format.js'
+import { PageHeader } from '../ui/PageHeader.js'
+import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
+import { SYSTEM_NAME } from '../ui/system-name.js'
+import { ACCEPT_DISABLED_REASON, resolveClueAccess } from './access.js'
+import { resolveDemoActor } from './actor.js'
+import { resolveWorkbenchBackPath } from './list-context.js'
+import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
+import {
+  AssignClueModal,
+  ReturnToUnassignedModal,
+  type AssignClueModalTarget,
+  type ReturnToUnassignedModalTarget,
+} from './WorkbenchDialogs.js'
+
+const STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
+
+function statusTone(status: ClueDetail['status']): StatusTone {
+  switch (status) {
+    case 'unassigned':
+      return 'warning'
+    case 'closed':
+      return 'success'
+    case 'converted':
+      return 'neutral'
+    default:
+      return 'brand'
+  }
+}
+
+function assigneeNameOf(assigneeId: string | null): string | null {
+  if (assigneeId === null) return null
+  return WORKBENCH_SEED_ACTOR_LIST.find((actor) => actor.id === assigneeId)?.displayName ?? null
+}
+
+export interface WorkbenchClueDetailProps {
+  clueId: string
+}
+
+export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const acceptReasonId = useId()
+  const actorQuery = useGetWorkbenchActorQuery()
+  const clueQuery = useGetWorkbenchClueQuery(clueId, { refetchOnMountOrArgChange: true })
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const [assignOpen, setAssignOpen] = useState(false)
+  const [returnOpen, setReturnOpen] = useState(false)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const lastActorIdRef = useRef<string | null>(null)
+
+  // 路由切换（clueId 变化或挂载）后聚焦页面 h1。
+  useEffect(() => {
+    headingRef.current?.focus()
+  }, [clueId])
+
+  // 切换线索或演示身份时清空上一页/上一身份的反馈与弹窗状态。
+  useEffect(() => {
+    setFeedback(null)
+    setAssignOpen(false)
+    setReturnOpen(false)
+  }, [clueId])
+
+  useEffect(() => {
+    if (!actorQuery.data) return
+    if (lastActorIdRef.current !== null && lastActorIdRef.current !== actorQuery.data.id) {
+      setFeedback(null)
+      setAssignOpen(false)
+      setReturnOpen(false)
+    }
+    lastActorIdRef.current = actorQuery.data.id
+  }, [actorQuery.data])
+
+  const noAccess = Boolean(
+    actorQuery.isError ||
+      clueQuery.isError ||
+      (actorQuery.data &&
+        clueQuery.data &&
+        !resolveClueAccess(actorQuery.data, clueQuery.data).canView),
+  )
+  const loading = !noAccess && (!actorQuery.data || !clueQuery.data || actorQuery.isFetching || clueQuery.isFetching)
+  const clue = !noAccess && !loading ? (clueQuery.data ?? null) : null
+  const actor = actorQuery.data ?? null
+
+  const headingTitle = noAccess ? '无权访问或记录不存在' : clue ? clue.title : '线索详情'
+  const headingDescription = clue && !noAccess ? `线索编号：${clue.clueNo}` : undefined
+
+  useEffect(() => {
+    if (noAccess) {
+      document.title = `无权访问或记录不存在 · ${SYSTEM_NAME}`
+    } else if (clue) {
+      document.title = `${clue.clueNo} ${clue.title} · ${SYSTEM_NAME}`
+    } else {
+      document.title = `线索详情 · ${SYSTEM_NAME}`
+    }
+  }, [noAccess, clue])
+
+  const decision = clue && actor ? resolveClueAccess(actor, clue) : null
+  const showAssign = Boolean(decision?.actions.assign.visible && decision.actions.assign.enabled)
+  const showReturn = Boolean(
+    decision?.actions.returnToUnassigned.visible && decision.actions.returnToUnassigned.enabled,
+  )
+  const showAcceptDisabled = Boolean(
+    decision?.actions.accept.visible && !decision.actions.accept.enabled,
+  )
+  const acceptReason = decision?.actions.accept.disabledReason ?? ACCEPT_DISABLED_REASON
+  const showActions = clue !== null && (showAssign || showReturn || showAcceptDisabled)
+
+  const returnFocusToTrigger = () => {
+    const trigger = triggerRef.current
+    if (trigger && trigger.isConnected) {
+      trigger.focus()
+      return
+    }
+    headingRef.current?.focus()
+  }
+
+  const handleBack = () => {
+    // 不使用 history.back()：有记录时 pushState 回已记录列表地址（含 query），否则回 /workbench。
+    const target = resolveWorkbenchBackPath(resolveDemoActor().id)
+    window.history.pushState(null, '', target)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
+  const openAssign = (event: MouseEvent<HTMLElement>) => {
+    triggerRef.current = event.currentTarget
+    setFeedback(null)
+    setAssignOpen(true)
+  }
+
+  const openReturn = (event: MouseEvent<HTMLElement>) => {
+    triggerRef.current = event.currentTarget
+    setFeedback(null)
+    setReturnOpen(true)
+  }
+
+  const assignTarget: AssignClueModalTarget | null = clue
+    ? {
+        id: clue.id,
+        clueNo: clue.clueNo,
+        title: clue.title,
+        revision: clue.revision,
+        currentAssigneeId: clue.assigneeId,
+      }
+    : null
+  const returnTarget: ReturnToUnassignedModalTarget | null = clue
+    ? {
+        id: clue.id,
+        clueNo: clue.clueNo,
+        title: clue.title,
+        revision: clue.revision,
+      }
+    : null
+
+  const feedbackNode = feedback ? (
+    <div
+      className={
+        feedback.tone === 'error'
+          ? 'ne-workbench__feedback ne-workbench__feedback--error'
+          : 'ne-workbench__feedback'
+      }
+      role={feedback.tone === 'error' ? 'alert' : 'status'}
+      data-testid="workbench-clue-feedback"
+    >
+      {feedback.text}
+    </div>
+  ) : null
+
+  const assigneeName = clue ? assigneeNameOf(clue.assigneeId) : null
+
+  return (
+    <>
+      <section
+        className="ne-workbench ne-workbench__detail-page"
+        data-testid="workbench-clue-detail"
+      >
+        <PageHeader
+          title={headingTitle}
+          description={headingDescription}
+          titleRef={headingRef}
+          titleTabIndex={-1}
+          titleTestId="workbench-title"
+          extra={
+            <Button
+              data-testid="back-to-workbench"
+              htmlType="button"
+              autoInsertSpace={false}
+              onClick={handleBack}
+            >
+              返回工作台
+            </Button>
+          }
+        />
+        {feedbackNode}
+        {noAccess ? (
+          <div className="ne-card ne-workbench__detail-card">
+            <div className="ne-card__body">
+              <p className="ne-workbench__forbidden-hint">
+                请确认记录编号是否正确，或联系主管确认访问权限后重试。
+              </p>
+            </div>
+          </div>
+        ) : loading || clue === null ? (
+          <div className="ne-card ne-workbench__detail-card">
+            <div className="ne-card__body">
+              <span role="status" aria-live="polite" data-testid="workbench-clue-loading">
+                加载中…
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="ne-stack">
+            {showActions ? (
+              <section className="ne-card ne-workbench__detail-actions" aria-label="可用操作">
+                <div className="ne-card__body ne-workbench__action-row">
+                  {showAssign ? (
+                    <Button
+                      type="primary"
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={openAssign}
+                    >
+                      分派
+                    </Button>
+                  ) : null}
+                  {showAcceptDisabled ? (
+                    <span className="ne-workbench__accept-wrap">
+                      <Button
+                        htmlType="button"
+                        autoInsertSpace={false}
+                        className="ne-workbench__accept-disabled"
+                        aria-disabled="true"
+                        aria-describedby={acceptReasonId}
+                        onClick={(event) => event.preventDefault()}
+                      >
+                        受理
+                      </Button>
+                      <span id={acceptReasonId} className="ne-workbench__hint">
+                        {acceptReason}
+                      </span>
+                    </span>
+                  ) : null}
+                  {showReturn ? (
+                    <Button danger htmlType="button" autoInsertSpace={false} onClick={openReturn}>
+                      退回未分派
+                    </Button>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
+            <section
+              className="ne-card ne-workbench__detail-card"
+              aria-label="线索详情"
+            >
+              <div className="ne-card__body">
+                <dl className="ne-workbench__detail-grid">
+                  <div>
+                    <dt>编号</dt>
+                    <dd>{clue.clueNo}</dd>
+                  </div>
+                  <div>
+                    <dt>状态</dt>
+                    <dd>
+                      <StatusTag tone={statusTone(clue.status)}>
+                        {workbenchStatusLabel(clue.status)}
+                      </StatusTag>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>线索来源</dt>
+                    <dd>{CLUE_SOURCE_LABELS[clue.source]}</dd>
+                  </div>
+                  <div>
+                    <dt>来源说明</dt>
+                    <dd>{clue.sourceDetail ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>违法类型</dt>
+                    <dd>{clue.illegalType ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>涉及区域</dt>
+                    <dd>{clue.region ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>承办人</dt>
+                    <dd>{assigneeName ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>接收时间</dt>
+                    <dd>{formatLocalTime(clue.receivedAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>更新时间</dt>
+                    <dd>{formatLocalTime(clue.updatedAt)}</dd>
+                  </div>
+                </dl>
+                <section className="ne-workbench__detail-description" aria-label="简要描述">
+                  <h2>简要描述</h2>
+                  <p>{clue.description}</p>
+                </section>
+              </div>
+            </section>
+          </div>
+        )}
+      </section>
+      <AssignClueModal
+        open={assignOpen}
+        clue={assignTarget}
+        onCancel={() => {
+          setAssignOpen(false)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={(_updated, assignee) => {
+          setAssignOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: `已分派给 ${assignee.displayName}` })
+        }}
+        onConflict={() => {
+          setAssignOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void clueQuery.refetch()
+        }}
+      />
+      <ReturnToUnassignedModal
+        open={returnOpen}
+        clue={returnTarget}
+        onCancel={() => {
+          setReturnOpen(false)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={() => {
+          setReturnOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: '已退回未分派' })
+        }}
+        onConflict={() => {
+          setReturnOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void clueQuery.refetch()
+        }}
+      />
+    </>
+  )
+}
+
+export default WorkbenchClueDetail

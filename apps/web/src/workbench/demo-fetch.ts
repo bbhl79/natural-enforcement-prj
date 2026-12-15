@@ -21,6 +21,7 @@ import {
 } from '@ne/contracts'
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
+import { handleClueApiRequest } from './api/clues.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
 import { readRecordsStore, type WorkbenchRecordsData } from './records-store.js'
 import { createWorkbenchSessionGuard } from './session-guard.js'
@@ -394,6 +395,17 @@ function createWorkbenchDemoHandler(
       const read = readRecordsStore({ storage: local, now: options.now?.() })
       return recordsResponse(read.data, actor, url)
     }
+
+    const clueResponse = await handleClueApiRequest({
+      url,
+      method,
+      actor,
+      storage: local,
+      now: options.now ? options.now() : new Date().toISOString(),
+      input,
+      init,
+    })
+    if (clueResponse !== null) return clueResponse
 
     return errorResponse(404, '工作台接口不存在')
   }

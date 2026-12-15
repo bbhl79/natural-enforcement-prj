@@ -514,7 +514,7 @@ describe('query 过滤：view / quick / status / assignee / q / page / pageSize'
 describe('未知工作台端点与损坏数据降级', () => {
   it('未实现的 /api/workbench/* 端点返回结构化 404（不落到真实 fetch）', async () => {
     const { fetch: demoFetch, spy } = makeFetch()
-    for (const path of ['/api/workbench/assignable-users', '/api/workbench/clues/123', '/api/workbench/nope']) {
+    for (const path of ['/api/workbench/cases/not-real', '/api/workbench/workspaces/nope', '/api/workbench/nope']) {
       const res = await demoFetch(`http://localhost${path}`, { headers: H })
       expect(res.status).toBe(404)
       const body = HttpErrorSchema.parse(await res.json())
