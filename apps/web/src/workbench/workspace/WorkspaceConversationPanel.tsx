@@ -44,6 +44,8 @@ export interface WorkspaceConversationPanelProps {
   /** 只读提示文案；可编辑场景为 null */
   readonly readonlyText: string | null
   readonly loading?: boolean
+  /** 「成果已就绪」卡片联动入口（#206 预留；卡片由 #209 接入）：打开右栏并选中对应成果。 */
+  readonly onOpenDeliverableReady?: (deliverableId: string) => void
 }
 
 const EMPTY_MESSAGES: readonly ConversationMessage[] = []

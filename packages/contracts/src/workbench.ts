@@ -218,11 +218,11 @@ export const StateConflictErrorSchema = WorkbenchErrorSchema.extend({
   caseId: z.string().uuid().optional(),
 })
 
-/** 409 VERSION_CONFLICT：附最新版本标识/版本号。 */
+/** 409 VERSION_CONFLICT：附最新版本标识/版本号（0 版时标识为 null、版本号为 0）。 */
 export const VersionConflictErrorSchema = WorkbenchErrorSchema.extend({
   code: z.literal(WORKBENCH_ERROR_CODES.VERSION_CONFLICT),
-  latestVersionId: z.string().uuid().optional(),
-  latestVersionNumber: z.number().int().positive().optional(),
+  latestVersionId: z.string().uuid().nullable().optional(),
+  latestVersionNumber: z.number().int().min(0).optional(),
 })
 
 /** 409 DELIVERABLE_LIMIT_REACHED：成果版本数达到 50 版上限。 */
@@ -866,6 +866,13 @@ export const DELIVERABLE_TABLE_CELL_MAX = 500
 export const DELIVERABLE_TABLE_ROW_MAX = 100
 export const DELIVERABLE_TITLE_MAX = 50
 export const DELIVERABLE_VERSION_NOTE_MAX = 100
+export const DELIVERABLE_VERSION_LIMIT = 50
+
+/** 成果类型中文徽标（文档 / 表格）。 */
+export const DELIVERABLE_KIND_LABELS: Readonly<Record<DeliverableKind, string>> = {
+  markdown: '文档',
+  table: '表格',
+}
 
 const tableCellSchema = z.string().max(DELIVERABLE_TABLE_CELL_MAX)
 
@@ -932,7 +939,36 @@ const deliverableTitleSchema = z
   .max(DELIVERABLE_TITLE_MAX)
   .refine((value) => value.trim().length > 0, { message: '成果标题不能只包含空白字符' })
 
-export const DeliverableSchema = z
+/** 新建/重命名输入的标题校验：去首尾空白后 1–50 字（入库前由调用方 trim）。 */
+const deliverableTitleInputSchema = z.string().refine(
+  (value) => {
+    const trimmed = value.trim()
+    return trimmed.length >= 1 && trimmed.length <= DELIVERABLE_TITLE_MAX
+  },
+  { message: `成果标题去首尾空白后需为 1–${DELIVERABLE_TITLE_MAX} 字` },
+)
+
+/** 保存前的内容非空校验（Markdown 去空白后非空；表格 ≥1 行且至少 1 个非序号单元格非空）。 */
+export function validateDeliverableContent(content: DeliverableContent): string | null {
+  if (content.kind === 'markdown') {
+    return content.markdown.trim().length > 0 ? null : 'Markdown 正文不能为空'
+  }
+  if (content.rows.length === 0) return '核查要点表至少需要 1 行'
+  const hasCell = content.rows.some(
+    (row) =>
+      row.item.trim().length > 0 || row.finding.trim().length > 0 || row.remark.trim().length > 0,
+  )
+  return hasCell ? null : '核查要点表至少需要 1 个非空单元格'
+}
+
+const DeliverableSaveContentSchema = DeliverableContentSchema.superRefine((content, ctx) => {
+  const issue = validateDeliverableContent(content)
+  if (issue) {
+    ctx.addIssue({ code: 'custom', path: [], message: issue })
+  }
+})
+
+const deliverableBaseSchema = z
   .object({
     id: uuid,
     workspaceId: uuid,
@@ -946,23 +982,94 @@ export const DeliverableSchema = z
     revision,
   })
   .strict()
-  .superRefine((deliverable, ctx) => {
-    if (deliverable.latestVersionNumber === 0 && deliverable.latestVersionId !== null) {
+
+export const DeliverableSchema = deliverableBaseSchema.superRefine((deliverable, ctx) => {
+  if (deliverable.latestVersionNumber === 0 && deliverable.latestVersionId !== null) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['latestVersionId'],
+      message: 'latestVersionNumber 为 0 时 latestVersionId 必须为 null',
+    })
+  }
+  if (deliverable.latestVersionNumber > 0 && deliverable.latestVersionId === null) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['latestVersionId'],
+      message: 'latestVersionNumber 大于 0 时 latestVersionId 必填',
+    })
+  }
+})
+export type Deliverable = z.infer<typeof DeliverableSchema>
+
+/**
+ * 成果详情（GET /api/workbench/deliverables/:deliverableId）：成果元数据 + 最新已保存版本
+ * （当前正文恒等于最新版本；损坏成果不携带损坏正文）、保留版本数与 corrupted 标记。
+ */
+export const DeliverableDetailSchema = deliverableBaseSchema
+  .extend({
+    latestVersion: DeliverableVersionSchema.nullable(),
+    versionCount: z.number().int().min(0),
+    corrupted: z.boolean(),
+  })
+  .strict()
+  .superRefine((detail, ctx) => {
+    const latest = detail.latestVersion
+    if (latest === null) return
+    if (
+      latest.id !== detail.latestVersionId ||
+      latest.deliverableId !== detail.id ||
+      latest.versionNumber !== detail.latestVersionNumber ||
+      latest.content.kind !== detail.kind
+    ) {
       ctx.addIssue({
         code: 'custom',
-        path: ['latestVersionId'],
-        message: 'latestVersionNumber 为 0 时 latestVersionId 必须为 null',
-      })
-    }
-    if (deliverable.latestVersionNumber > 0 && deliverable.latestVersionId === null) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['latestVersionId'],
-        message: 'latestVersionNumber 大于 0 时 latestVersionId 必填',
+        path: ['latestVersion'],
+        message: '最新版本必须与成果的最新版本标识、版本号与内容类型一致',
       })
     }
   })
-export type Deliverable = z.infer<typeof DeliverableSchema>
+export type DeliverableDetail = z.infer<typeof DeliverableDetailSchema>
+
+export const CreateDeliverableRequestSchema = z
+  .object({
+    title: deliverableTitleInputSchema,
+    kind: DeliverableKindSchema,
+  })
+  .strict()
+export type CreateDeliverableRequest = z.infer<typeof CreateDeliverableRequestSchema>
+
+export const RenameDeliverableRequestSchema = z
+  .object({
+    title: deliverableTitleInputSchema,
+    expectedRevision: revision,
+  })
+  .strict()
+export type RenameDeliverableRequest = z.infer<typeof RenameDeliverableRequestSchema>
+
+export const SaveDeliverableVersionRequestSchema = z
+  .object({
+    baseVersionId: uuid.nullable(),
+    content: DeliverableSaveContentSchema,
+    note: z.string().max(DELIVERABLE_VERSION_NOTE_MAX).nullable().optional(),
+    expectedRevision: revision,
+  })
+  .strict()
+export type SaveDeliverableVersionRequest = z.infer<typeof SaveDeliverableVersionRequestSchema>
+
+export const WorkbenchDeliverableParamsSchema = z
+  .object({
+    deliverableId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchDeliverableParams = z.infer<typeof WorkbenchDeliverableParamsSchema>
+
+export const WorkbenchDeliverableVersionParamsSchema = z
+  .object({
+    deliverableId: z.string().min(1),
+    versionId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchDeliverableVersionParams = z.infer<typeof WorkbenchDeliverableVersionParamsSchema>
 
 /** 工作区 GET 返回的成果摘要：按创建时间正序；损坏成果仅标记 corrupted，不携带损坏正文。 */
 export const DeliverableSummarySchema = z
@@ -981,6 +1088,12 @@ export const DeliverableSummarySchema = z
   })
   .strict()
 export type DeliverableSummary = z.infer<typeof DeliverableSummarySchema>
+
+export const DeliverableSummaryListSchema = z.array(DeliverableSummarySchema)
+export type DeliverableSummaryList = z.infer<typeof DeliverableSummaryListSchema>
+
+export const DeliverableVersionListSchema = z.array(DeliverableVersionSchema)
+export type DeliverableVersionList = z.infer<typeof DeliverableVersionListSchema>
 
 export const DeliverableDraftSchema = z
   .object({
@@ -1394,6 +1507,83 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       403: WorkbenchErrorSchema,
       404: WorkbenchErrorSchema,
       409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.workspaceDeliverables,
+    bearer: true,
+    pathParams: WorkbenchWorkspaceParamsSchema,
+    responses: {
+      200: DeliverableSummaryListSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.workspaceDeliverables,
+    bearer: true,
+    pathParams: WorkbenchWorkspaceParamsSchema,
+    requestBody: CreateDeliverableRequestSchema,
+    responses: {
+      201: DeliverableSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.deliverable,
+    bearer: true,
+    pathParams: WorkbenchDeliverableParamsSchema,
+    responses: {
+      200: DeliverableDetailSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'patch',
+    path: WORKBENCH_API_ROUTES.deliverable,
+    bearer: true,
+    pathParams: WorkbenchDeliverableParamsSchema,
+    requestBody: RenameDeliverableRequestSchema,
+    responses: {
+      200: DeliverableSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.deliverableVersions,
+    bearer: true,
+    pathParams: WorkbenchDeliverableParamsSchema,
+    responses: {
+      200: DeliverableVersionListSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.deliverableVersions,
+    bearer: true,
+    pathParams: WorkbenchDeliverableParamsSchema,
+    requestBody: SaveDeliverableVersionRequestSchema,
+    responses: {
+      201: DeliverableVersionSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: WorkbenchErrorSchema,
     },
   },
 ]

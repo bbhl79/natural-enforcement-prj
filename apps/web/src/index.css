@@ -2741,3 +2741,418 @@ select.ne-input {
     overflow: visible;
   }
 }
+
+/* ---------- 右栏成果：切换器、预览/编辑、Markdown 渲染与版本操作  ---------- */
+
+.ne-workbench__deliverables-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ne-workbench__deliverables-title:focus-visible {
+  outline: 2px solid var(--ne-color-brand);
+  outline-offset: 2px;
+}
+
+.ne-deliverables-boundary {
+  padding: 8px 10px;
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-workbench__deliverables-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ne-deliverable-switcher {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ne-deliverable-switcher__trigger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  cursor: pointer;
+}
+
+.ne-deliverable-switcher__trigger:hover {
+  border-color: var(--ne-color-brand);
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-deliverable-switcher__title {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-switcher__meta {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-switcher__list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  box-shadow: var(--ne-shadow-card);
+}
+
+.ne-deliverable-switcher__option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--ne-radius-sm);
+  cursor: pointer;
+}
+
+.ne-deliverable-switcher__option:hover,
+.ne-deliverable-switcher__option:focus-visible {
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-deliverable-switcher__option--selected {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border-color: var(--ne-color-border-strong);
+  box-shadow: inset 3px 0 0 var(--ne-color-brand);
+}
+
+.ne-deliverable-option__title {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ne-color-text);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-option__version,
+.ne-deliverable-option__time {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ne-deliverable-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ne-deliverable-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ne-deliverable-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ne-deliverable-save-reason {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--ne-color-warning);
+  background: var(--ne-color-warning-soft);
+  border: 1px solid var(--ne-color-warning-line);
+  border-radius: var(--ne-radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-saved {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ne-color-success);
+}
+
+.ne-deliverable-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ne-deliverable-editor__label,
+.ne-deliverable-note__label {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-editor__textarea {
+  width: 100%;
+  min-height: 240px;
+  padding: 10px;
+  font-family: var(--ne-font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  resize: vertical;
+}
+
+.ne-deliverable-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ne-deliverable-note__input {
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-deliverable-preview {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-preview > .ne-md-preview {
+  min-width: 0;
+}
+
+.ne-deliverable-loading,
+.ne-deliverable-corrupted {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-deliverable-corrupted {
+  color: var(--ne-color-danger);
+  background: var(--ne-color-danger-soft);
+  border-color: var(--ne-color-danger-line);
+}
+
+/* Markdown 预览 */
+
+.ne-md-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ne-color-text);
+  min-width: 0;
+}
+
+.ne-md-heading {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+h3.ne-md-heading {
+  font-size: 15px;
+}
+
+h4.ne-md-heading {
+  font-size: 14px;
+}
+
+h5.ne-md-heading,
+h6.ne-md-heading {
+  font-size: 13px;
+}
+
+.ne-md-paragraph {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ne-md-quote {
+  margin: 0;
+  padding: 4px 0 4px 10px;
+  color: var(--ne-color-text-secondary);
+  border-left: 3px solid var(--ne-color-border-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ne-md-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ne-md-inline-code {
+  padding: 1px 4px;
+  font-family: var(--ne-font-mono);
+  font-size: 12px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-sm);
+}
+
+.ne-md-code {
+  margin: 0;
+  padding: 10px;
+  font-family: var(--ne-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.ne-md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ne-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ne-md-table th,
+.ne-md-table td {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--ne-color-border);
+  overflow-wrap: anywhere;
+}
+
+.ne-md-table th {
+  font-weight: 600;
+  background: var(--ne-color-surface);
+}
+
+.ne-md-link {
+  color: var(--ne-color-brand-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.ne-md-link:hover {
+  color: var(--ne-color-brand);
+}
+
+.ne-md-link-blocked,
+.ne-md-image-fallback {
+  color: var(--ne-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ne-md-hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--ne-color-border);
+}
+
+/* 核查要点表只读卡片（完整表格编辑见后续票） */
+
+.ne-deliverable-table-cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ne-deliverable-table-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-deliverable-table-card__row {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-table-card__label {
+  flex: none;
+  width: 64px;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}

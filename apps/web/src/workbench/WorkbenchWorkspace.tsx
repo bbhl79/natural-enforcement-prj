@@ -15,6 +15,9 @@ import {
   type CaseStatus,
   type ClueStatus,
   type ConversationGenerationStatus,
+  type Deliverable,
+  type DeliverablePanelState,
+  type DeliverableSummary,
   type DemoActor,
 } from '@ne/contracts'
 import {
@@ -35,7 +38,11 @@ import {
   navigateWorkspaceLeftRail,
   replaceCanonicalPath,
 } from './navigation.js'
-import { writeLastSelectedBot } from './user-prefs.js'
+import {
+  readDeliverablePanelState,
+  writeDeliverablePanelState,
+  writeLastSelectedBot,
+} from './user-prefs.js'
 import { WorkspaceConversationPanel } from './workspace/WorkspaceConversationPanel.js'
 import { WorkspaceDeliverablesPanel } from './workspace/WorkspaceDeliverablesPanel.js'
 import {
@@ -71,6 +78,9 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lastFocusKeyRef = useRef<string | null>(null)
   const deliverablesPanelId = useId()
+  const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const hydratedPanelKeyRef = useRef<string | null>(null)
   const actorQuery = useGetWorkbenchActorQuery()
   const workspaceQuery = useGetWorkbenchWorkspaceQuery(workspaceId, {
     refetchOnMountOrArgChange: true,
@@ -79,7 +89,12 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     { view: 'all', pageSize: 50 },
     { refetchOnMountOrArgChange: true },
   )
-  const [rightOpen, setRightOpen] = useState(false)
+  const [panelState, setPanelState] = useState<DeliverablePanelState>({
+    isOpen: false,
+    selectedDeliverableId: null,
+  })
+  const [pendingHeadingFocus, setPendingHeadingFocus] = useState(false)
+  const [summaryOverrides, setSummaryOverrides] = useState<Record<string, DeliverableSummary>>({})
 
   // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
   const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
@@ -136,10 +151,80 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const recordTitle = visibleDetail?.record.title ?? null
   const viewReady = effectiveNoAccess || (actor !== null && detail !== null)
 
-  // 切换工作区时关闭右栏（默认关闭），不移动桌面左栏焦点。
+  // 右栏开合与选中成果按「用户 + 工作区」记忆：身份/工作区变化时复位并按当前键恢复；
+  // 仅桌面内嵌态变更写入记忆（刷新恢复；不入 URL、不触发 pushState）。
   useEffect(() => {
-    setRightOpen(false)
-  }, [workspaceId])
+    if (actor === null || detail === null || effectiveNoAccess) {
+      hydratedPanelKeyRef.current = null
+      setPanelState({ isOpen: false, selectedDeliverableId: null })
+      setPendingHeadingFocus(false)
+      setSummaryOverrides({})
+      return
+    }
+    const key = `${actor.id}:${workspaceId}`
+    if (hydratedPanelKeyRef.current === key) return
+    hydratedPanelKeyRef.current = key
+    const stored = readDeliverablePanelState(actor.id, workspaceId)
+    setPanelState(stored ?? { isOpen: false, selectedDeliverableId: null })
+    setPendingHeadingFocus(false)
+    setSummaryOverrides({})
+  }, [actor, detail, effectiveNoAccess, workspaceId])
+
+  const effectiveDeliverables = useMemo<DeliverableSummary[]>(() => {
+    const source = detail?.deliverables ?? []
+    const merged: DeliverableSummary[] = []
+    const seen = new Set<string>()
+    for (const item of source) {
+      const override = summaryOverrides[item.id]
+      merged.push(
+        override !== undefined && override.revision >= item.revision ? override : item,
+      )
+      seen.add(item.id)
+    }
+    for (const override of Object.values(summaryOverrides)) {
+      if (!seen.has(override.id)) merged.push(override)
+    }
+    return merged
+  }, [detail?.deliverables, summaryOverrides])
+
+  const resolvedSelectedId = useMemo(() => {
+    if (
+      panelState.selectedDeliverableId !== null &&
+      effectiveDeliverables.some((item) => item.id === panelState.selectedDeliverableId)
+    ) {
+      return panelState.selectedDeliverableId
+    }
+    return effectiveDeliverables[0]?.id ?? null
+  }, [panelState.selectedDeliverableId, effectiveDeliverables])
+
+  // 由「成果已就绪」或新建成果打开右栏后，焦点移到右栏标题；点开关打开时焦点留在开关。
+  useEffect(() => {
+    if (!panelState.isOpen || !pendingHeadingFocus) return
+    const heading = deliverablesHeadingRef.current
+    if (heading === null) return
+    heading.focus()
+    setPendingHeadingFocus(false)
+  }, [panelState.isOpen, pendingHeadingFocus, resolvedSelectedId, effectiveDeliverables])
+
+  // 选中的成果已删除或不存在时，回退到列表第一份（或空态）并同步修正记忆。
+  useEffect(() => {
+    if (actor === null || detail === null || effectiveNoAccess || !panelState.isOpen) return
+    if (panelState.selectedDeliverableId === resolvedSelectedId) return
+    const next: DeliverablePanelState = {
+      isOpen: true,
+      selectedDeliverableId: resolvedSelectedId,
+    }
+    setPanelState(next)
+    writeDeliverablePanelState(actor.id, workspaceId, next)
+  }, [
+    actor,
+    detail,
+    effectiveNoAccess,
+    panelState.isOpen,
+    panelState.selectedDeliverableId,
+    resolvedSelectedId,
+    workspaceId,
+  ])
 
   // 文档标题：使用 SYSTEM_NAME；无权/不存在不泄露标题。
   useEffect(() => {
@@ -230,6 +315,83 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     }
     event.preventDefault()
     navigatePush(workbenchCluePath(clueId))
+  }
+
+  const persistPanelState = (next: DeliverablePanelState): void => {
+    if (actor === null || effectiveNoAccess) return
+    writeDeliverablePanelState(actor.id, workspaceId, next)
+  }
+
+  const closeDeliverablesPanel = (): void => {
+    const next: DeliverablePanelState = {
+      isOpen: false,
+      selectedDeliverableId: resolvedSelectedId ?? panelState.selectedDeliverableId,
+    }
+    setPanelState(next)
+    persistPanelState(next)
+    setPendingHeadingFocus(false)
+    const toggle = toggleRef.current
+    if (toggle !== null && toggle.isConnected) toggle.focus()
+  }
+
+  const handleToggleDeliverables = (): void => {
+    if (detail === null || actor === null) return
+    if (panelState.isOpen) {
+      closeDeliverablesPanel()
+      return
+    }
+    const next: DeliverablePanelState = {
+      isOpen: true,
+      selectedDeliverableId: resolvedSelectedId,
+    }
+    setPanelState(next)
+    persistPanelState(next)
+    setPendingHeadingFocus(false)
+  }
+
+  const handleSelectDeliverable = (deliverableId: string): void => {
+    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: deliverableId }
+    setPanelState(next)
+    persistPanelState(next)
+  }
+
+  const handleDeliverableCreated = (created: Deliverable): void => {
+    const summary: DeliverableSummary = {
+      id: created.id,
+      workspaceId: created.workspaceId,
+      title: created.title,
+      kind: created.kind,
+      origin: created.origin,
+      latestVersionId: created.latestVersionId,
+      latestVersionNumber: created.latestVersionNumber,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+      revision: created.revision,
+      corrupted: false,
+    }
+    setSummaryOverrides((previous) => ({ ...previous, [created.id]: summary }))
+    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: created.id }
+    setPanelState(next)
+    persistPanelState(next)
+    setPendingHeadingFocus(true)
+  }
+
+  const handleSummaryUpdated = (summary: DeliverableSummary): void => {
+    setSummaryOverrides((previous) => {
+      const current = previous[summary.id]
+      if (current !== undefined && current.revision > summary.revision) return previous
+      return { ...previous, [summary.id]: summary }
+    })
+  }
+
+  const handleOpenDeliverableReady = (deliverableId: string): void => {
+    if (detail === null || actor === null) return
+    const exists = effectiveDeliverables.some((item) => item.id === deliverableId)
+    const target = exists ? deliverableId : resolvedSelectedId
+    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: target }
+    setPanelState(next)
+    persistPanelState(next)
+    setPendingHeadingFocus(true)
   }
 
   if (effectiveNoAccess) {
@@ -349,13 +511,14 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
                 返回工作台
               </Button>
               <Button
+                ref={toggleRef}
                 data-testid="workbench-deliverables-toggle"
                 htmlType="button"
                 autoInsertSpace={false}
-                aria-expanded={rightOpen}
+                aria-expanded={panelState.isOpen}
                 aria-controls={deliverablesPanelId}
                 disabled={detail === null}
-                onClick={() => setRightOpen((open) => !open)}
+                onClick={handleToggleDeliverables}
               >
                 成果
               </Button>
@@ -366,6 +529,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
               workspaceId={workspaceId}
               bot={activeBot}
               readonlyText={readonlyText}
+              onOpenDeliverableReady={handleOpenDeliverableReady}
             />
           ) : (
             <div className="ne-workbench__conversation" data-testid="workbench-conversation">
@@ -376,11 +540,20 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             </div>
           )}
         </section>
-        {rightOpen && detail ? (
+        {panelState.isOpen && detail && actor !== null ? (
           <WorkspaceDeliverablesPanel
+            key={`${workspaceId}:${actor.id}`}
             panelId={deliverablesPanelId}
-            deliverables={detail.deliverables}
-            onClose={() => setRightOpen(false)}
+            workspaceId={workspaceId}
+            userId={actor.id}
+            deliverables={effectiveDeliverables}
+            selectedDeliverableId={resolvedSelectedId}
+            editable={accessMode === 'editable'}
+            headingRef={deliverablesHeadingRef}
+            onSelectDeliverable={handleSelectDeliverable}
+            onDeliverableCreated={handleDeliverableCreated}
+            onSummaryUpdated={handleSummaryUpdated}
+            onClose={closeDeliverablesPanel}
           />
         ) : null}
       </div>
