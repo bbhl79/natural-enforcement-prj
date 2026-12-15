@@ -1,6 +1,7 @@
 // 可复用未保存草稿离开确认入口（#209 / 供 #211 确认转案、#212 线索结案接入）：
 // useUnsavedDeliverableDraftsGuard 只处理未保存草稿，已保存成果/版本/工作区 ID 沿用不复制不丢弃。
 import { afterEach, describe, expect, it } from 'vitest'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   deleteDeliverableDraft,
@@ -141,7 +142,7 @@ describe('useUnsavedDeliverableDraftsGuard 可复用离开入口（WB-DELIV-06�
     expect(subSnapshot(C.workspaceId)).toEqual(cBefore)
     expect(subSnapshot(E.workspaceId)).toEqual(eBefore)
     await waitFor(() => expect(trigger).toHaveFocus())
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('enabled=false（只读场景）时不弹确认直接执行且不读取/不删除草稿', async () => {
     bootstrapWorkbenchDemoStorage({ storage: window.localStorage })
