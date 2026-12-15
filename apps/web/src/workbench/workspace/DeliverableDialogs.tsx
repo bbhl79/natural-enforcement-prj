@@ -1,7 +1,8 @@
-// 成果弹窗（#206、#207 / SPEC §9.2、§10.4）：
+// 成果弹窗（#206、#207、#208 / SPEC §9.2、§9.4、§10.4）：
 // - 新建成果：仅当前承办人可编辑态使用，可选 Markdown 文档或固定列核查要点表（table）、
 //   标题去空白 1–50 字；创建 0 版空白成果并直接进入编辑态；
-// - 重命名当前成果标题：仅改元数据，不生成版本；携带 expectedRevision。
+// - 重命名当前成果标题：仅改元数据，不生成版本；携带 expectedRevision；
+// - 删除历史版本 / 删除空白成果：二次确认；失败保留弹窗并显示可见错误；Esc/取消不提交。
 // 沿用 AntD Modal + Form；标题作为可访问名称；Esc 关闭不提交；校验/失败原因可见。
 import { useEffect, useId, useRef, useState } from 'react'
 import { ConfigProvider, Form, Input, Modal, Select } from 'antd'
@@ -9,9 +10,13 @@ import {
   DELIVERABLE_TITLE_MAX,
   type CreateDeliverableRequest,
   type Deliverable,
+  type DeliverableVersion,
+  type DeliverableVersionDeleted,
 } from '@ne/contracts'
 import {
   useCreateWorkbenchDeliverableMutation,
+  useDeleteWorkbenchDeliverableMutation,
+  useDeleteWorkbenchDeliverableVersionMutation,
   useRenameWorkbenchDeliverableMutation,
 } from '../../api.js'
 import { failureOfError, failureText } from '../../session/failure.js'
@@ -275,6 +280,194 @@ export function RenameDeliverableModal({
             </p>
           ) : null}
         </Form>
+      </Modal>
+    </ConfigProvider>
+  )
+}
+
+
+// ---------- 删除历史版本（二次确认） ----------
+
+export interface DeleteDeliverableVersionModalProps {
+  readonly open: boolean
+  readonly deliverableId: string
+  readonly version: Pick<DeliverableVersion, 'id' | 'versionNumber' | 'note'> | null
+  readonly expectedRevision: number
+  readonly onCancel: () => void
+  readonly onDeleted: (result: DeliverableVersionDeleted) => void
+  readonly onConflict?: () => void
+  readonly onAfterClose?: () => void
+}
+
+export function DeleteDeliverableVersionModal({
+  open,
+  deliverableId,
+  version,
+  expectedRevision,
+  onCancel,
+  onDeleted,
+  onConflict,
+  onAfterClose,
+}: DeleteDeliverableVersionModalProps) {
+  const [deleteVersion, { isLoading }] = useDeleteWorkbenchDeliverableVersionMutation()
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+  const visible = open && version !== null
+
+  const handleCancel = (): void => {
+    if (submittingRef.current) return
+    onCancel()
+  }
+
+  useModalLifecycle(
+    visible,
+    () => {
+      setSubmitError(null)
+      submittingRef.current = false
+    },
+    handleCancel,
+    onAfterClose,
+  )
+
+  const handleConfirm = async (): Promise<void> => {
+    if (version === null || submittingRef.current) return
+    submittingRef.current = true
+    setSubmitError(null)
+    try {
+      const result = await deleteVersion({
+        deliverableId,
+        versionId: version.id,
+        body: { expectedRevision },
+      }).unwrap()
+      submittingRef.current = false
+      onDeleted(result)
+    } catch (caught) {
+      submittingRef.current = false
+      const failure = failureOfError(caught)
+      setSubmitError(failure.message ?? failureText(failure))
+      if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
+        onConflict?.()
+      }
+    }
+  }
+
+  if (!visible) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="删除历史版本"
+        okText="确认删除"
+        cancelText="取消"
+        confirmLoading={isLoading}
+        onOk={() => void handleConfirm()}
+        onCancel={handleCancel}
+        okButtonProps={{ autoInsertSpace: false, danger: true }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        width={460}
+      >
+        <p className="ne-deliverable-confirm-text">
+          确认删除 v{version.versionNumber}
+          {version.note ? `（${version.note}）` : ''}？删除后版本号不会复用，历史版本不可恢复。
+        </p>
+        {submitError ? (
+          <p className="ne-workbench__modal-error" role="alert" data-testid="delete-version-error">
+            {submitError}
+          </p>
+        ) : null}
+      </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 删除手动新建空白成果（二次确认） ----------
+
+export interface DeleteDeliverableModalProps {
+  readonly open: boolean
+  readonly deliverableId: string
+  readonly title: string
+  readonly expectedRevision: number
+  readonly onCancel: () => void
+  readonly onDeleted: (deliverableId: string) => void
+  readonly onConflict?: () => void
+  readonly onAfterClose?: () => void
+}
+
+export function DeleteDeliverableModal({
+  open,
+  deliverableId,
+  title,
+  expectedRevision,
+  onCancel,
+  onDeleted,
+  onConflict,
+  onAfterClose,
+}: DeleteDeliverableModalProps) {
+  const [deleteDeliverable, { isLoading }] = useDeleteWorkbenchDeliverableMutation()
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+
+  const handleCancel = (): void => {
+    if (submittingRef.current) return
+    onCancel()
+  }
+
+  useModalLifecycle(
+    open,
+    () => {
+      setSubmitError(null)
+      submittingRef.current = false
+    },
+    handleCancel,
+    onAfterClose,
+  )
+
+  const handleConfirm = async (): Promise<void> => {
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setSubmitError(null)
+    try {
+      const result = await deleteDeliverable({
+        deliverableId,
+        body: { expectedRevision },
+      }).unwrap()
+      submittingRef.current = false
+      onDeleted(result.id)
+    } catch (caught) {
+      submittingRef.current = false
+      const failure = failureOfError(caught)
+      setSubmitError(failure.message ?? failureText(failure))
+      if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
+        onConflict?.()
+      }
+    }
+  }
+
+  if (!open) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="删除成果"
+        okText="确认删除"
+        cancelText="取消"
+        confirmLoading={isLoading}
+        onOk={() => void handleConfirm()}
+        onCancel={handleCancel}
+        okButtonProps={{ autoInsertSpace: false, danger: true }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        width={480}
+      >
+        <p className="ne-deliverable-confirm-text">
+          确认删除空白成果《{title}》？删除后不可恢复，已有版本的成果不可整份删除。
+        </p>
+        {submitError ? (
+          <p className="ne-workbench__modal-error" role="alert" data-testid="delete-deliverable-error">
+            {submitError}
+          </p>
+        ) : null}
       </Modal>
     </ConfigProvider>
   )

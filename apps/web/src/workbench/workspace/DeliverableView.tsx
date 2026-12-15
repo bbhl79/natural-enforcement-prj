@@ -1,15 +1,21 @@
-// 单份成果的预览 / 编辑 / 草稿 / 保存视图（#206、#207 / SPEC §9）：
+// 单份成果的预览 / 编辑 / 草稿 / 保存 / 版本历史视图（#206、#207、#208 / SPEC §9）：
 // - 可编辑用户默认预览，点「编辑」进入编辑：Markdown 为等宽纯文本编辑，表格为固定列字段组编辑；
 // - 编辑/预览切换保留内存草稿；编辑自动暂存草稿（按用户 + 工作区 + 成果）；
-// - 显式保存版本成功后更新正文、追加 vN 并清空草稿；
-// - 只读场景不加载/不删除遗留草稿，仅展示已保存版本，不渲染编辑/保存/重命名入口；
-// - 零改动 / 内容空白 / 单元格或行数超限 / 版本上限 / 标题或说明非法时「保存版本」置灰并显示可见原因。
-import { useEffect, useId, useRef, useState } from 'react'
+// - 显式保存版本成功后更新正文、追加 vN 并清空草稿；当前正文恒等于最新已保存版本；
+// - 版本列表显示版本号/说明/保存人显示名/保存时间；点击历史版本进入只读快照预览（不做 diff），
+//   快照只存组件内存（不写 URL/记忆），刷新回最新正文预览；
+// - 仅当前承办人可编辑状态可追加式恢复旧版本（生成新版本并标「恢复自 vN」）与删除非最新历史版本（二次确认）；
+// - 仅手动新建且从未保存过版本的空白成果可整份删除（二次确认）；已有版本不提供整份删除入口；
+// - 每成果最多保留 50 个版本：达上限时保存/恢复阻止并提示导出或删除旧版本；
+// - 支持下载当前正文或任一历史版本（.md / .csv）；只读场景不渲染写入口但可预览与下载；
+// - 只读场景不加载/不删除遗留草稿，仅展示已保存版本。
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from 'antd'
 import {
   DELIVERABLE_KIND_LABELS,
   DELIVERABLE_TITLE_MAX,
   DELIVERABLE_VERSION_LIMIT,
+  DELIVERABLE_VERSION_LIMIT_MESSAGE,
   DELIVERABLE_VERSION_NOTE_MAX,
   validateDeliverableContent,
   type Deliverable,
@@ -17,20 +23,28 @@ import {
   type DeliverableDetail,
   type DeliverableDraft,
   type DeliverableSummary,
+  type DeliverableVersion,
 } from '@ne/contracts'
 import {
   useGetWorkbenchDeliverableQuery,
+  useGetWorkbenchDeliverableVersionsQuery,
+  useRestoreWorkbenchDeliverableVersionMutation,
   useSaveWorkbenchDeliverableVersionMutation,
 } from '../../api.js'
 import { formatLocalTime } from '../../lib/format.js'
 import { failureOfError, failureText } from '../../session/failure.js'
+import { downloadDeliverableVersion } from '../deliverable-download.js'
 import {
   deleteDeliverableDraft,
   readDeliverableDraft,
   writeDeliverableDraft,
 } from '../deliverable-drafts.js'
 import { deliverableContentEquals, savedDeliverableContent } from '../deliverable-store.js'
-import { RenameDeliverableModal } from './DeliverableDialogs.js'
+import {
+  DeleteDeliverableModal,
+  DeleteDeliverableVersionModal,
+  RenameDeliverableModal,
+} from './DeliverableDialogs.js'
 import { MarkdownPreview } from './MarkdownPreview.js'
 import {
   VerificationPointsEditor,
@@ -47,6 +61,7 @@ export interface DeliverableViewProps {
   readonly forceTableCards?: boolean
   readonly onDraftPresenceChange: (deliverableId: string, hasDraft: boolean) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
+  readonly onDeliverableDeleted?: (deliverableId: string) => void
 }
 
 function summaryFromDetail(detail: DeliverableDetail): DeliverableSummary {
@@ -74,23 +89,36 @@ export function DeliverableView({
   forceTableCards = false,
   onDraftPresenceChange,
   onSummaryUpdated,
+  onDeliverableDeleted,
 }: DeliverableViewProps) {
   const editorId = useId()
   const noteId = useId()
   const saveReasonId = useId()
+  const limitReasonId = useId()
   const detailQuery = useGetWorkbenchDeliverableQuery(deliverableId, {
     refetchOnMountOrArgChange: true,
   })
+  const versionsQuery = useGetWorkbenchDeliverableVersionsQuery(deliverableId, {
+    refetchOnMountOrArgChange: true,
+  })
   const [saveVersion, { isLoading: saving }] = useSaveWorkbenchDeliverableVersionMutation()
+  const [restoreVersion, restoreState] = useRestoreWorkbenchDeliverableVersionMutation()
   const [detailState, setDetailState] = useState<DeliverableDetail | null>(null)
   const [working, setWorking] = useState<DeliverableContent | null>(null)
   const [mode, setMode] = useState<'preview' | 'edit'>(initialEdit ? 'edit' : 'preview')
   const [note, setNote] = useState('')
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [savedStatus, setSavedStatus] = useState<string | null>(null)
   const [renameOpen, setRenameOpen] = useState(false)
+  const [previewVersionId, setPreviewVersionId] = useState<string | null>(null)
+  const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null)
+  const [deleteVersionTarget, setDeleteVersionTarget] = useState<DeliverableVersion | null>(null)
+  const [deleteDeliverableOpen, setDeleteDeliverableOpen] = useState(false)
   const initializedRef = useRef(false)
   const renameTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const deleteVersionTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const deleteDeliverableTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
 
   const queryDetail =
     detailQuery.data !== undefined && detailQuery.data.id === deliverableId
@@ -153,6 +181,49 @@ export function DeliverableView({
     onDraftPresenceChange,
   ])
 
+  const versions = useMemo(() => {
+    const raw = versionsQuery.data
+    if (raw === undefined) return [] as DeliverableVersion[]
+    return raw.filter((version) => version.deliverableId === deliverableId)
+  }, [versionsQuery.data, deliverableId])
+
+  const orderedVersions = useMemo(
+    () => [...versions].sort((a, b) => b.versionNumber - a.versionNumber),
+    [versions],
+  )
+
+  // 切换成果时清除仅属组件内存的快照预览/弹窗/错误状态。
+  useEffect(() => {
+    setPreviewVersionId(null)
+    setActionError(null)
+    setRestoringVersionId(null)
+    setDeleteVersionTarget(null)
+    setDeleteDeliverableOpen(false)
+  }, [deliverableId])
+
+  const previewVersion =
+    previewVersionId === null
+      ? null
+      : (versions.find((version) => version.id === previewVersionId) ?? null)
+  const snapshotVersion =
+    detailState !== null &&
+    previewVersion !== null &&
+    previewVersion.id !== detailState.latestVersionId
+      ? previewVersion
+      : null
+
+  // 目标版本被删除或变为最新版本时退出快照预览并回到最新正文。
+  useEffect(() => {
+    if (previewVersionId === null) return
+    if (!versionsQuery.isSuccess) return
+    const available = versions.some(
+      (version) =>
+        version.id === previewVersionId &&
+        (detailState === null || version.id !== detailState.latestVersionId),
+    )
+    if (!available) setPreviewVersionId(null)
+  }, [previewVersionId, versions, versionsQuery.isSuccess, detailState])
+
   const savedContent = detailState ? savedDeliverableContent(detailState) : null
   const hasUnsavedDiff =
     editable &&
@@ -164,6 +235,11 @@ export function DeliverableView({
     editable &&
     detailState !== null &&
     (hasUnsavedDiff || detailState.latestVersionNumber === 0)
+
+  const limitReached =
+    detailState !== null &&
+    (detailState.versionCount >= DELIVERABLE_VERSION_LIMIT ||
+      versions.length >= DELIVERABLE_VERSION_LIMIT)
 
   let saveDisabledReason: string | null = null
   if (detailState === null || working === null) {
@@ -178,13 +254,29 @@ export function DeliverableView({
     const unchanged = savedContent !== null && deliverableContentEquals(working, savedContent)
     if (contentIssue !== null) {
       saveDisabledReason = contentIssue
-    } else if (unchanged) {
-      saveDisabledReason = '内容与最新版本一致，无需保存'
     } else if (note.length > DELIVERABLE_VERSION_NOTE_MAX) {
       saveDisabledReason = `版本说明不能超过 ${DELIVERABLE_VERSION_NOTE_MAX} 字`
-    } else if (detailState.versionCount >= DELIVERABLE_VERSION_LIMIT) {
-      saveDisabledReason = '已达到 50 个版本上限，请先导出或删除旧版本'
+    } else if (limitReached) {
+      saveDisabledReason = DELIVERABLE_VERSION_LIMIT_MESSAGE
+    } else if (unchanged) {
+      saveDisabledReason = '内容与最新版本一致，无需保存'
     }
+  }
+
+  const refreshAfterAction = (): void => {
+    void detailQuery
+      .refetch()
+      .then((result) => {
+        const data = result.data
+        if (data !== undefined && data.id === deliverableId) {
+          setDetailState((previous) =>
+            previous === null || data.revision >= previous.revision ? data : previous,
+          )
+          onSummaryUpdated(summaryFromDetail(data))
+        }
+      })
+      .catch(() => undefined)
+    void versionsQuery.refetch()
   }
 
   const handleContentChange = (next: DeliverableContent): void => {
@@ -221,6 +313,7 @@ export function DeliverableView({
     if (detailState === null || working === null) return
     if (saveDisabledReason !== null || saving) return
     setSaveError(null)
+    setActionError(null)
     setSavedStatus(null)
     try {
       const version = await saveVersion({
@@ -250,12 +343,100 @@ export function DeliverableView({
       setDetailState(nextDetail)
       setWorking(version.content)
       setNote('')
+      setPreviewVersionId(null)
       setSavedStatus(`已保存为 v${version.versionNumber}`)
       onSummaryUpdated(summaryFromDetail(nextDetail))
+      void versionsQuery.refetch()
     } catch (caught) {
       const failure = failureOfError(caught)
       setSaveError(failure.message ?? failureText(failure))
     }
+  }
+
+  const handleRestore = async (version: DeliverableVersion): Promise<void> => {
+    if (!editable || detailState === null) return
+    if (limitReached || restoreState.isLoading || restoringVersionId !== null) return
+    setActionError(null)
+    setSavedStatus(null)
+    setRestoringVersionId(version.id)
+    try {
+      const restored = await restoreVersion({
+        deliverableId,
+        versionId: version.id,
+        body: { expectedRevision: detailState.revision },
+      }).unwrap()
+      try {
+        deleteDeliverableDraft(userId, workspaceId, deliverableId)
+      } catch {
+        // 恢复已成功；草稿清理失败不阻断已保存版本展示
+      }
+      onDraftPresenceChange(deliverableId, false)
+      const nextDetail: DeliverableDetail = {
+        ...detailState,
+        latestVersionId: restored.id,
+        latestVersionNumber: restored.versionNumber,
+        latestVersion: restored,
+        versionCount: detailState.versionCount + 1,
+        revision: detailState.revision + 1,
+        updatedAt: restored.createdAt,
+      }
+      setDetailState(nextDetail)
+      setWorking(restored.content)
+      setNote('')
+      setPreviewVersionId(null)
+      setDeleteVersionTarget(null)
+      setMode('preview')
+      setSavedStatus(`已恢复为 v${restored.versionNumber}`)
+      onSummaryUpdated(summaryFromDetail(nextDetail))
+      void versionsQuery.refetch()
+    } catch (caught) {
+      const failure = failureOfError(caught)
+      setActionError(failure.message ?? failureText(failure))
+      if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
+        refreshAfterAction()
+      }
+    } finally {
+      setRestoringVersionId(null)
+    }
+  }
+
+  const handleVersionDeleted = (versionId: string): void => {
+    if (previewVersionId === versionId) setPreviewVersionId(null)
+    setDeleteVersionTarget(null)
+    setActionError(null)
+    setSavedStatus('已删除历史版本')
+    if (detailState !== null) {
+      const nextDetail: DeliverableDetail = {
+        ...detailState,
+        versionCount: Math.max(0, detailState.versionCount - 1),
+        revision: detailState.revision + 1,
+      }
+      setDetailState(nextDetail)
+      onSummaryUpdated(summaryFromDetail(nextDetail))
+    }
+    refreshAfterAction()
+  }
+
+  const handleDeliverableDeleted = (): void => {
+    setDeleteDeliverableOpen(false)
+    setDeleteVersionTarget(null)
+    try {
+      deleteDeliverableDraft(userId, workspaceId, deliverableId)
+    } catch {
+      // 成果已删除；草稿清理失败不阻断
+    }
+    onDraftPresenceChange(deliverableId, false)
+    onDeliverableDeleted?.(deliverableId)
+  }
+
+  const handleDownload = (version: DeliverableVersion): void => {
+    if (detailState === null) return
+    downloadDeliverableVersion({
+      title: detailState.title,
+      versionNumber: version.versionNumber,
+      createdAt: version.createdAt,
+      content: version.content,
+    })
   }
 
   const handleRenamed = (updated: Deliverable): void => {
@@ -274,6 +455,16 @@ export function DeliverableView({
 
   const handleRenameAfterClose = (): void => {
     const trigger = renameTriggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
+  }
+
+  const handleDeleteVersionAfterClose = (): void => {
+    const trigger = deleteVersionTriggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
+  }
+
+  const handleDeleteDeliverableAfterClose = (): void => {
+    const trigger = deleteDeliverableTriggerRef.current
     if (trigger !== null && trigger.isConnected) trigger.focus()
   }
 
@@ -305,10 +496,19 @@ export function DeliverableView({
     )
   }
 
+  const latestVersion = detailState.latestVersion
   const versionLabel =
     detailState.latestVersionNumber > 0 ? `v${detailState.latestVersionNumber}` : '0 版'
   const markdownValue =
     working.kind === 'markdown' ? working.markdown : ''
+  const canDeleteWholeDeliverable =
+    editable &&
+    snapshotVersion === null &&
+    detailState.origin === 'manual' &&
+    detailState.latestVersionNumber === 0 &&
+    detailState.latestVersionId === null &&
+    detailState.versionCount === 0
+  const restoring = restoreState.isLoading || restoringVersionId !== null
 
   return (
     <div className="ne-deliverable-view" data-testid="deliverable-view">
@@ -330,61 +530,89 @@ export function DeliverableView({
         </div>
       </div>
 
-      {editable ? (
-        <div className="ne-deliverable-actions">
-          {mode === 'preview' ? (
-            <Button
-              htmlType="button"
-              autoInsertSpace={false}
-              data-testid="deliverable-edit-button"
-              onClick={() => {
-                setSavedStatus(null)
-                setMode('edit')
-              }}
-            >
-              编辑
-            </Button>
-          ) : null}
-          {mode === 'edit' ? (
-            <Button
-              htmlType="button"
-              autoInsertSpace={false}
-              data-testid="deliverable-preview-button"
-              onClick={() => setMode('preview')}
-            >
-              预览
-            </Button>
-          ) : null}
+      <div className="ne-deliverable-actions">
+        {latestVersion !== null ? (
           <Button
             htmlType="button"
             autoInsertSpace={false}
-            data-testid="deliverable-rename-button"
-            ref={renameTriggerRef}
-            onClick={() => {
-              setSaveError(null)
-              setRenameOpen(true)
-            }}
+            data-testid="deliverable-download-current"
+            onClick={() => handleDownload(latestVersion)}
           >
-            重命名
+            下载当前版本
           </Button>
-          {mode === 'edit' ? (
+        ) : null}
+        {editable && snapshotVersion === null ? (
+          <>
+            {mode === 'preview' ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                data-testid="deliverable-edit-button"
+                onClick={() => {
+                  setSavedStatus(null)
+                  setActionError(null)
+                  setMode('edit')
+                }}
+              >
+                编辑
+              </Button>
+            ) : null}
+            {mode === 'edit' ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                data-testid="deliverable-preview-button"
+                onClick={() => setMode('preview')}
+              >
+                预览
+              </Button>
+            ) : null}
             <Button
               htmlType="button"
               autoInsertSpace={false}
-              data-testid="deliverable-save-button"
-              aria-label="保存版本"
-              disabled={saveDisabledReason !== null}
-              aria-describedby={saveDisabledReason !== null ? saveReasonId : undefined}
-              loading={saving}
-              onClick={() => void handleSave()}
+              data-testid="deliverable-rename-button"
+              ref={renameTriggerRef}
+              onClick={() => {
+                setSaveError(null)
+                setRenameOpen(true)
+              }}
             >
-              保存版本
+              重命名
             </Button>
-          ) : null}
-        </div>
-      ) : null}
+            {mode === 'edit' ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                data-testid="deliverable-save-button"
+                aria-label="保存版本"
+                disabled={saveDisabledReason !== null}
+                aria-describedby={saveDisabledReason !== null ? saveReasonId : undefined}
+                loading={saving}
+                onClick={() => void handleSave()}
+              >
+                保存版本
+              </Button>
+            ) : null}
+            {canDeleteWholeDeliverable ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                danger
+                data-testid="deliverable-delete-button"
+                ref={deleteDeliverableTriggerRef}
+                onClick={() => {
+                  setActionError(null)
+                  setDeleteDeliverableOpen(true)
+                }}
+              >
+                删除成果
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
 
-      {saveDisabledReason !== null && mode === 'edit' && editable ? (
+      {saveDisabledReason !== null && mode === 'edit' && editable && snapshotVersion === null ? (
         <p
           id={saveReasonId}
           className="ne-deliverable-save-reason"
@@ -400,13 +628,58 @@ export function DeliverableView({
           {saveError}
         </p>
       ) : null}
+      {actionError !== null ? (
+        <p
+          className="ne-workbench__modal-error"
+          role="alert"
+          data-testid="deliverable-action-error"
+        >
+          {actionError}
+        </p>
+      ) : null}
       {savedStatus !== null ? (
         <p className="ne-deliverable-saved" role="status" data-testid="deliverable-saved">
           {savedStatus}
         </p>
       ) : null}
 
-      {mode === 'edit' && editable ? (
+      {snapshotVersion !== null ? (
+        <div className="ne-deliverable-snapshot" data-testid="deliverable-snapshot-preview">
+          <div className="ne-deliverable-snapshot__banner">
+            <span className="ne-tag ne-tag--brand">只读快照预览</span>
+            <span className="ne-deliverable-snapshot__version">
+              v{snapshotVersion.versionNumber}
+            </span>
+            {snapshotVersion.note ? (
+              <span className="ne-deliverable-snapshot__note">{snapshotVersion.note}</span>
+            ) : null}
+            <span className="ne-deliverable-snapshot__saver">
+              {snapshotVersion.savedBy.displayName}
+            </span>
+            <span className="ne-deliverable-snapshot__time">
+              {formatLocalTime(snapshotVersion.createdAt)}
+            </span>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              data-testid="deliverable-snapshot-back"
+              onClick={() => setPreviewVersionId(null)}
+            >
+              返回最新版本
+            </Button>
+          </div>
+          <div className="ne-deliverable-preview">
+            {snapshotVersion.content.kind === 'markdown' ? (
+              <MarkdownPreview markdown={snapshotVersion.content.markdown} />
+            ) : (
+              <VerificationPointsPreview
+                content={snapshotVersion.content}
+                forceCards={forceTableCards}
+              />
+            )}
+          </div>
+        </div>
+      ) : mode === 'edit' && editable ? (
         <div className="ne-deliverable-editor">
           {working.kind === 'markdown' ? (
             <>
@@ -443,6 +716,7 @@ export function DeliverableView({
               id={noteId}
               type="text"
               className="ne-deliverable-note__input"
+              maxLength={DELIVERABLE_VERSION_NOTE_MAX}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -458,19 +732,166 @@ export function DeliverableView({
         </div>
       )}
 
+      <section
+        className="ne-deliverable-versions"
+        aria-label="版本历史"
+        data-testid="deliverable-versions"
+      >
+        <h4 className="ne-deliverable-versions__title">版本历史</h4>
+        {editable && limitReached ? (
+          <p
+            id={limitReasonId}
+            className="ne-deliverable-save-reason"
+            role="note"
+            data-testid="deliverable-limit-reason"
+          >
+            {DELIVERABLE_VERSION_LIMIT_MESSAGE}
+          </p>
+        ) : null}
+        {versionsQuery.isError && versions.length === 0 ? (
+          <p className="ne-workbench__modal-error" role="alert">
+            版本列表加载失败，请刷新后重试。
+          </p>
+        ) : null}
+        {orderedVersions.length === 0 ? (
+          versionsQuery.isLoading ? (
+            <p className="ne-workbench__hint" role="status">
+              正在加载版本…
+            </p>
+          ) : (
+            <p className="ne-workbench__hint">暂无已保存版本</p>
+          )
+        ) : (
+          <ul className="ne-deliverable-versions__list" aria-label="版本列表">
+            {orderedVersions.map((version) => {
+              const isLatest = version.id === detailState.latestVersionId
+              const isPreviewing = snapshotVersion?.id === version.id
+              return (
+                <li
+                  key={version.id}
+                  className={
+                    isPreviewing
+                      ? 'ne-deliverable-version-item ne-deliverable-version-item--active'
+                      : 'ne-deliverable-version-item'
+                  }
+                  data-testid={`deliverable-version-row-${version.versionNumber}`}
+                  data-version-id={version.id}
+                >
+                  <button
+                    type="button"
+                    className={
+                      isPreviewing
+                        ? 'ne-deliverable-version__select ne-deliverable-version__select--active'
+                        : 'ne-deliverable-version__select'
+                    }
+                    data-testid={`deliverable-version-select-${version.versionNumber}`}
+                    aria-current={isPreviewing ? 'true' : undefined}
+                    onClick={() => {
+                      setActionError(null)
+                      setPreviewVersionId(isLatest ? null : version.id)
+                    }}
+                  >
+                    <span className="ne-deliverable-version__number">
+                      v{version.versionNumber}
+                    </span>
+                    {isLatest ? (
+                      <span className="ne-tag" data-testid="deliverable-latest-badge">
+                        最新
+                      </span>
+                    ) : null}
+                    <span className="ne-deliverable-version__note">
+                      {version.note ?? '—'}
+                    </span>
+                    <span className="ne-deliverable-version__saver">
+                      {version.savedBy.displayName}
+                    </span>
+                    <span className="ne-deliverable-version__time">
+                      {formatLocalTime(version.createdAt)}
+                    </span>
+                  </button>
+                  <div className="ne-deliverable-version__actions">
+                    <Button
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      aria-label={`下载 v${version.versionNumber}`}
+                      data-testid={`deliverable-version-download-${version.versionNumber}`}
+                      onClick={() => handleDownload(version)}
+                    >
+                      下载
+                    </Button>
+                    {editable && !isLatest ? (
+                      <>
+                        <Button
+                          htmlType="button"
+                          autoInsertSpace={false}
+                          aria-label={`恢复 v${version.versionNumber}`}
+                          data-testid={`deliverable-version-restore-${version.versionNumber}`}
+                          disabled={limitReached || restoring}
+                          aria-describedby={limitReached ? limitReasonId : undefined}
+                          loading={restoringVersionId === version.id}
+                          onClick={() => void handleRestore(version)}
+                        >
+                          恢复
+                        </Button>
+                        <Button
+                          htmlType="button"
+                          autoInsertSpace={false}
+                          danger
+                          aria-label={`删除 v${version.versionNumber}`}
+                          data-testid={`deliverable-version-delete-${version.versionNumber}`}
+                          onClick={(event) => {
+                            deleteVersionTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
+                            setActionError(null)
+                            setDeleteVersionTarget(version)
+                          }}
+                        >
+                          删除
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
       {editable ? (
-        <RenameDeliverableModal
-          open={renameOpen}
-          deliverableId={deliverableId}
-          currentTitle={detailState.title}
-          expectedRevision={detailState.revision}
-          onCancel={() => setRenameOpen(false)}
-          onRenamed={handleRenamed}
-          onConflict={() => {
-            void detailQuery.refetch()
-          }}
-          onAfterClose={handleRenameAfterClose}
-        />
+        <>
+          <RenameDeliverableModal
+            open={renameOpen}
+            deliverableId={deliverableId}
+            currentTitle={detailState.title}
+            expectedRevision={detailState.revision}
+            onCancel={() => setRenameOpen(false)}
+            onRenamed={handleRenamed}
+            onConflict={() => {
+              void detailQuery.refetch()
+            }}
+            onAfterClose={handleRenameAfterClose}
+          />
+          <DeleteDeliverableVersionModal
+            open={deleteVersionTarget !== null}
+            deliverableId={deliverableId}
+            version={deleteVersionTarget}
+            expectedRevision={detailState.revision}
+            onCancel={() => setDeleteVersionTarget(null)}
+            onDeleted={(deleted) => handleVersionDeleted(deleted.id)}
+            onConflict={refreshAfterAction}
+            onAfterClose={handleDeleteVersionAfterClose}
+          />
+          <DeleteDeliverableModal
+            open={deleteDeliverableOpen}
+            deliverableId={deliverableId}
+            title={detailState.title}
+            expectedRevision={detailState.revision}
+            onCancel={() => setDeleteDeliverableOpen(false)}
+            onDeleted={handleDeliverableDeleted}
+            onConflict={refreshAfterAction}
+            onAfterClose={handleDeleteDeliverableAfterClose}
+          />
+        </>
       ) : null}
     </div>
   )

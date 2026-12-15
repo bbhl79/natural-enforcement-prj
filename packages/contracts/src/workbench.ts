@@ -868,6 +868,9 @@ export const DELIVERABLE_TITLE_MAX = 50
 export const DELIVERABLE_VERSION_NOTE_MAX = 100
 export const DELIVERABLE_VERSION_LIMIT = 50
 
+/** 达到 50 版上限时的统一提示（保存/恢复/Bot 联动/冲突另存共用）。 */
+export const DELIVERABLE_VERSION_LIMIT_MESSAGE = `已达到 ${DELIVERABLE_VERSION_LIMIT} 个版本上限，请先导出或删除旧版本`
+
 /** 成果类型中文徽标（文档 / 表格）。 */
 export const DELIVERABLE_KIND_LABELS: Readonly<Record<DeliverableKind, string>> = {
   markdown: '文档',
@@ -1071,6 +1074,45 @@ export const SaveDeliverableVersionRequestSchema = z
   })
   .strict()
 export type SaveDeliverableVersionRequest = z.infer<typeof SaveDeliverableVersionRequestSchema>
+
+/** 追加式恢复旧版本：仅携带 expectedRevision，版本说明由服务端自动标注「恢复自 vN」。 */
+export const RestoreDeliverableVersionRequestSchema = z
+  .object({ expectedRevision: revision })
+  .strict()
+export type RestoreDeliverableVersionRequest = z.infer<
+  typeof RestoreDeliverableVersionRequestSchema
+>
+
+/** 删除非最新历史版本请求：携带 expectedRevision 做写前复核。 */
+export const DeleteDeliverableVersionRequestSchema = z
+  .object({ expectedRevision: revision })
+  .strict()
+export type DeleteDeliverableVersionRequest = z.infer<
+  typeof DeleteDeliverableVersionRequestSchema
+>
+
+/** 删除手动新建且从未保存过版本的空白成果请求：携带 expectedRevision 做写前复核。 */
+export const DeleteDeliverableRequestSchema = z
+  .object({ expectedRevision: revision })
+  .strict()
+export type DeleteDeliverableRequest = z.infer<typeof DeleteDeliverableRequestSchema>
+
+export const DeliverableVersionDeletedSchema = z
+  .object({
+    id: uuid,
+    deliverableId: uuid,
+    removed: z.literal(true),
+  })
+  .strict()
+export type DeliverableVersionDeleted = z.infer<typeof DeliverableVersionDeletedSchema>
+
+export const DeliverableDeletedSchema = z
+  .object({
+    id: uuid,
+    removed: z.literal(true),
+  })
+  .strict()
+export type DeliverableDeleted = z.infer<typeof DeliverableDeletedSchema>
 
 export const WorkbenchDeliverableParamsSchema = z
   .object({
@@ -1595,6 +1637,62 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     requestBody: SaveDeliverableVersionRequestSchema,
     responses: {
       201: DeliverableVersionSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.deliverableVersion,
+    bearer: true,
+    pathParams: WorkbenchDeliverableVersionParamsSchema,
+    responses: {
+      200: DeliverableVersionSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'delete',
+    path: WORKBENCH_API_ROUTES.deliverableVersion,
+    bearer: true,
+    pathParams: WorkbenchDeliverableVersionParamsSchema,
+    requestBody: DeleteDeliverableVersionRequestSchema,
+    responses: {
+      200: DeliverableVersionDeletedSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.deliverableVersionRestore,
+    bearer: true,
+    pathParams: WorkbenchDeliverableVersionParamsSchema,
+    requestBody: RestoreDeliverableVersionRequestSchema,
+    responses: {
+      200: DeliverableVersionSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'delete',
+    path: WORKBENCH_API_ROUTES.deliverable,
+    bearer: true,
+    pathParams: WorkbenchDeliverableParamsSchema,
+    requestBody: DeleteDeliverableRequestSchema,
+    responses: {
+      200: DeliverableDeletedSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: WorkbenchErrorSchema,

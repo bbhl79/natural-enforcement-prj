@@ -1,19 +1,25 @@
-// 成果与版本演示端点（#206 / SPEC §4、§5、§9）：
+// 成果与版本演示端点（#206、#208 / SPEC §4、§5、§9）：
 // - GET/POST /api/workbench/workspaces/:workspaceId/deliverables（列表 / 新建 0 版空白成果）
-// - GET/PATCH /api/workbench/deliverables/:deliverableId（读取 / 仅改标题元数据不生成版本）
+// - GET/PATCH/DELETE /api/workbench/deliverables/:deliverableId（读取 / 改标题 / 删除手动空白成果）
 // - GET/POST /api/workbench/deliverables/:deliverableId/versions（版本列表 / 保存版本）
+// - GET/DELETE /api/workbench/deliverables/:deliverableId/versions/:versionId（单版本读取 / 删除非最新历史版本）
+// - POST /api/workbench/deliverables/:deliverableId/versions/:versionId/restore（追加式恢复旧版本）
 // 权限与工作区一致：不可见 404；可见但非当前承办人或已结案只读 403（写操作）。
-// 当前正文恒等于最新已保存版本；版本号取 latestVersionNumber + 1（历史最大 + 1，不复用）；
-// baseVersionId 落后返回 409 VERSION_CONFLICT（附最新版本标识/版本号），版本上限 50 返回 409。
+// 当前正文恒等于最新已保存版本；新版本号取历史最大值 + 1（删除后不复用）；
+// baseVersionId 落后返回 409 VERSION_CONFLICT（附最新版本标识/版本号），保留版本数达 50 返回 409 DELIVERABLE_LIMIT_REACHED。
 import {
   CreateDeliverableRequestSchema,
-  DELIVERABLE_VERSION_LIMIT,
+  DeleteDeliverableRequestSchema,
+  DeleteDeliverableVersionRequestSchema,
+  DeliverableDeletedSchema,
   DeliverableDetailSchema,
   DeliverableSchema,
   DeliverableSummaryListSchema,
+  DeliverableVersionDeletedSchema,
   DeliverableVersionListSchema,
   DeliverableVersionSchema,
   RenameDeliverableRequestSchema,
+  RestoreDeliverableVersionRequestSchema,
   SaveDeliverableVersionRequestSchema,
   WORKBENCH_ERROR_CODES,
   type CaseRecord,
@@ -26,7 +32,12 @@ import {
   type DemoActor,
 } from '@ne/contracts'
 import { resolveCaseAccess, resolveClueAccess } from '../access.js'
-import { deliverableContentEquals, deliverableVersionsOf } from '../deliverable-store.js'
+import {
+  deliverableContentEquals,
+  deliverableVersionLimitIssue,
+  deliverableVersionsOf,
+  nextDeliverableVersionNumber,
+} from '../deliverable-store.js'
 import { readRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
 import { readWorkspaceData, writeWorkspaceData, type WorkspaceData } from '../workspace-store.js'
 import {
@@ -413,12 +424,12 @@ async function saveVersionResponse(
     }
   }
 
-  const retainedCount = deliverableVersionsOf(deliverable.id, data.versions).length
-  if (retainedCount >= DELIVERABLE_VERSION_LIMIT) {
+  const limitIssue = deliverableVersionLimitIssue(deliverable.id, data.versions)
+  if (limitIssue !== null) {
     return workbenchError(
       409,
       WORKBENCH_ERROR_CODES.DELIVERABLE_LIMIT_REACHED,
-      '已达到 50 个版本上限，请先导出或删除旧版本',
+      limitIssue,
     )
   }
 
@@ -426,7 +437,7 @@ async function saveVersionResponse(
     id: generateUuid(),
     deliverableId: deliverable.id,
     workspaceId,
-    versionNumber: deliverable.latestVersionNumber + 1,
+    versionNumber: nextDeliverableVersionNumber(deliverable, data.versions),
     note: normalizeOptionalNote(body.note),
     content: body.content,
     savedBy: {
@@ -455,6 +466,278 @@ async function saveVersionResponse(
   )
   writeWorkspaceData(workspaceId, nextData, { storage: ctx.storage, now: ctx.now })
   return jsonResponse(version, 201)
+}
+
+function versionNotFoundResponse(): Response {
+  return workbenchError(
+    404,
+    WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN,
+    '目标版本不存在或已被删除',
+  )
+}
+
+function findVersionOf(
+  found: DeliverableContext,
+  versionId: string,
+): DeliverableVersion | null {
+  return (
+    found.data.versions.find(
+      (version) => version.id === versionId && version.deliverableId === found.deliverable.id,
+    ) ?? null
+  )
+}
+
+function getVersionResponse(
+  ctx: WorkbenchApiContext,
+  deliverableId: string,
+  versionId: string,
+): Response {
+  const records = readRecords(ctx)
+  const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
+  if (!found) return notFoundResponse()
+  const version = findVersionOf(found, versionId)
+  if (!version) return versionNotFoundResponse()
+  return jsonResponse(DeliverableVersionSchema.parse(version), 200)
+}
+
+async function deleteVersionResponse(
+  ctx: WorkbenchApiContext,
+  deliverableId: string,
+  versionId: string,
+): Promise<Response> {
+  const initialRecords = readRecords(ctx)
+  const initialFound = findDeliverableContext(
+    initialRecords,
+    ctx.actor,
+    deliverableId,
+    ctx.storage,
+    ctx.now,
+  )
+  if (!initialFound) return notFoundResponse()
+  if (!initialFound.editable) return forbiddenResponse()
+
+  const raw = await readJsonBody(ctx.input, ctx.init)
+  if (!raw.ok) return invalidJsonResponse()
+  const parsed = DeleteDeliverableVersionRequestSchema.safeParse(raw.value)
+  if (!parsed.success) return zodValidationResponse(parsed.error)
+  const body = parsed.data
+
+  // 写前重读：转派/结案优先于版本状态与 revision 冲突。
+  const records = readRecords(ctx)
+  const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
+  if (!found) return notFoundResponse()
+  if (!found.editable) return forbiddenResponse()
+  const { deliverable, data, workspaceId } = found
+  const target = findVersionOf(found, versionId)
+  if (!target) return versionNotFoundResponse()
+  if (
+    target.id === deliverable.latestVersionId ||
+    target.versionNumber === deliverable.latestVersionNumber
+  ) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '最新版本不可单独删除',
+      { revision: deliverable.revision },
+    )
+  }
+  if (deliverable.revision !== body.expectedRevision) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '记录状态已变更，请刷新后重试',
+      { revision: deliverable.revision },
+    )
+  }
+
+  const updatedDeliverable = DeliverableSchema.parse({
+    ...deliverable,
+    revision: deliverable.revision + 1,
+    updatedAt: ctx.now,
+  })
+  const nextData = withWorkspaceTouched(
+    {
+      ...data,
+      deliverables: data.deliverables.map((item) =>
+        item.id === updatedDeliverable.id ? updatedDeliverable : item,
+      ),
+      versions: data.versions.filter(
+        (version) => !(version.id === target.id && version.deliverableId === deliverable.id),
+      ),
+    },
+    ctx.now,
+  )
+  writeWorkspaceData(workspaceId, nextData, { storage: ctx.storage, now: ctx.now })
+  return jsonResponse(
+    DeliverableVersionDeletedSchema.parse({
+      id: target.id,
+      deliverableId: deliverable.id,
+      removed: true,
+    }),
+    200,
+  )
+}
+
+async function restoreVersionResponse(
+  ctx: WorkbenchApiContext,
+  deliverableId: string,
+  versionId: string,
+): Promise<Response> {
+  const initialRecords = readRecords(ctx)
+  const initialFound = findDeliverableContext(
+    initialRecords,
+    ctx.actor,
+    deliverableId,
+    ctx.storage,
+    ctx.now,
+  )
+  if (!initialFound) return notFoundResponse()
+  if (!initialFound.editable) return forbiddenResponse()
+
+  const raw = await readJsonBody(ctx.input, ctx.init)
+  if (!raw.ok) return invalidJsonResponse()
+  const parsed = RestoreDeliverableVersionRequestSchema.safeParse(raw.value)
+  if (!parsed.success) return zodValidationResponse(parsed.error)
+  const body = parsed.data
+
+  // 写前重读：权限（转派/结案）优先于版本状态、revision 与上限检查。
+  const records = readRecords(ctx)
+  const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
+  if (!found) return notFoundResponse()
+  if (!found.editable) return forbiddenResponse()
+  const { deliverable, data, workspaceId } = found
+  const target = findVersionOf(found, versionId)
+  if (!target) return versionNotFoundResponse()
+  if (
+    target.id === deliverable.latestVersionId ||
+    target.versionNumber === deliverable.latestVersionNumber
+  ) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '已是当前最新版本，无需恢复',
+      { revision: deliverable.revision },
+    )
+  }
+  if (target.content.kind !== deliverable.kind) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '成果数据异常，请刷新后重试',
+      { revision: deliverable.revision },
+    )
+  }
+  if (deliverable.revision !== body.expectedRevision) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '记录状态已变更，请刷新后重试',
+      { revision: deliverable.revision },
+    )
+  }
+  const limitIssue = deliverableVersionLimitIssue(deliverable.id, data.versions)
+  if (limitIssue !== null) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.DELIVERABLE_LIMIT_REACHED,
+      limitIssue,
+    )
+  }
+
+  const version = DeliverableVersionSchema.parse({
+    id: generateUuid(),
+    deliverableId: deliverable.id,
+    workspaceId,
+    versionNumber: nextDeliverableVersionNumber(deliverable, data.versions),
+    note: `恢复自 v${target.versionNumber}`,
+    content: target.content,
+    savedBy: {
+      id: ctx.actor.id,
+      displayName: ctx.actor.displayName,
+      kind: 'user',
+    },
+    createdAt: ctx.now,
+  })
+  const updatedDeliverable = DeliverableSchema.parse({
+    ...deliverable,
+    latestVersionId: version.id,
+    latestVersionNumber: version.versionNumber,
+    revision: deliverable.revision + 1,
+    updatedAt: ctx.now,
+  })
+  const nextData = withWorkspaceTouched(
+    {
+      ...data,
+      deliverables: data.deliverables.map((item) =>
+        item.id === updatedDeliverable.id ? updatedDeliverable : item,
+      ),
+      versions: [...data.versions, version],
+    },
+    ctx.now,
+  )
+  writeWorkspaceData(workspaceId, nextData, { storage: ctx.storage, now: ctx.now })
+  return jsonResponse(DeliverableVersionSchema.parse(version), 200)
+}
+
+async function deleteDeliverableResponse(
+  ctx: WorkbenchApiContext,
+  deliverableId: string,
+): Promise<Response> {
+  const initialRecords = readRecords(ctx)
+  const initialFound = findDeliverableContext(
+    initialRecords,
+    ctx.actor,
+    deliverableId,
+    ctx.storage,
+    ctx.now,
+  )
+  if (!initialFound) return notFoundResponse()
+  if (!initialFound.editable) return forbiddenResponse()
+
+  const raw = await readJsonBody(ctx.input, ctx.init)
+  if (!raw.ok) return invalidJsonResponse()
+  const parsed = DeleteDeliverableRequestSchema.safeParse(raw.value)
+  if (!parsed.success) return zodValidationResponse(parsed.error)
+  const body = parsed.data
+
+  // 写前重读：权限优先；单条损坏/非手动/已有版本的成果不允许整份删除。
+  const records = readRecords(ctx)
+  const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
+  if (!found) return notFoundResponse()
+  if (!found.editable) return forbiddenResponse()
+  const { deliverable, data, workspaceId } = found
+  const retainedCount = deliverableVersionsOf(deliverable.id, data.versions).length
+  if (
+    deliverable.origin !== 'manual' ||
+    deliverable.latestVersionNumber > 0 ||
+    deliverable.latestVersionId !== null ||
+    retainedCount > 0
+  ) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.DELIVERABLE_NOT_EMPTY,
+      '仅可删除手动新建且从未保存过版本的空白成果',
+    )
+  }
+  if (deliverable.revision !== body.expectedRevision) {
+    return workbenchError(
+      409,
+      WORKBENCH_ERROR_CODES.STATE_CONFLICT,
+      '记录状态已变更，请刷新后重试',
+      { revision: deliverable.revision },
+    )
+  }
+
+  const nextData = withWorkspaceTouched(
+    {
+      ...data,
+      deliverables: data.deliverables.filter((item) => item.id !== deliverable.id),
+      versions: data.versions.filter((version) => version.deliverableId !== deliverable.id),
+    },
+    ctx.now,
+  )
+  writeWorkspaceData(workspaceId, nextData, { storage: ctx.storage, now: ctx.now })
+  return jsonResponse(DeliverableDeletedSchema.parse({ id: deliverable.id, removed: true }), 200)
 }
 
 /**
@@ -488,12 +771,28 @@ export async function handleDeliverableApiRequest(
   if (segments.length === 1) {
     if (ctx.method === 'GET') return deliverableDetailResponse(ctx, deliverableId)
     if (ctx.method === 'PATCH') return renameDeliverableResponse(ctx, deliverableId)
+    if (ctx.method === 'DELETE') return deleteDeliverableResponse(ctx, deliverableId)
     return null
   }
 
   if (segments.length === 2 && segments[1] === 'versions') {
     if (ctx.method === 'GET') return listVersionsResponse(ctx, deliverableId)
     if (ctx.method === 'POST') return saveVersionResponse(ctx, deliverableId)
+    return null
+  }
+
+  if (segments.length === 3 && segments[1] === 'versions') {
+    const versionId = decodeSegment(segments[2] ?? '')
+    if (versionId === null) return notFoundResponse()
+    if (ctx.method === 'GET') return getVersionResponse(ctx, deliverableId, versionId)
+    if (ctx.method === 'DELETE') return deleteVersionResponse(ctx, deliverableId, versionId)
+    return null
+  }
+
+  if (segments.length === 4 && segments[1] === 'versions' && segments[3] === 'restore') {
+    const versionId = decodeSegment(segments[2] ?? '')
+    if (versionId === null) return notFoundResponse()
+    if (ctx.method === 'POST') return restoreVersionResponse(ctx, deliverableId, versionId)
     return null
   }
 
