@@ -1,8 +1,9 @@
-// 单份成果的预览 / 编辑 / 草稿 / 保存视图（#206 / SPEC §9）：
-// - 可编辑用户默认预览，点「编辑」进入等宽纯文本编辑；编辑/预览切换保留内存草稿；
-// - 编辑自动暂存草稿（按用户 + 工作区 + 成果）；显式保存版本成功后更新正文、追加 vN 并清空草稿；
+// 单份成果的预览 / 编辑 / 草稿 / 保存视图（#206、#207 / SPEC §9）：
+// - 可编辑用户默认预览，点「编辑」进入编辑：Markdown 为等宽纯文本编辑，表格为固定列字段组编辑；
+// - 编辑/预览切换保留内存草稿；编辑自动暂存草稿（按用户 + 工作区 + 成果）；
+// - 显式保存版本成功后更新正文、追加 vN 并清空草稿；
 // - 只读场景不加载/不删除遗留草稿，仅展示已保存版本，不渲染编辑/保存/重命名入口；
-// - 零改动 / 正文空白 / 版本上限 / 标题或说明非法时「保存版本」置灰并显示可见原因。
+// - 零改动 / 内容空白 / 单元格或行数超限 / 版本上限 / 标题或说明非法时「保存版本」置灰并显示可见原因。
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from 'antd'
 import {
@@ -16,7 +17,6 @@ import {
   type DeliverableDetail,
   type DeliverableDraft,
   type DeliverableSummary,
-  type DeliverableTableContent,
 } from '@ne/contracts'
 import {
   useGetWorkbenchDeliverableQuery,
@@ -32,6 +32,10 @@ import {
 import { deliverableContentEquals, savedDeliverableContent } from '../deliverable-store.js'
 import { RenameDeliverableModal } from './DeliverableDialogs.js'
 import { MarkdownPreview } from './MarkdownPreview.js'
+import {
+  VerificationPointsEditor,
+  VerificationPointsPreview,
+} from './VerificationPointsTable.js'
 
 export interface DeliverableViewProps {
   readonly workspaceId: string
@@ -39,6 +43,8 @@ export interface DeliverableViewProps {
   readonly deliverableId: string
   readonly editable: boolean
   readonly initialEdit: boolean
+  /** 右栏内嵌态/抽屉始终使用逐行卡片或字段组展示核查要点表。 */
+  readonly forceTableCards?: boolean
   readonly onDraftPresenceChange: (deliverableId: string, hasDraft: boolean) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
 }
@@ -59,42 +65,13 @@ function summaryFromDetail(detail: DeliverableDetail): DeliverableSummary {
   }
 }
 
-function TableContentPreview({ content }: { readonly content: DeliverableTableContent }) {
-  if (content.rows.length === 0) {
-    return <p className="ne-workbench__placeholder">暂无核查要点</p>
-  }
-  return (
-    <ol className="ne-deliverable-table-cards">
-      {content.rows.map((row, index) => (
-        <li key={row.id} className="ne-deliverable-table-card">
-          <div className="ne-deliverable-table-card__row">
-            <span className="ne-deliverable-table-card__label">序号</span>
-            <span data-label="序号">{index + 1}</span>
-          </div>
-          <div className="ne-deliverable-table-card__row">
-            <span className="ne-deliverable-table-card__label">核查事项</span>
-            <span data-label="核查事项">{row.item}</span>
-          </div>
-          <div className="ne-deliverable-table-card__row">
-            <span className="ne-deliverable-table-card__label">核查情况</span>
-            <span data-label="核查情况">{row.finding}</span>
-          </div>
-          <div className="ne-deliverable-table-card__row">
-            <span className="ne-deliverable-table-card__label">备注</span>
-            <span data-label="备注">{row.remark}</span>
-          </div>
-        </li>
-      ))}
-    </ol>
-  )
-}
-
 export function DeliverableView({
   workspaceId,
   userId,
   deliverableId,
   editable,
   initialEdit,
+  forceTableCards = false,
   onDraftPresenceChange,
   onSummaryUpdated,
 }: DeliverableViewProps) {
@@ -330,7 +307,6 @@ export function DeliverableView({
 
   const versionLabel =
     detailState.latestVersionNumber > 0 ? `v${detailState.latestVersionNumber}` : '0 版'
-  const editableMarkdown = editable && detailState.kind === 'markdown'
   const markdownValue =
     working.kind === 'markdown' ? working.markdown : ''
 
@@ -356,7 +332,7 @@ export function DeliverableView({
 
       {editable ? (
         <div className="ne-deliverable-actions">
-          {mode === 'preview' && editableMarkdown ? (
+          {mode === 'preview' ? (
             <Button
               htmlType="button"
               autoInsertSpace={false}
@@ -369,7 +345,7 @@ export function DeliverableView({
               编辑
             </Button>
           ) : null}
-          {mode === 'edit' && editableMarkdown ? (
+          {mode === 'edit' ? (
             <Button
               htmlType="button"
               autoInsertSpace={false}
@@ -391,7 +367,7 @@ export function DeliverableView({
           >
             重命名
           </Button>
-          {mode === 'edit' && editableMarkdown ? (
+          {mode === 'edit' ? (
             <Button
               htmlType="button"
               autoInsertSpace={false}
@@ -408,7 +384,7 @@ export function DeliverableView({
         </div>
       ) : null}
 
-      {saveDisabledReason !== null && mode === 'edit' && editableMarkdown ? (
+      {saveDisabledReason !== null && mode === 'edit' && editable ? (
         <p
           id={saveReasonId}
           className="ne-deliverable-save-reason"
@@ -430,20 +406,35 @@ export function DeliverableView({
         </p>
       ) : null}
 
-      {mode === 'edit' && editableMarkdown ? (
+      {mode === 'edit' && editable ? (
         <div className="ne-deliverable-editor">
-          <label className="ne-deliverable-editor__label" htmlFor={editorId}>
-            Markdown 正文
-          </label>
-          <textarea
-            id={editorId}
-            className="ne-deliverable-editor__textarea"
-            value={markdownValue}
-            spellCheck={false}
-            onChange={(event) =>
-              handleContentChange({ kind: 'markdown', markdown: event.target.value })
-            }
-          />
+          {working.kind === 'markdown' ? (
+            <>
+              <label className="ne-deliverable-editor__label" htmlFor={editorId}>
+                Markdown 正文
+              </label>
+              <textarea
+                id={editorId}
+                className="ne-deliverable-editor__textarea"
+                value={markdownValue}
+                spellCheck={false}
+                onChange={(event) =>
+                  handleContentChange({ kind: 'markdown', markdown: event.target.value })
+                }
+              />
+            </>
+          ) : (
+            <VerificationPointsEditor
+              rows={working.rows}
+              onChange={(rows) =>
+                handleContentChange({
+                  kind: 'table',
+                  template: 'verification_points',
+                  rows,
+                })
+              }
+            />
+          )}
           <div className="ne-deliverable-note">
             <label className="ne-deliverable-note__label" htmlFor={noteId}>
               版本说明（可选，最多 {DELIVERABLE_VERSION_NOTE_MAX} 字）
@@ -462,7 +453,7 @@ export function DeliverableView({
           {working.kind === 'markdown' ? (
             <MarkdownPreview markdown={working.markdown} />
           ) : (
-            <TableContentPreview content={working} />
+            <VerificationPointsPreview content={working} forceCards={forceTableCards} />
           )}
         </div>
       )}

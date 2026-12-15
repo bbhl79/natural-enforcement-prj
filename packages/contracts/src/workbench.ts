@@ -748,12 +748,28 @@ const deliverableTitleInputSchema = z.string().refine(
   { message: `成果标题去首尾空白后需为 1–${DELIVERABLE_TITLE_MAX} 字` },
 )
 
-/** 保存前的内容非空校验（Markdown 去空白后非空；表格 ≥1 行且至少 1 个非序号单元格非空）。 */
+/**
+ * 保存前的内容校验：
+ * - Markdown 去空白后非空；
+ * - 表格 ≥1 行且至少 1 个非序号单元格去空白后非空，单元格 ≤500 字、单表 ≤100 行。
+ */
 export function validateDeliverableContent(content: DeliverableContent): string | null {
   if (content.kind === 'markdown') {
     return content.markdown.trim().length > 0 ? null : 'Markdown 正文不能为空'
   }
   if (content.rows.length === 0) return '核查要点表至少需要 1 行'
+  if (content.rows.length > DELIVERABLE_TABLE_ROW_MAX) {
+    return `核查要点表最多 ${DELIVERABLE_TABLE_ROW_MAX} 行`
+  }
+  const hasOversizedCell = content.rows.some(
+    (row) =>
+      row.item.length > DELIVERABLE_TABLE_CELL_MAX ||
+      row.finding.length > DELIVERABLE_TABLE_CELL_MAX ||
+      row.remark.length > DELIVERABLE_TABLE_CELL_MAX,
+  )
+  if (hasOversizedCell) {
+    return `核查要点表单元格不能超过 ${DELIVERABLE_TABLE_CELL_MAX} 字`
+  }
   const hasCell = content.rows.some(
     (row) =>
       row.item.trim().length > 0 || row.finding.trim().length > 0 || row.remark.trim().length > 0,
