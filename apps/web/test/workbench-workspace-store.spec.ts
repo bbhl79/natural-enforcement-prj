@@ -87,7 +87,12 @@ describe('工作区种子骨架（C/D/E/F2）', () => {
         expect(ConversationSchema.parse(conversation)).toEqual(conversation)
         expect(conversation.workspaceId).toBe(workspaceId)
       }
-      expect(data.messages).toEqual([])
+      if (workspaceId === WORKBENCH_WORKSPACE_IDS.d) {
+        // #204：情境 D 预置长历史对话与 stopped/failed 辅助对话消息
+        expect(data.messages.length).toBeGreaterThanOrEqual(60)
+      } else {
+        expect(data.messages).toEqual([])
+      }
       for (const deliverable of data.deliverables) {
         expect(DeliverableSchema.parse(deliverable)).toEqual(deliverable)
         expect(deliverable.workspaceId).toBe(workspaceId)

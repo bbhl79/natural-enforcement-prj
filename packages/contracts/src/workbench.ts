@@ -652,6 +652,206 @@ export const ConversationSummarySchema = z
   .strict()
 export type ConversationSummary = z.infer<typeof ConversationSummarySchema>
 
+// ---------- 对话消息收发 / 分页 / 停止 / 重试请求响应与路径契约（#204） ----------
+
+export const CONVERSATION_MESSAGE_CONTENT_MAX = 2000
+
+/** 发送消息请求：只接收非空 content（1–2000 字，非纯空白），不携带 actor/role。 */
+export const SendConversationMessageRequestSchema = z
+  .object({
+    content: nonBlankBoundedText(CONVERSATION_MESSAGE_CONTENT_MAX),
+  })
+  .strict()
+export type SendConversationMessageRequest = z.infer<typeof SendConversationMessageRequestSchema>
+
+/** 发送消息响应：即时落盘的用户消息 + 创建中的 streaming 助手占位消息。 */
+export const SendConversationMessageResponseSchema = z
+  .object({
+    userMessage: ConversationMessageSchema,
+    assistantMessage: ConversationMessageSchema,
+  })
+  .strict()
+export type SendConversationMessageResponse = z.infer<typeof SendConversationMessageResponseSchema>
+
+/** 工作区 + Bot 路径参数（对话消息端点）。 */
+export const WorkbenchWorkspaceBotParamsSchema = z
+  .object({
+    workspaceId: z.string().min(1),
+    botId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchWorkspaceBotParams = z.infer<typeof WorkbenchWorkspaceBotParamsSchema>
+
+/** 消息路径参数（停止 / 重试端点）。 */
+export const WorkbenchMessageParamsSchema = z
+  .object({
+    messageId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchMessageParams = z.infer<typeof WorkbenchMessageParamsSchema>
+
+/** 停止 / 重试成功均返回原位置的更新后助手消息。 */
+export const StopConversationMessageResponseSchema = ConversationMessageSchema
+export type StopConversationMessageResponse = z.infer<typeof StopConversationMessageResponseSchema>
+export const RetryConversationMessageResponseSchema = ConversationMessageSchema
+export type RetryConversationMessageResponse = z.infer<typeof RetryConversationMessageResponseSchema>
+
+// ---------- 确定性演示对话脚本 / 触发词 / 异常开关（#204 / SPEC §4、§8、WB-CONTRACT-04） ----------
+//
+// 首版不接真实模型：脚本按关键字或轮次确定性选择、按固定切片输出；
+// 异常（失败/自动停止）只由导出触发词或异常开关确定性触发，不使用随机失败。
+
+export const WORKBENCH_CONVERSATION_TRIGGERS = {
+  /** 用户消息包含该触发词时，助手回复输出首个切片后确定性失败 */
+  fail: '模拟生成失败',
+  /** 用户消息包含该触发词时，助手回复输出首个切片后确定性停止 */
+  autoStop: '模拟中途停止',
+} as const
+export type WorkbenchConversationTrigger = keyof typeof WORKBENCH_CONVERSATION_TRIGGERS
+
+export const WORKBENCH_CONVERSATION_EXCEPTION_SWITCHES = {
+  /** 一次性开关：使下一条助手回复确定性失败（测试/演示注入用，不新增产品调试面板） */
+  FAIL_NEXT_REPLY: 'fail_next_reply',
+} as const
+export type WorkbenchConversationExceptionSwitch =
+  (typeof WORKBENCH_CONVERSATION_EXCEPTION_SWITCHES)[keyof typeof WORKBENCH_CONVERSATION_EXCEPTION_SWITCHES]
+
+/** 流式切片定时器与节流存储写入/订阅通知间隔（毫秒；测试用假定时器按此确定性推进）。 */
+export const WORKBENCH_CONVERSATION_WRITE_INTERVAL_MS = 120
+
+/** 确定性失败 / 触发停止在输出第 N 个切片后发生（保留已输出部分内容）。 */
+export const WORKBENCH_CONVERSATION_FAILURE_AFTER_CHUNKS = 1
+export const WORKBENCH_CONVERSATION_AUTOSTOP_AFTER_CHUNKS = 1
+
+export interface ConversationScript {
+  readonly id: string
+  readonly keywords: readonly string[]
+  readonly chunks: readonly string[]
+}
+export type ConversationScriptCatalog = Readonly<
+  Record<BotId, readonly ConversationScript[]>
+>
+
+export const WORKBENCH_CONVERSATION_SCRIPTS: ConversationScriptCatalog = {
+  'clue-verification': [
+    {
+      id: 'verification-points',
+      keywords: ['核查哪些要点', '重点核查', '核查要点'],
+      chunks: [
+        '建议重点核查以下要点：\n',
+        '1. 用地审批手续与权属来源是否齐全；\n',
+        '2. 现场实际情况与卫片图斑、历史影像是否一致；\n',
+        '3. 是否涉及其他违法行为或历史遗留问题。',
+      ],
+    },
+    {
+      id: 'verification-evidence',
+      keywords: ['哪些证据', '现有材料', '材料还缺', '补充证据'],
+      chunks: [
+        '对照现有材料，建议补充：\n',
+        '1. 现场照片与坐标定位记录；\n',
+        '2. 用地审批、供地合同或权属证明文件；\n',
+        '3. 询问笔录及当事人陈述材料。',
+      ],
+    },
+    {
+      id: 'verification-authenticity',
+      keywords: ['是否属实', '如何判断', '判断线索'],
+      chunks: [
+        '判断线索是否属实可围绕三方面：\n',
+        '1. 图斑范围与现场占地范围是否吻合；\n',
+        '2. 是否存在合法审批手续或豁免情形；\n',
+        '3. 证据之间能否相互印证，形成完整链条。',
+      ],
+    },
+  ],
+  'document-drafting': [
+    {
+      id: 'drafting-verification-report',
+      keywords: ['核查情况报告', '起草', '核查报告'],
+      chunks: [
+        '核查情况报告草稿可按以下结构起草：\n',
+        '一、线索来源与基本情况；\n',
+        '二、核查经过与现场情况；\n',
+        '三、核查结论与处理建议。\n',
+        '（本内容为演示草稿，请承办人核对修改后使用。）',
+      ],
+    },
+    {
+      id: 'drafting-filing-form',
+      keywords: ['立案呈批表', '呈批表'],
+      chunks: [
+        '《立案（不予立案）呈批表》草稿应写清：\n',
+        '1. 案件线索来源与违法事实摘要；\n',
+        '2. 立案或不予立案的理由与依据；\n',
+        '3. 承办人意见与呈报审批意见。\n',
+        '转案不等于正式立案，审批流程不在演示范围内。',
+      ],
+    },
+    {
+      id: 'drafting-conclusion',
+      keywords: ['现场核查结论', '归纳', '核查结论'],
+      chunks: [
+        '归纳现场核查结论时建议：\n',
+        '1. 先陈述核实后的客观事实；\n',
+        '2. 再对应法律依据说明是否构成违法；\n',
+        '3. 最后给出明确的处理建议与理由。',
+      ],
+    },
+  ],
+  'regulation-search': [
+    {
+      id: 'regulation-farmland',
+      keywords: ['占用耕地', '耕地', '处罚依据'],
+      chunks: [
+        '违法占用耕地可参考《土地管理法》及实施条例：\n',
+        '1. 未经批准非法占用土地的，责令退还并限期拆除或没收；\n',
+        '2. 破坏耕地种植条件的，可处以罚款；\n',
+        '3. 涉嫌犯罪的，依法移送追究刑事责任。',
+      ],
+    },
+    {
+      id: 'regulation-sand',
+      keywords: ['非法采砂', '采砂'],
+      chunks: [
+        '非法采砂涉及的主要法律法规包括：\n',
+        '1. 《矿产资源法》关于无证开采的规定；\n',
+        '2. 《河道管理条例》关于河道采砂许可的规定；\n',
+        '3. 情节严重时适用《刑法》非法采矿罪条款。',
+      ],
+    },
+    {
+      id: 'regulation-temporary-land',
+      keywords: ['临时用地', '审批'],
+      chunks: [
+        '临时用地审批需注意：\n',
+        '1. 使用期限一般不超过二年；\n',
+        '2. 不得修建永久性建筑物；\n',
+        '3. 期限届满后应在一个月内完成土地复垦并交还。',
+      ],
+    },
+  ],
+}
+
+/**
+ * 确定性选择脚本：用户消息命中任一关键字即取第一条匹配脚本；
+ * 否则按该对话此前用户消息轮次（0 起）取模轮换。
+ */
+export function resolveWorkbenchConversationScript(
+  botId: BotId,
+  userContent: string,
+  priorUserMessageCount: number,
+): ConversationScript {
+  const scripts = WORKBENCH_CONVERSATION_SCRIPTS[botId]
+  const matched = scripts.find((script) =>
+    script.keywords.some((keyword) => userContent.includes(keyword)),
+  )
+  if (matched) return matched
+  const count = scripts.length
+  const index = ((priorUserMessageCount % count) + count) % count
+  return scripts[index] ?? scripts[0]!
+}
+
 // ---------- 成果与版本实体（#203 先行契约；#206 实施成果） ----------
 
 export const DELIVERABLE_KINDS = ['markdown', 'table'] as const
@@ -1090,6 +1290,13 @@ export function CursorPageSchema<T extends z.ZodType>(itemSchema: T) {
     .strict()
 }
 
+/** 对话消息游标分页（#204）：query 与响应复用统一游标分页约定。 */
+export const ConversationMessagesQuerySchema = CursorPageQuerySchema
+export type ConversationMessagesQuery = z.infer<typeof ConversationMessagesQuerySchema>
+
+export const ConversationMessagePageSchema = CursorPageSchema(ConversationMessageSchema)
+export type ConversationMessagePage = CursorPage<ConversationMessage>
+
 export interface WorkbenchRecordsQueryParams {
   view?: WorkbenchView
   quick?: WorkbenchQuickFilter
@@ -1246,6 +1453,60 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       200: WorkspaceDetailSchema,
       401: HttpErrorSchema,
       404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.workspaceMessages,
+    bearer: true,
+    pathParams: WorkbenchWorkspaceBotParamsSchema,
+    query: ConversationMessagesQuerySchema,
+    responses: {
+      200: ConversationMessagePageSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.workspaceMessages,
+    bearer: true,
+    pathParams: WorkbenchWorkspaceBotParamsSchema,
+    requestBody: SendConversationMessageRequestSchema,
+    responses: {
+      201: SendConversationMessageResponseSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.messageStop,
+    bearer: true,
+    pathParams: WorkbenchMessageParamsSchema,
+    responses: {
+      200: StopConversationMessageResponseSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.messageRetry,
+    bearer: true,
+    pathParams: WorkbenchMessageParamsSchema,
+    responses: {
+      200: RetryConversationMessageResponseSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
     },
   },
   {

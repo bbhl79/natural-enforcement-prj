@@ -14,6 +14,7 @@ import {
   type ClueRecord,
   type DemoActor,
   type SupervisionRecord,
+  type WorkbenchConversationExceptionSwitch,
   type WorkbenchQuickFilter,
   type WorkbenchRecordSummary,
   type WorkbenchStatusFilter,
@@ -22,9 +23,14 @@ import {
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { handleClueApiRequest } from './api/clues.js'
+import { handleConversationApiRequest } from './api/conversations.js'
 import { handleDeliverableApiRequest } from './api/deliverables.js'
 import { handleWorkspaceApiRequest } from './api/workspaces.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
+import {
+  createConversationRuntime,
+  type ConversationRuntime,
+} from './conversation-runtime.js'
 import { readRecordsStore, type WorkbenchRecordsData } from './records-store.js'
 import { createWorkbenchSessionGuard } from './session-guard.js'
 import {
@@ -44,6 +50,8 @@ export interface WorkbenchDemoFetchOptions {
   getAccessToken?: () => string | null
   /** 会话守卫的静默刷新实现覆盖（缺省 browser-refresh refreshAccess） */
   refreshAccess?: (fetchImpl: typeof fetch) => Promise<RefreshOutcome>
+  /** 对话无头运行时的一次性异常开关（确定性失败注入；不新增产品调试面板） */
+  conversationExceptionSwitches?: readonly WorkbenchConversationExceptionSwitch[]
 }
 
 const WORKBENCH_PATH_PREFIX = '/api/workbench'
@@ -334,7 +342,11 @@ export function createWorkbenchDemoFetch(options: WorkbenchDemoFetchOptions = {}
       return globalThis.fetch(input, init)
     })
 
-  const demoFetch = createWorkbenchDemoHandler(options, realFetch)
+  const runtime = createConversationRuntime({
+    now: options.now,
+    conversationExceptionSwitches: options.conversationExceptionSwitches,
+  })
+  const demoFetch = createWorkbenchDemoHandler(options, realFetch, runtime)
   return createWorkbenchSessionGuard({
     demoFetch,
     realFetch,
@@ -346,6 +358,7 @@ export function createWorkbenchDemoFetch(options: WorkbenchDemoFetchOptions = {}
 function createWorkbenchDemoHandler(
   options: WorkbenchDemoFetchOptions,
   realFetch: typeof fetch,
+  runtime: ConversationRuntime,
 ): typeof fetch {
   return async function workbenchDemoFetch(
     input: RequestInfo | URL,
@@ -389,6 +402,9 @@ function createWorkbenchDemoHandler(
       )
     }
 
+    // 刷新中断收口：新页面内无头运行时首次请求时把遗留 streaming 助手消息转为 stopped。
+    runtime.reconcileStreamingMessages(local)
+
     if (method === 'GET' && url.pathname === '/api/workbench/actor') {
       return jsonResponse(DemoActorSchema.parse(actor), 200)
     }
@@ -407,6 +423,9 @@ function createWorkbenchDemoHandler(
       input,
       init,
     }
+    const conversationResponse = await handleConversationApiRequest(apiContext, runtime)
+    if (conversationResponse !== null) return conversationResponse
+
     const workspaceResponse = await handleWorkspaceApiRequest(apiContext)
     if (workspaceResponse !== null) return workspaceResponse
 

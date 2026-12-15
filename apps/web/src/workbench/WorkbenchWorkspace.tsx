@@ -14,6 +14,7 @@ import {
   type BotId,
   type CaseStatus,
   type ClueStatus,
+  type ConversationGenerationStatus,
   type Deliverable,
   type DeliverablePanelState,
   type DeliverableSummary,
@@ -119,6 +120,14 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           accessMode: detail.accessMode,
         })
   }, [actor, detail, workspaceId])
+
+  const botStatuses = useMemo(() => {
+    const statuses: Partial<Record<BotId, ConversationGenerationStatus>> = {}
+    for (const conversation of detail?.conversations ?? []) {
+      statuses[conversation.botId] = conversation.generationStatus
+    }
+    return statuses
+  }, [detail])
 
   const effectiveNoAccess = Boolean(
     noAccess ||
@@ -458,6 +467,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           currentWorkspaceId={detail ? workspaceId : null}
           workspaces={railWorkspaces}
           unreadTotal={0}
+          botStatuses={botStatuses}
           onSelectBot={handleSelectBot}
           onSelectWorkspace={handleSelectWorkspace}
         />
@@ -516,6 +526,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           </header>
           {detail ? (
             <WorkspaceConversationPanel
+              workspaceId={workspaceId}
               bot={activeBot}
               readonlyText={readonlyText}
               onOpenDeliverableReady={handleOpenDeliverableReady}
