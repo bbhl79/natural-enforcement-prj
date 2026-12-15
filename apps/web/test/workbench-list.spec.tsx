@@ -118,7 +118,13 @@ function setup(options: SetupOptions = {}) {
 }
 
 function findRow(recordNo: string) {
-  return screen.findByTestId(`workbench-row-${recordNo}`, undefined, { timeout: 5000 })
+  return screen.findByTestId(`workbench-row-${recordNo}`, undefined, {
+    timeout: SLOW_QEMU_TIMEOUT_MS,
+  })
+}
+
+function findText(text: string) {
+  return screen.findByText(text, undefined, { timeout: SLOW_QEMU_TIMEOUT_MS })
 }
 
 function cell(row: HTMLElement, label: string): HTMLElement {
@@ -287,7 +293,7 @@ describe('办案人员可见范围与角色空态', () => {
   it('主管列表为空时显示引导空态与模拟接收线索入口', async () => {
     const onSimulateReceive = vi.fn()
     setup({ emptyRecords: true, props: { onSimulateReceive } })
-    await screen.findByText('暂无线索，可点击右上角『模拟接收线索』开始演示')
+    await findText('暂无线索，可点击右上角『模拟接收线索』开始演示')
     expect(screen.getByTestId('workbench-list-empty')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '模拟接收线索' }))
     expect(onSimulateReceive).toHaveBeenCalledTimes(1)
@@ -295,7 +301,7 @@ describe('办案人员可见范围与角色空态', () => {
 
   it('办案人员列表为空时显示暂无分配空态，且不出现模拟接收线索入口', async () => {
     setup({ emptyRecords: true, actorId: WORKBENCH_ACTOR_IDS.handler1 })
-    await screen.findByText('暂无分配给您的线索或案件')
+    await findText('暂无分配给您的线索或案件')
     expect(screen.queryByRole('button', { name: '模拟接收线索' })).toBeNull()
   })
 
@@ -308,7 +314,7 @@ describe('办案人员可见范围与角色空态', () => {
         onClearFilters,
       },
     })
-    await screen.findByText('未找到符合条件的记录')
+    await findText('未找到符合条件的记录')
     expect(screen.getByTestId('workbench-toolbar')).toHaveTextContent('筛选占位')
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
     expect(onClearFilters).toHaveBeenCalledTimes(1)
@@ -372,7 +378,7 @@ describe('加载与失败重试状态', () => {
       },
     })
 
-    await screen.findByText('列表加载失败')
+    await findText('列表加载失败')
     expect(screen.getByTestId('workbench-list-error')).toBeInTheDocument()
     expect(screen.getByTestId('workbench-toolbar')).toHaveTextContent('筛选占位')
     expect(screen.queryByTestId('workbench-row-XS-2026-0001')).toBeNull()
@@ -404,7 +410,7 @@ describe('加载与失败重试状态', () => {
         return base(input, init)
       },
     })
-    await screen.findByText('列表加载失败')
+    await findText('列表加载失败')
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await findRow('XS-2026-0001')
     expect(screen.queryByText('列表加载失败')).toBeNull()
