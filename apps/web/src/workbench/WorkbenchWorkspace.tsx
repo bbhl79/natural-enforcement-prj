@@ -11,6 +11,7 @@ import {
   workbenchCluePath,
   workbenchStatusLabel,
   workbenchWorkspaceBotPath,
+  workbenchWorkspacePath,
   type BotId,
   type CaseStatus,
   type ClueStatus,
@@ -25,7 +26,9 @@ import {
   useGetWorkbenchRecordsQuery,
   useGetWorkbenchSupervisionsQuery,
   useGetWorkbenchWorkspaceQuery,
+  useLazyGetWorkbenchCaseQuery,
 } from '../api.js'
+import { failureOfError, failureText } from '../session/failure.js'
 import { PageHeader } from '../ui/PageHeader.js'
 import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
@@ -60,9 +63,11 @@ import {
 import {
   AssignClueModal,
   CloseClueModal,
+  ConvertToCaseModal,
   SupervisionModal,
   type AssignClueModalTarget,
   type CloseClueModalTarget,
+  type ConvertClueToCaseModalTarget,
   type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
 import { SupervisionHistoryList } from './SupervisionHistory.js'
@@ -99,12 +104,14 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const deliverablesPanelId = useId()
   const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const moreButtonRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const convertTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const hydratedPanelKeyRef = useRef<string | null>(null)
   const actorQuery = useGetWorkbenchActorQuery()
   const workspaceQuery = useGetWorkbenchWorkspaceQuery(workspaceId, {
     refetchOnMountOrArgChange: true,
   })
+  const [getWorkbenchCase] = useLazyGetWorkbenchCaseQuery()
   const recordsQuery = useGetWorkbenchRecordsQuery(
     { view: 'all', pageSize: 50 },
     { refetchOnMountOrArgChange: true },
@@ -118,11 +125,13 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const [deletedDeliverableIds, setDeletedDeliverableIds] = useState<readonly string[]>([])
   const [reassignOpen, setReassignOpen] = useState(false)
   const [superviseOpen, setSuperviseOpen] = useState(false)
+  const [convertOpen, setConvertOpen] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
   const [workspaceFeedback, setWorkspaceFeedback] = useState<{
     tone: 'success' | 'error'
     text: string
   } | null>(null)
+  const carryFeedbackRef = useRef<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [botLinkage, setBotLinkage] = useState<BotDeliverableLinkageEvent | null>(null)
 
   // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
@@ -175,6 +184,20 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const showWorkspaceSupervise = Boolean(
     accessDecision?.actions.supervise.visible && accessDecision.actions.supervise.enabled,
   )
+  const workspaceConvertTarget: ConvertClueToCaseModalTarget | null =
+    detail && detail.record.recordType === 'clue' && detail.record.status === 'verifying'
+      ? {
+          id: detail.record.id,
+          clueNo: detail.record.recordNo,
+          title: detail.record.title,
+          revision: detail.record.revision,
+        }
+      : null
+  const showWorkspaceConvert = Boolean(
+    accessDecision?.actions.convertToCase.visible &&
+      accessDecision.actions.convertToCase.enabled &&
+      workspaceConvertTarget !== null,
+  )
   const showWorkspaceCloseClue = Boolean(
     accessDecision?.actions.closeClue.visible &&
       accessDecision.actions.closeClue.enabled &&
@@ -192,8 +215,11 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   useEffect(() => {
     setReassignOpen(false)
     setSuperviseOpen(false)
+    setConvertOpen(false)
     setCloseOpen(false)
-    setWorkspaceFeedback(null)
+    const carried = carryFeedbackRef.current
+    carryFeedbackRef.current = null
+    setWorkspaceFeedback(carried)
   }, [workspaceId, actorIdValue])
 
   // 左栏状态：当前工作区各 Bot 草稿标识（只读不读取/不展示遗留草稿）。
@@ -488,6 +514,36 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     )
   }
 
+  const returnConvertFocus = (): void => {
+    const trigger = convertTriggerRef.current
+    if (trigger && trigger.isConnected) {
+      trigger.focus()
+      return
+    }
+    const more = moreButtonRef.current
+    if (more && more.isConnected) {
+      more.focus()
+      return
+    }
+    headingRef.current?.focus()
+  }
+
+  // 确认转案：存在未保存成果草稿时先走 #209 三选一离开确认（保留/放弃/取消，Esc 取消）。
+  const handleOpenConvert = (event?: MouseEvent<HTMLElement>): void => {
+    const target = event?.currentTarget ?? convertTriggerRef.current
+    if (target !== null && target !== undefined) {
+      convertTriggerRef.current = target as HTMLButtonElement | HTMLAnchorElement
+    }
+    const trigger = target ?? null
+    setWorkspaceFeedback(null)
+    draftsGuard.requestLeave(
+      () => {
+        setConvertOpen(true)
+      },
+      { returnFocusTo: trigger },
+    )
+  }
+
   const handleSelectBot = (nextBotId: BotId) => {
     if (!actor) return
     if (nextBotId === effectiveBotId) return
@@ -750,6 +806,37 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     void supervisionsQuery.refetch()
   }
 
+  const handleConvertSuccess = (): void => {
+    setConvertOpen(false)
+    setWorkspaceFeedback({ tone: 'success', text: '已转案' })
+    void workspaceQuery.refetch()
+    void recordsQuery.refetch()
+    void supervisionsQuery.refetch()
+  }
+
+  const handleConvertConflict = async (caseId: string | null): Promise<void> => {
+    setConvertOpen(false)
+    if (caseId === null) {
+      setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+      refreshWorkspaceAfterConflict()
+      return
+    }
+    // 记录已被转案：经案件端点解析 workspaceId 再切换至案件工作区视图。
+    setWorkspaceFeedback({ tone: 'success', text: '已转案' })
+    try {
+      const caseDetail = await getWorkbenchCase(caseId).unwrap()
+      void workspaceQuery.refetch()
+      void recordsQuery.refetch()
+      void supervisionsQuery.refetch()
+      if (caseDetail.workspaceId !== workspaceId) {
+        carryFeedbackRef.current = { tone: 'success', text: '已转案' }
+      }
+      navigatePush(workbenchWorkspacePath(caseDetail.workspaceId))
+    } catch (caught) {
+      setWorkspaceFeedback({ tone: 'error', text: failureText(failureOfError(caught)) })
+    }
+  }
+
   const workspaceFeedbackNode = workspaceFeedback ? (
     <div
       className={
@@ -816,6 +903,18 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
               ) : null}
             </div>
             <div className="ne-workbench__ws-actions">
+              {showWorkspaceConvert ? (
+                <Button
+                  ref={convertTriggerRef}
+                  type="primary"
+                  data-testid="workbench-convert-to-case"
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  onClick={(event) => handleOpenConvert(event)}
+                >
+                  确认转案
+                </Button>
+              ) : null}
               <Button
                 data-testid="back-to-workbench"
                 htmlType="button"
@@ -905,6 +1004,19 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           />
         ) : null}
       </div>
+      <ConvertToCaseModal
+        open={convertOpen && workspaceConvertTarget !== null}
+        clue={workspaceConvertTarget}
+        onCancel={() => {
+          setConvertOpen(false)
+          returnConvertFocus()
+        }}
+        onAfterClose={returnConvertFocus}
+        onSuccess={handleConvertSuccess}
+        onConflict={(caseId) => {
+          void handleConvertConflict(caseId)
+        }}
+      />
       <AssignClueModal
         open={reassignOpen && workspaceReassignTarget !== null}
         clue={workspaceReassignTarget}
