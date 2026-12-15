@@ -97,7 +97,7 @@ export function deriveConversationGenerationStatus(
   }
 }
 
-function summarizeConversations(
+export function summarizeConversations(
   workspaceId: string,
   conversations: readonly Conversation[],
   messages: readonly ConversationMessage[],

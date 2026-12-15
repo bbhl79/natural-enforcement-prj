@@ -76,6 +76,140 @@ export const WORKBENCH_CONVERSATION_IDS = {
   },
 } as const
 
+/** 情境 D 对话固定常量（#204）：长历史 Bot 约 60 条固定消息 + 另一 Bot stopped/failed 各一。 */
+export const WORKBENCH_SEED_D_LONG_HISTORY_BOT_ID: BotId = 'clue-verification'
+export const WORKBENCH_SEED_D_AUX_BOT_ID: BotId = 'document-drafting'
+export const WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_COUNT = 60
+export const WORKBENCH_SEED_D_LONG_HISTORY_START_AT = '2026-03-04T00:00:00.000Z'
+export const WORKBENCH_SEED_D_LONG_HISTORY_STEP_MS = 30 * 60 * 1000
+
+export const WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_IDS: readonly string[] = Array.from(
+  { length: WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_COUNT },
+  (_, index) => `f3000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+)
+
+export const WORKBENCH_SEED_D_LONG_HISTORY_TIMESTAMPS: readonly string[] = Array.from(
+  { length: WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_COUNT },
+  (_, index) =>
+    new Date(
+      Date.parse(WORKBENCH_SEED_D_LONG_HISTORY_START_AT) +
+        index * WORKBENCH_SEED_D_LONG_HISTORY_STEP_MS,
+    ).toISOString(),
+)
+
+export const WORKBENCH_SEED_D_DRAFTING_MESSAGE_IDS = {
+  stoppedUser: 'f4000000-0000-4000-8000-000000000001',
+  stoppedAssistant: 'f4000000-0000-4000-8000-000000000002',
+  failedUser: 'f4000000-0000-4000-8000-000000000003',
+  failedAssistant: 'f4000000-0000-4000-8000-000000000004',
+} as const
+
+export const WORKBENCH_SEED_D_DRAFTING_TIMESTAMPS = {
+  stoppedUserAt: '2026-03-05T08:00:00.000Z',
+  stoppedAssistantAt: '2026-03-05T08:01:00.000Z',
+  failedUserAt: '2026-03-06T05:00:00.000Z',
+  failedAssistantAt: '2026-03-06T05:01:00.000Z',
+} as const
+
+function buildSeedDLongHistoryMessages(): ConversationMessage[] {
+  const conversationId = WORKBENCH_CONVERSATION_IDS.d.verification
+  const workspaceId = WORKBENCH_WORKSPACE_IDS.d
+  const messages: ConversationMessage[] = []
+  const pairCount = WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_COUNT / 2
+  for (let pair = 0; pair < pairCount; pair += 1) {
+    const userIndex = pair * 2
+    const assistantIndex = userIndex + 1
+    const sequence = pair + 1
+    messages.push({
+      id: WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_IDS[userIndex]!,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_LONG_HISTORY_BOT_ID,
+      role: 'user',
+      content: `第 ${String(sequence).padStart(2, '0')} 轮：请补充核查第 ${sequence} 项要点。`,
+      card: null,
+      replyStatus: null,
+      createdAt: WORKBENCH_SEED_D_LONG_HISTORY_TIMESTAMPS[userIndex]!,
+      completedAt: null,
+    })
+    messages.push({
+      id: WORKBENCH_SEED_D_LONG_HISTORY_MESSAGE_IDS[assistantIndex]!,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_LONG_HISTORY_BOT_ID,
+      role: 'assistant',
+      content: `已记录第 ${sequence} 项核查要点：核对用地审批手续、现场情况与图斑信息。`,
+      card: null,
+      replyStatus: 'completed',
+      createdAt: WORKBENCH_SEED_D_LONG_HISTORY_TIMESTAMPS[assistantIndex]!,
+      completedAt: WORKBENCH_SEED_D_LONG_HISTORY_TIMESTAMPS[assistantIndex]!,
+    })
+  }
+  return messages
+}
+
+function buildSeedDDraftingMessages(): ConversationMessage[] {
+  const conversationId = WORKBENCH_CONVERSATION_IDS.d.drafting
+  const workspaceId = WORKBENCH_WORKSPACE_IDS.d
+  const ids = WORKBENCH_SEED_D_DRAFTING_MESSAGE_IDS
+  const times = WORKBENCH_SEED_D_DRAFTING_TIMESTAMPS
+  return [
+    {
+      id: ids.stoppedUser,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_AUX_BOT_ID,
+      role: 'user',
+      content: '帮我起草一份核查情况报告',
+      card: null,
+      replyStatus: null,
+      createdAt: times.stoppedUserAt,
+      completedAt: null,
+    },
+    {
+      id: ids.stoppedAssistant,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_AUX_BOT_ID,
+      role: 'assistant',
+      content: '核查情况报告草稿可按以下结构起草：\n一、线索来源与基本情况；\n二、核查经过与现场',
+      card: null,
+      replyStatus: 'stopped',
+      createdAt: times.stoppedAssistantAt,
+      completedAt: times.stoppedAssistantAt,
+    },
+    {
+      id: ids.failedUser,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_AUX_BOT_ID,
+      role: 'user',
+      content: '立案呈批表需要写清哪些内容？',
+      card: null,
+      replyStatus: null,
+      createdAt: times.failedUserAt,
+      completedAt: null,
+    },
+    {
+      id: ids.failedAssistant,
+      conversationId,
+      workspaceId,
+      botId: WORKBENCH_SEED_D_AUX_BOT_ID,
+      role: 'assistant',
+      content: '《立案（不予立案）呈批表》草稿应写清：\n1. 案件线索来源与违法事实摘要；',
+      card: null,
+      replyStatus: 'failed',
+      createdAt: times.failedAssistantAt,
+      completedAt: times.failedAssistantAt,
+    },
+  ]
+}
+
+export const WORKBENCH_SEED_D_LONG_HISTORY_MESSAGES: readonly ConversationMessage[] =
+  buildSeedDLongHistoryMessages()
+export const WORKBENCH_SEED_D_DRAFTING_MESSAGES: readonly ConversationMessage[] =
+  buildSeedDDraftingMessages()
+
 export const WORKBENCH_DELIVERABLE_IDS = {
   c: { material: 'f1000000-0000-4000-8000-000000000001' },
   e: { material: 'f1000000-0000-4000-8000-000000000002' },
@@ -523,6 +657,7 @@ function buildSeedWorkspace(input: {
   workspaceId: string
   workspace: CaseWorkspace
   conversationIds: { verification: string; drafting: string; regulation: string }
+  messages?: ConversationMessage[]
   material?: {
     deliverableId: string
     versionId: string
@@ -552,7 +687,16 @@ function buildSeedWorkspace(input: {
     deliverables.push(seeded.deliverable)
     versions.push(seeded.version)
   }
-  const messages: ConversationMessage[] = []
+  const messages: ConversationMessage[] = input.messages ? [...input.messages] : []
+  if (messages.length > 0) {
+    for (const conversation of conversations) {
+      const ownMessages = messages
+        .filter((message) => message.conversationId === conversation.id)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      const last = ownMessages[ownMessages.length - 1]
+      if (last) conversation.updatedAt = last.createdAt
+    }
+  }
   return {
     workspace: input.workspace,
     conversations,
@@ -588,7 +732,7 @@ const seedWorkspaces: Record<string, WorkspaceData> = {
       createdAt: T.cWorkspaceCreatedAt,
     },
   }),
-  // 情境 D：长历史综合工作区骨架（约 60 条消息与多份成果由后续票补齐）
+  // 情境 D：长历史综合工作区（约 60 条固定消息 + 另一 Bot stopped/failed 回复；多份成果由后续票补齐）
   [WS.d]: buildSeedWorkspace({
     workspaceId: WS.d,
     workspace: {
@@ -600,6 +744,7 @@ const seedWorkspaces: Record<string, WorkspaceData> = {
       revision: 1,
     },
     conversationIds: WORKBENCH_CONVERSATION_IDS.d,
+    messages: [...buildSeedDLongHistoryMessages(), ...buildSeedDDraftingMessages()],
   }),
   // 情境 E：已转案案件沿用同一工作区
   [WS.e]: buildSeedWorkspace({

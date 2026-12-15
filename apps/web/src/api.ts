@@ -17,6 +17,8 @@ import {
   CaseDetailSchema,
   ClueDetailSchema,
   ClueRecordSchema,
+  ConversationMessagePageSchema,
+  ConversationMessageSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
   DeliverableDetailSchema,
@@ -34,6 +36,7 @@ import {
   NearbyResultSchema,
   RoleDefinitionSchema,
   RoleListSchema,
+  SendConversationMessageResponseSchema,
   WORKBENCH_API_ROUTES,
   WorkbenchRecordSummaryPageSchema,
   WorkspaceDetailSchema,
@@ -44,17 +47,23 @@ import {
   workbenchClueReturnToUnassignedApiPath,
   workbenchDeliverableApiPath,
   workbenchDeliverableVersionsApiPath,
+  workbenchMessageRetryApiPath,
+  workbenchMessageStopApiPath,
   workbenchWorkspaceApiPath,
   workbenchWorkspaceDeliverablesApiPath,
+  workbenchWorkspaceMessagesApiPath,
   type AcceptClueRequest,
   type AssignableUsers,
   type AssignClueRequest,
   type AssignMarkDto,
   type AssignMarkResult,
+  type BotId,
   type CallerScopes,
   type CaseDetail,
   type ClueDetail,
   type ClueRecord,
+  type ConversationMessage,
+  type ConversationMessagePage,
   type CreateClueRequest,
   type CreateDeliverableRequest,
   type CreateEnforcementPointDto,
@@ -75,6 +84,8 @@ import {
   type RoleDefinition,
   type RoleList,
   type SaveDeliverableVersionRequest,
+  type SendConversationMessageRequest,
+  type SendConversationMessageResponse,
   type UpdateRoleRequest,
   type WorkbenchRecordSummaryPage,
   type WorkbenchRecordsQueryParams,
@@ -345,6 +356,50 @@ export const neApi = createApi({
       providesTags: ['WorkbenchRecords'],
     }),
 
+    // 工作台（#204）：独立对话消息收发/分页/停止/重试。流式切片经订阅事件同步缓存。
+    getWorkbenchMessages: b.query<
+      ConversationMessagePage,
+      { workspaceId: string; botId: BotId; before?: string; limit?: number }
+    >({
+      query: ({ workspaceId, botId, before, limit }) => ({
+        url: workbenchWorkspaceMessagesApiPath(workspaceId, botId),
+        params: {
+          ...(before !== undefined ? { before } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+      }),
+      transformResponse: validated(ConversationMessagePageSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    sendWorkbenchMessage: b.mutation<
+      SendConversationMessageResponse,
+      { workspaceId: string; botId: BotId; body: SendConversationMessageRequest }
+    >({
+      query: ({ workspaceId, botId, body }) => ({
+        url: workbenchWorkspaceMessagesApiPath(workspaceId, botId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(SendConversationMessageResponseSchema),
+    }),
+
+    stopWorkbenchMessage: b.mutation<ConversationMessage, string>({
+      query: (messageId) => ({
+        url: workbenchMessageStopApiPath(messageId),
+        method: 'POST',
+      }),
+      transformResponse: validated(ConversationMessageSchema),
+    }),
+
+    retryWorkbenchMessage: b.mutation<ConversationMessage, string>({
+      query: (messageId) => ({
+        url: workbenchMessageRetryApiPath(messageId),
+        method: 'POST',
+      }),
+      transformResponse: validated(ConversationMessageSchema),
+    }),
+
     // 工作台（#206）：成果列表/新建、读取/重命名、版本列表/保存。复用 WorkbenchRecords 标签。
     getWorkbenchWorkspaceDeliverables: b.query<DeliverableSummary[], string>({
       query: (workspaceId) => workbenchWorkspaceDeliverablesApiPath(workspaceId),
@@ -432,6 +487,10 @@ export const {
   useGetWorkbenchCaseQuery,
   useLazyGetWorkbenchCaseQuery,
   useGetWorkbenchWorkspaceQuery,
+  useGetWorkbenchMessagesQuery,
+  useSendWorkbenchMessageMutation,
+  useStopWorkbenchMessageMutation,
+  useRetryWorkbenchMessageMutation,
   useGetWorkbenchWorkspaceDeliverablesQuery,
   useLazyGetWorkbenchWorkspaceDeliverablesQuery,
   useCreateWorkbenchDeliverableMutation,
