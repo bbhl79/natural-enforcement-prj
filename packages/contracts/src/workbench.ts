@@ -116,6 +116,10 @@ export function workbenchClueAcceptApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueAccept.replace(':clueId', encodeSegment(clueId))
 }
 
+export function workbenchClueConvertToCaseApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueConvertToCase.replace(':clueId', encodeSegment(clueId))
+}
+
 export function workbenchClueReassignApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueReassign.replace(':clueId', encodeSegment(clueId))
 }
@@ -573,6 +577,21 @@ export const CaseDetailSchema = CaseRecordSchema.extend({
   accessMode: ClueAccessModeSchema,
 }).strict()
 export type CaseDetail = z.infer<typeof CaseDetailSchema>
+
+/** 确认转案请求：只接收 expectedRevision（幂等重复提交携带同一值）。 */
+export const ConvertClueToCaseRequestSchema = z
+  .object({
+    expectedRevision: revision,
+  })
+  .strict()
+export type ConvertClueToCaseRequest = z.infer<typeof ConvertClueToCaseRequestSchema>
+
+/**
+ * 确认转案响应：新创建或幂等命中的既有 `CaseRecord`。
+ * 409 STATE_CONFLICT 在记录已转案时附 `caseId`（见 StateConflictErrorSchema）。
+ */
+export const ConvertClueToCaseResponseSchema = CaseRecordSchema
+export type ConvertClueToCaseResponse = z.infer<typeof ConvertClueToCaseResponseSchema>
 
 /** 工作区记录投影：当前工作区对应的线索或案件（含来源线索摘要与 workspaceId）。 */
 export const WorkspaceRecordSchema = z
@@ -1700,6 +1719,21 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     requestBody: AcceptClueRequestSchema,
     responses: {
       200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueConvertToCase,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: ConvertClueToCaseRequestSchema,
+    responses: {
+      200: CaseRecordSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: WorkbenchErrorSchema,

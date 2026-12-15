@@ -28,7 +28,7 @@ import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { ACCEPT_DISABLED_REASON, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
-import { resolveWorkbenchBackPath } from './list-context.js'
+import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
 import { navigatePush } from './navigation.js'
 import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
 import {
@@ -162,6 +162,16 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
       document.title = `线索详情 · ${SYSTEM_NAME}`
     }
   }, [noAccess, clue])
+
+  // 记录最近查看：已转案线索不占列表行，返回工作台时按同一 workspaceId 高亮对应案件行。
+  useEffect(() => {
+    if (!actor || !clue || noAccess) return
+    writeRecentViewedRecord(actor.id, {
+      recordType: 'clue',
+      id: clue.id,
+      workspaceId: clue.workspaceId,
+    })
+  }, [actor, clue, noAccess])
 
   const decision = clue && actor ? resolveClueAccess(actor, clue) : null
   const showAssign = Boolean(decision?.actions.assign.visible && decision.actions.assign.enabled)

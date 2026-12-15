@@ -208,7 +208,15 @@ function listSupervisionsResponse(
   const target = findSupervisionTarget(data, targetType, targetId)
   if (!target || !canViewSupervisionTarget(ctx.actor, target)) return notFoundResponse()
   const items = data.supervisions
-    .filter((item) => item.targetType === targetType && item.targetId === targetId)
+    .filter((item) => {
+      if (item.targetType === targetType && item.targetId === targetId) return true
+      // 转案沿用来源线索的督办记录（不复制、不换 ID）：案件读取历史时并入来源线索督办。
+      if (targetType === 'case') {
+        const caseRecord = target.record as CaseRecord
+        return item.targetType === 'clue' && item.targetId === caseRecord.sourceClueId
+      }
+      return false
+    })
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
   return jsonResponse(SupervisionListSchema.parse(items), 200)
 }

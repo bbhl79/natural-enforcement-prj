@@ -50,6 +50,7 @@ import {
   workbenchCaseSupervisionsApiPath,
   workbenchClueAcceptApiPath,
   workbenchClueApiPath,
+  workbenchClueConvertToCaseApiPath,
   workbenchClueAssignApiPath,
   workbenchClueCloseApiPath,
   workbenchClueReassignApiPath,
@@ -79,6 +80,7 @@ import {
   type ClueRecord,
   type ConversationMessage,
   type ConversationMessagePage,
+  type ConvertClueToCaseRequest,
   type CreateClueRequest,
   type CreateDeliverableRequest,
   type DeleteDeliverableRequest,
@@ -427,6 +429,20 @@ export const neApi = createApi({
       invalidatesTags: ['WorkbenchRecords'],
     }),
 
+    // 工作台（#212）：确认转案——同一工作区创建唯一 CaseRecord，响应为 CaseRecord（幂等）。复用 WorkbenchRecords 标签。
+    convertWorkbenchClueToCase: b.mutation<
+      CaseRecord,
+      { clueId: string; body: ConvertClueToCaseRequest }
+    >({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueConvertToCaseApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(CaseRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
     getWorkbenchCase: b.query<CaseDetail, string>({
       query: (caseId) => workbenchCaseApiPath(caseId),
       transformResponse: validated(CaseDetailSchema),
@@ -622,6 +638,7 @@ export const {
   useGetWorkbenchSupervisionsQuery,
   useAppendWorkbenchSupervisionMutation,
   useAcceptWorkbenchClueMutation,
+  useConvertWorkbenchClueToCaseMutation,
   useGetWorkbenchCaseQuery,
   useLazyGetWorkbenchCaseQuery,
   useGetWorkbenchWorkspaceQuery,
