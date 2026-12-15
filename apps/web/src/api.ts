@@ -15,6 +15,7 @@ import {
   CallerScopesSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
+  DemoActorSchema,
   ENFORCEMENT_POINT_ROUTES,
   EVIDENCE_ROUTES,
   EvidenceRecordDtoSchema,
@@ -24,6 +25,8 @@ import {
   NearbyResultSchema,
   RoleDefinitionSchema,
   RoleListSchema,
+  WORKBENCH_API_ROUTES,
+  WorkbenchRecordSummaryPageSchema,
   type AssignMarkDto,
   type AssignMarkResult,
   type CallerScopes,
@@ -31,6 +34,7 @@ import {
   type CreateEnforcementPointResult,
   type CreateRoleRequest,
   type CurrentUser,
+  type DemoActor,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
@@ -38,6 +42,8 @@ import {
   type RoleDefinition,
   type RoleList,
   type UpdateRoleRequest,
+  type WorkbenchRecordSummaryPage,
+  type WorkbenchRecordsQueryParams,
 } from '@ne/contracts'
 import { buildEvidenceUploadRequest, type EvidenceUploadInput } from './lib/evidence.js'
 import { validated } from './lib/validate.js'
@@ -120,7 +126,7 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
 export const neApi = createApi({
   reducerPath: 'neApi',
   baseQuery: dynamicBaseQuery,
-  tagTypes: ['Points', 'Evidence', 'Roles'],
+  tagTypes: ['Points', 'Evidence', 'Roles', 'WorkbenchActor', 'WorkbenchRecords'],
   endpoints: (b) => ({
     health: b.query<HealthResult, void>({
       query: () => HEALTH_ROUTES.base,
@@ -224,6 +230,19 @@ export const neApi = createApi({
       transformResponse: validated(AssignMarkResultSchema),
       invalidatesTags: ['Evidence'],
     }),
+
+    // 工作台（#199）：演示 fetch 只接管 /api/workbench/*；身份缺省/非法由服务边界回退主管。
+    getWorkbenchActor: b.query<DemoActor, void>({
+      query: () => WORKBENCH_API_ROUTES.actor,
+      transformResponse: validated(DemoActorSchema),
+      providesTags: ['WorkbenchActor'],
+    }),
+
+    getWorkbenchRecords: b.query<WorkbenchRecordSummaryPage, WorkbenchRecordsQueryParams | void>({
+      query: (params) => ({ url: WORKBENCH_API_ROUTES.records, params: params ?? undefined }),
+      transformResponse: validated(WorkbenchRecordSummaryPageSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
   }),
 })
 
@@ -242,4 +261,6 @@ export const {
   useEnableRoleMutation,
   useAssignPointMarkMutation,
   useAssignEvidenceMarkMutation,
+  useGetWorkbenchActorQuery,
+  useGetWorkbenchRecordsQuery,
 } = neApi

@@ -1731,3 +1731,153 @@ select.ne-input {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ---------- 工作台：记录列表与演示身份切换器 ---------- */
+
+.ne-workbench {
+  min-width: 0;
+}
+
+.ne-workbench__body {
+  padding-top: 16px;
+}
+
+.ne-workbench__toolbar {
+  min-height: 0;
+}
+
+.ne-table--workbench {
+  overflow-x: auto;
+}
+
+.ne-table--workbench .ne-table__head,
+.ne-table--workbench .ne-table__row {
+  grid-template-columns: 0.85fr 2.2fr 1.15fr 1.1fr 0.7fr 1.15fr 1.1fr 0.7fr;
+  min-width: 960px;
+}
+
+.ne-workbench__row {
+  cursor: pointer;
+}
+
+.ne-workbench__row > * {
+  min-width: 0;
+}
+
+.ne-workbench__title {
+  min-width: 0;
+}
+
+.ne-workbench__title-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ne-color-brand-strong);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.ne-workbench__title-link:hover {
+  color: var(--ne-color-brand);
+}
+
+.ne-workbench__category {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ne-workbench__category-label {
+  color: var(--ne-color-text-secondary);
+  font-size: 12px;
+}
+
+.ne-workbench__source,
+.ne-workbench__assignee,
+.ne-workbench__supervision,
+.ne-workbench__updated {
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.ne-workbench__state-row {
+  grid-template-columns: minmax(0, 1fr);
+  cursor: default;
+}
+
+.ne-workbench__state-row:hover {
+  background: transparent;
+}
+
+.ne-workbench__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.ne-workbench__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+
+.ne-demo-actor {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ne-demo-actor__label {
+  color: var(--ne-color-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ne-demo-actor__group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ne-demo-actor__option {
+  margin-inline-end: 0;
+}
+
+@media (max-width: 760px) {
+  .ne-table--workbench .ne-table__row {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .ne-workbench__title-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ne-workbench__actions {
+    justify-content: flex-start;
+  }
+
+  .ne-demo-actor {
+    align-items: flex-start;
+  }
+}

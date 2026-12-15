@@ -1,0 +1,387 @@
+// 工作台演示种子（#196 规格 §5，情境 A–F 记录层）。
+// 固定 UUID / 编号 / 时间戳全部从导出常量读取，测试不写魔法字符串；
+// 种子构建器纯确定性：每次调用返回深拷贝，调用方修改互不影响。
+// 工作区聚合（对话、成果）种子由后续工作区/对话/成果票沿用同一套固定常量补齐。
+import type {
+  BotDefinition,
+  CaseRecord,
+  ClueRecord,
+  DemoActor,
+  SupervisionRecord,
+} from '@ne/contracts'
+import type { WorkbenchRecordsData } from './records-store.js'
+
+export const WORKBENCH_SEED_VERSION = 1
+
+export const WORKBENCH_ACTOR_IDS = {
+  supervisor: 'a0000000-0000-4000-8000-000000000001',
+  handler1: 'a0000000-0000-4000-8000-000000000002',
+  handler2: 'a0000000-0000-4000-8000-000000000003',
+} as const
+
+export const WORKBENCH_CLUE_IDS = {
+  a: 'b0000000-0000-4000-8000-000000000001',
+  b: 'b0000000-0000-4000-8000-000000000002',
+  c: 'b0000000-0000-4000-8000-000000000003',
+  d: 'b0000000-0000-4000-8000-000000000004',
+  e: 'b0000000-0000-4000-8000-000000000005',
+  f1: 'b0000000-0000-4000-8000-000000000006',
+  f2: 'b0000000-0000-4000-8000-000000000007',
+} as const
+
+export const WORKBENCH_CASE_IDS = {
+  e: 'c0000000-0000-4000-8000-000000000001',
+} as const
+
+export const WORKBENCH_WORKSPACE_IDS = {
+  c: 'd0000000-0000-4000-8000-000000000001',
+  d: 'd0000000-0000-4000-8000-000000000002',
+  e: 'd0000000-0000-4000-8000-000000000003',
+  f2: 'd0000000-0000-4000-8000-000000000004',
+} as const
+
+export const WORKBENCH_SUPERVISION_IDS = {
+  d1: 'e0000000-0000-4000-8000-000000000001',
+  d2: 'e0000000-0000-4000-8000-000000000002',
+  e1: 'e0000000-0000-4000-8000-000000000003',
+} as const
+
+export const WORKBENCH_RECORD_NUMBERS = {
+  clues: {
+    a: 'XS-2026-0001',
+    b: 'XS-2026-0002',
+    c: 'XS-2026-0003',
+    d: 'XS-2026-0004',
+    e: 'XS-2026-0005',
+    f1: 'XS-2026-0006',
+    f2: 'XS-2026-0007',
+  },
+  cases: {
+    e: 'AJ-2026-0001',
+  },
+} as const
+
+export const WORKBENCH_SEED_TIMESTAMPS = {
+  metaInitializedAt: '2026-12-01T00:00:00.000Z',
+  aReceivedAt: '2026-03-01T02:00:00.000Z',
+  aUpdatedAt: '2026-03-01T02:00:00.000Z',
+  bReceivedAt: '2026-02-25T02:30:00.000Z',
+  bUpdatedAt: '2026-03-03T03:00:00.000Z',
+  cReceivedAt: '2026-03-02T01:00:00.000Z',
+  cUpdatedAt: '2026-03-06T06:00:00.000Z',
+  cWorkspaceCreatedAt: '2026-03-02T02:00:00.000Z',
+  dReceivedAt: '2026-02-20T01:00:00.000Z',
+  dUpdatedAt: '2026-03-06T06:00:00.000Z',
+  dWorkspaceCreatedAt: '2026-02-20T02:00:00.000Z',
+  dSupervision1At: '2026-03-04T03:00:00.000Z',
+  dSupervision2At: '2026-03-06T06:00:00.000Z',
+  eReceivedAt: '2026-02-18T01:00:00.000Z',
+  eWorkspaceCreatedAt: '2026-02-18T02:00:00.000Z',
+  eConvertedAt: '2026-03-08T04:00:00.000Z',
+  eClueUpdatedAt: '2026-03-08T04:00:00.000Z',
+  eCaseUpdatedAt: '2026-03-08T06:00:00.000Z',
+  eSupervisionAt: '2026-03-08T06:00:00.000Z',
+  f1ReceivedAt: '2026-02-15T01:00:00.000Z',
+  f1UpdatedAt: '2026-02-27T07:00:00.000Z',
+  f1ClosedAt: '2026-02-27T07:00:00.000Z',
+  f2ReceivedAt: '2026-02-12T01:00:00.000Z',
+  f2WorkspaceCreatedAt: '2026-02-12T02:00:00.000Z',
+  f2UpdatedAt: '2026-03-10T05:00:00.000Z',
+  f2ClosedAt: '2026-03-10T05:00:00.000Z',
+} as const
+
+export const WORKBENCH_SEED_ACTORS = {
+  supervisor: {
+    id: WORKBENCH_ACTOR_IDS.supervisor,
+    displayName: '林海涛',
+    demoRole: 'supervisor',
+  },
+  handler1: {
+    id: WORKBENCH_ACTOR_IDS.handler1,
+    displayName: '周敏',
+    demoRole: 'handler',
+  },
+  handler2: {
+    id: WORKBENCH_ACTOR_IDS.handler2,
+    displayName: '吴磊',
+    demoRole: 'handler',
+  },
+} as const satisfies Record<string, DemoActor>
+
+export const WORKBENCH_SEED_ACTOR_LIST: readonly DemoActor[] = [
+  WORKBENCH_SEED_ACTORS.supervisor,
+  WORKBENCH_SEED_ACTORS.handler1,
+  WORKBENCH_SEED_ACTORS.handler2,
+]
+
+/** 演示身份缺省：主管 */
+export const WORKBENCH_SEED_DEFAULT_ACTOR_ID = WORKBENCH_ACTOR_IDS.supervisor
+
+export const WORKBENCH_SEED_BOTS: readonly BotDefinition[] = [
+  {
+    id: 'clue-verification',
+    sortOrder: 1,
+    name: '线索核查辅助',
+    intro: '围绕线索核查要点、证据材料与现场情况，提供核查思路、材料清单与风险提示。',
+    suggestedPrompts: [
+      '这条线索需要重点核查哪些要点？',
+      '现有材料还缺哪些证据？',
+      '如何判断线索是否属实？',
+    ],
+  },
+  {
+    id: 'document-drafting',
+    sortOrder: 2,
+    name: '文书起草辅助',
+    intro: '协助起草核查报告、立案呈批表等办案文书，只生成草稿供承办人核对修改。',
+    suggestedPrompts: [
+      '帮我起草一份核查情况报告',
+      '立案呈批表需要写清哪些内容？',
+      '如何归纳现场核查结论？',
+    ],
+  },
+  {
+    id: 'regulation-search',
+    sortOrder: 3,
+    name: '法规检索辅助',
+    intro: '围绕土地、矿产、林业等执法事项检索法规依据与裁量要点，提示条文适用范围。',
+    suggestedPrompts: [
+      '违法占用耕地有哪些处罚依据？',
+      '非法采砂涉及哪些法律法规？',
+      '临时用地审批有哪些具体规定？',
+    ],
+  },
+]
+
+const T = WORKBENCH_SEED_TIMESTAMPS
+const ID = WORKBENCH_ACTOR_IDS
+const CLUE = WORKBENCH_CLUE_IDS
+const CASE = WORKBENCH_CASE_IDS
+const WS = WORKBENCH_WORKSPACE_IDS
+const SUP = WORKBENCH_SUPERVISION_IDS
+const NO = WORKBENCH_RECORD_NUMBERS
+
+const seedClues: ClueRecord[] = [
+  // 情境 A：未分派线索（仅主管可见）
+  {
+    id: CLUE.a,
+    clueNo: NO.clues.a,
+    title: '越秀区流花街道违法占用耕地建设厂房线索',
+    source: 'satellite',
+    sourceDetail: null,
+    illegalType: '违法占用耕地',
+    description:
+      '卫片图斑 GZ-2026-03-0158 显示流花街道某地块新建钢结构厂房，占用耕地约 2.4 亩，现场核查时未提供用地审批手续。',
+    region: '越秀区',
+    status: 'unassigned',
+    assigneeId: null,
+    workspaceId: null,
+    caseId: null,
+    receivedAt: T.aReceivedAt,
+    updatedAt: T.aUpdatedAt,
+    revision: 1,
+    closeReason: null,
+    closeDisposition: null,
+    closedAt: null,
+    closedBy: null,
+  },
+  // 情境 B：已分派给办案人员周敏、尚未受理（无工作区；无 illegalType，列表来源回退「群众举报」）
+  {
+    id: CLUE.b,
+    clueNo: NO.clues.b,
+    title: '海珠区南洲街道居民反映夜间施工噪声扰民线索',
+    source: 'public_report',
+    sourceDetail: '12345 政务服务便民热线转办（工单号 440100-20260225-0187）',
+    illegalType: null,
+    description: '周边居民多次反映该工地夜间持续施工，产生较大噪声与扬尘，希望核实是否取得夜间施工许可。',
+    region: '海珠区',
+    status: 'assigned',
+    assigneeId: ID.handler1,
+    workspaceId: null,
+    caseId: null,
+    receivedAt: T.bReceivedAt,
+    updatedAt: T.bUpdatedAt,
+    revision: 2,
+    closeReason: null,
+    closeDisposition: null,
+    closedAt: null,
+    closedBy: null,
+  },
+  // 情境 C：核查中线索（已建工作区，绑定办案人员吴磊）
+  {
+    id: CLUE.c,
+    clueNo: NO.clues.c,
+    title: '白云区太和镇疑似非法开采砂石线索',
+    source: 'patrol',
+    sourceDetail: null,
+    illegalType: '非法采矿',
+    description: '巡查发现山地边缘有机械开挖痕迹及砂石堆放，疑似未经批准开采矿产资源，需进一步核查。',
+    region: '白云区',
+    status: 'verifying',
+    assigneeId: ID.handler2,
+    workspaceId: WS.c,
+    caseId: null,
+    receivedAt: T.cReceivedAt,
+    updatedAt: T.cUpdatedAt,
+    revision: 2,
+    closeReason: null,
+    closeDisposition: null,
+    closedAt: null,
+    closedBy: null,
+  },
+  // 情境 D：核查中长历史线索（多条督办记录，绑定办案人员周敏）
+  {
+    id: CLUE.d,
+    clueNo: NO.clues.d,
+    title: '黄埔区新龙镇违法占用林地建设堆场线索',
+    source: 'satellite',
+    sourceDetail: null,
+    illegalType: '违法占用林地',
+    description: '卫片图斑显示林地范围内新增硬化地面与堆场，历史图斑比对显示占用行为存在多年延续。',
+    region: '黄埔区',
+    status: 'verifying',
+    assigneeId: ID.handler1,
+    workspaceId: WS.d,
+    caseId: null,
+    receivedAt: T.dReceivedAt,
+    updatedAt: T.dUpdatedAt,
+    revision: 3,
+    closeReason: null,
+    closeDisposition: null,
+    closedAt: null,
+    closedBy: null,
+  },
+  // 情境 E：已转案线索（终态；列表不占行，案件行沿用同一工作区与来源信息）
+  {
+    id: CLUE.e,
+    clueNo: NO.clues.e,
+    title: '番禺区石碁镇非法采砂案线索',
+    source: 'superior_assigned',
+    sourceDetail: null,
+    illegalType: '非法采砂',
+    description: '上级交办群众举报线索，反映河道管理范围内夜间非法采砂，经核查后确认转案。',
+    region: '番禺区',
+    status: 'converted',
+    assigneeId: ID.handler2,
+    workspaceId: WS.e,
+    caseId: CASE.e,
+    receivedAt: T.eReceivedAt,
+    updatedAt: T.eClueUpdatedAt,
+    revision: 4,
+    closeReason: null,
+    closeDisposition: null,
+    closedAt: null,
+    closedBy: null,
+  },
+  // 情境 F1：已结案线索（未建工作区；重复线索并入其他线索）
+  {
+    id: CLUE.f1,
+    clueNo: NO.clues.f1,
+    title: '天河区棠下街道重复反映违法建设线索',
+    source: 'public_report',
+    sourceDetail: null,
+    illegalType: '违法建设',
+    description: '同一地点同类问题多次转办，经与既有线索编号比对属重复线索。',
+    region: '天河区',
+    status: 'closed',
+    assigneeId: ID.handler2,
+    workspaceId: null,
+    caseId: null,
+    receivedAt: T.f1ReceivedAt,
+    updatedAt: T.f1UpdatedAt,
+    revision: 3,
+    closeReason: { kind: 'duplicate', note: null },
+    closeDisposition: { kind: 'merged', detail: '并入 XS-2026-0003 线索并案核查' },
+    closedAt: T.f1ClosedAt,
+    closedBy: ID.supervisor,
+  },
+  // 情境 F2：核查中结案线索（有工作区只读；其他理由 + 转其他处理渠道）
+  {
+    id: CLUE.f2,
+    clueNo: NO.clues.f2,
+    title: '荔湾区东漖街道地块闲置核查线索',
+    source: 'patrol',
+    sourceDetail: null,
+    illegalType: '土地闲置',
+    description: '巡查发现已供地块长期未按约定动工开发，经现场核查与地类认定复核后办结。',
+    region: '荔湾区',
+    status: 'closed',
+    assigneeId: ID.handler1,
+    workspaceId: WS.f2,
+    caseId: null,
+    receivedAt: T.f2ReceivedAt,
+    updatedAt: T.f2UpdatedAt,
+    revision: 5,
+    closeReason: {
+      kind: 'other',
+      note: '经现场核查及地类认定复核，图斑范围内未发现实质性违法行为，属历史遗留地类认定差异。',
+    },
+    closeDisposition: {
+      kind: 'transferred',
+      detail: '移交属地街道综合行政执法队纳入日常巡查。',
+    },
+    closedAt: T.f2ClosedAt,
+    closedBy: ID.supervisor,
+  },
+]
+
+const seedCases: CaseRecord[] = [
+  // 情境 E：确认转案创建的唯一案件（沿用线索工作区；默认沿用原承办人吴磊）
+  {
+    id: CASE.e,
+    caseNo: NO.cases.e,
+    title: '番禺区石碁镇非法采砂案',
+    sourceClueId: CLUE.e,
+    sourceClueNo: NO.clues.e,
+    workspaceId: WS.e,
+    status: 'in_progress',
+    assigneeId: ID.handler2,
+    convertedAt: T.eConvertedAt,
+    convertedBy: ID.supervisor,
+    createdAt: T.eConvertedAt,
+    updatedAt: T.eCaseUpdatedAt,
+    revision: 2,
+  },
+]
+
+const seedSupervisions: SupervisionRecord[] = [
+  {
+    id: SUP.d1,
+    targetType: 'clue',
+    targetId: CLUE.d,
+    supervisorId: ID.supervisor,
+    supervisorName: WORKBENCH_SEED_ACTORS.supervisor.displayName,
+    requirement: '请补充核查该地块历年来地类变更与审批手续，形成核查要点表。',
+    createdAt: T.dSupervision1At,
+  },
+  {
+    id: SUP.d2,
+    targetType: 'clue',
+    targetId: CLUE.d,
+    supervisorId: ID.supervisor,
+    supervisorName: WORKBENCH_SEED_ACTORS.supervisor.displayName,
+    requirement: '请同步核对现场照片与卫片图斑编号，必要时补充询问笔录。',
+    createdAt: T.dSupervision2At,
+  },
+  {
+    id: SUP.e1,
+    targetType: 'case',
+    targetId: CASE.e,
+    supervisorId: ID.supervisor,
+    supervisorName: WORKBENCH_SEED_ACTORS.supervisor.displayName,
+    requirement: '转案后请继续完善立案呈批表草稿，注意区分转案与正式立案。',
+    createdAt: T.eSupervisionAt,
+  },
+]
+
+export const WORKBENCH_SEED_RECORDS: WorkbenchRecordsData = {
+  actors: [...WORKBENCH_SEED_ACTOR_LIST],
+  clues: seedClues,
+  cases: seedCases,
+  supervisions: seedSupervisions,
+}
+
+/** 纯确定性种子构建器：返回深拷贝，避免测试/调用方之间共享可变引用。 */
+export function buildWorkbenchSeedRecords(): WorkbenchRecordsData {
+  return structuredClone(WORKBENCH_SEED_RECORDS)
+}
