@@ -36,6 +36,7 @@ import {
 import {
   useGetWorkbenchActorQuery,
   useGetWorkbenchRecordsQuery,
+  useLazyGetWorkbenchCaseQuery,
   useLazyGetWorkbenchClueQuery,
 } from '../api.js'
 import { formatLocalTime } from '../lib/format.js'
@@ -67,7 +68,9 @@ import { failureOfError, failureText } from '../session/failure.js'
 import {
   AssignClueModal,
   SimulateReceiveClueModal,
+  SupervisionModal,
   type AssignClueModalTarget,
+  type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
 
 const COLUMNS = [
@@ -488,8 +491,11 @@ function WorkbenchListForActor({
   )
   const [simulateOpen, setSimulateOpen] = useState(false)
   const [assignTarget, setAssignTarget] = useState<AssignClueModalTarget | null>(null)
+  const [reassignTarget, setReassignTarget] = useState<AssignClueModalTarget | null>(null)
+  const [superviseTarget, setSuperviseTarget] = useState<SupervisionModalTarget | null>(null)
   const modalTriggerRef = useRef<HTMLElement | null>(null)
   const [triggerClueDetail] = useLazyGetWorkbenchClueQuery()
+  const [triggerCaseDetail] = useLazyGetWorkbenchCaseQuery()
 
   const canonicalPath = useMemo(() => workbenchListPath(queryState), [queryState])
   const apiParams = useMemo(() => toRecordsApiParams(queryState), [queryState])
@@ -674,6 +680,100 @@ function WorkbenchListForActor({
     }
   }
 
+  const handleDetailActionFailure = (caught: unknown): void => {
+    const failure = failureOfError(caught)
+    if (failure.status === 404 || failure.status === 409) {
+      setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+      void recordsQuery.refetch()
+    } else {
+      setFeedback({ tone: 'error', text: failureText(failure) })
+    }
+  }
+
+  const openReassignForRecord = async (
+    record: WorkbenchRecordSummary,
+    trigger: HTMLElement | null,
+  ): Promise<void> => {
+    modalTriggerRef.current = trigger
+    setFeedback(null)
+    try {
+      if (record.recordType === 'clue') {
+        const detail = await triggerClueDetail(record.id).unwrap()
+        if (detail.status !== 'assigned' && detail.status !== 'verifying') {
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+          return
+        }
+        setReassignTarget({
+          targetType: 'clue',
+          id: detail.id,
+          clueNo: detail.clueNo,
+          title: detail.title,
+          revision: detail.revision,
+          currentAssigneeId: detail.assigneeId,
+        })
+      } else {
+        const detail = await triggerCaseDetail(record.id).unwrap()
+        if (detail.status !== 'in_progress') {
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+          return
+        }
+        setReassignTarget({
+          targetType: 'case',
+          id: detail.id,
+          clueNo: detail.caseNo,
+          title: detail.title,
+          revision: detail.revision,
+          currentAssigneeId: detail.assigneeId,
+        })
+      }
+    } catch (caught) {
+      handleDetailActionFailure(caught)
+    }
+  }
+
+  const openSuperviseForRecord = async (
+    record: WorkbenchRecordSummary,
+    trigger: HTMLElement | null,
+  ): Promise<void> => {
+    modalTriggerRef.current = trigger
+    setFeedback(null)
+    try {
+      if (record.recordType === 'clue') {
+        const detail = await triggerClueDetail(record.id).unwrap()
+        if (detail.status !== 'assigned' && detail.status !== 'verifying') {
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+          return
+        }
+        setSuperviseTarget({
+          targetType: 'clue',
+          targetId: detail.id,
+          recordNo: detail.clueNo,
+          title: detail.title,
+          revision: detail.revision,
+        })
+      } else {
+        const detail = await triggerCaseDetail(record.id).unwrap()
+        if (detail.status !== 'in_progress') {
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+          return
+        }
+        setSuperviseTarget({
+          targetType: 'case',
+          targetId: detail.id,
+          recordNo: detail.caseNo,
+          title: detail.title,
+          revision: detail.revision,
+        })
+      }
+    } catch (caught) {
+      handleDetailActionFailure(caught)
+    }
+  }
+
   const renderDefaultRowActions = (record: WorkbenchRecordSummary): ReactNode => {
     const target = workbenchRecordTargetPath(record)
     const openRecord = () => {
@@ -708,6 +808,36 @@ function WorkbenchListForActor({
             }}
           >
             分派
+          </Button>
+        ) : null}
+        {access.listActions.reassign ? (
+          <Button
+            size="small"
+            autoInsertSpace={false}
+            className="ne-workbench__action"
+            aria-label={`转派 ${record.recordNo} ${record.title}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              const trigger = event.currentTarget
+              void openReassignForRecord(record, trigger)
+            }}
+          >
+            转派
+          </Button>
+        ) : null}
+        {access.listActions.supervise ? (
+          <Button
+            size="small"
+            autoInsertSpace={false}
+            className="ne-workbench__action"
+            aria-label={`督办 ${record.recordNo} ${record.title}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              const trigger = event.currentTarget
+              void openSuperviseForRecord(record, trigger)
+            }}
+          >
+            督办
           </Button>
         ) : null}
       </>
@@ -855,6 +985,47 @@ function WorkbenchListForActor({
         }}
         onConflict={() => {
           setAssignTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+        }}
+      />
+      <AssignClueModal
+        open={reassignTarget !== null}
+        clue={reassignTarget}
+        mode="reassign"
+        onCancel={() => {
+          setReassignTarget(null)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={(_record, assignee) => {
+          setReassignTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: `已转派给 ${assignee.displayName}` })
+        }}
+        onConflict={() => {
+          setReassignTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+        }}
+      />
+      <SupervisionModal
+        open={superviseTarget !== null}
+        target={superviseTarget}
+        onCancel={() => {
+          setSuperviseTarget(null)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={() => {
+          setSuperviseTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: '已记录督办要求' })
+        }}
+        onConflict={() => {
+          setSuperviseTarget(null)
           returnFocusToTrigger()
           setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()

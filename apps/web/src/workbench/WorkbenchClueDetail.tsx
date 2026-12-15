@@ -4,7 +4,7 @@
 // - 无权限或不存在统一「无权访问或记录不存在」+「返回工作台」，不泄露标题或状态；
 // - 文档标题「<编号> <标题> · 系统全称」，无权空态不泄露标题；路由切换聚焦页面 h1；
 // - 「返回工作台」不使用 history.back()：有列表上下文则 pushState 回原地址（含 query）。
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from 'antd'
 import {
   CLUE_SOURCE_LABELS,
@@ -16,6 +16,7 @@ import {
   useAcceptWorkbenchClueMutation,
   useGetWorkbenchActorQuery,
   useGetWorkbenchClueQuery,
+  useGetWorkbenchSupervisionsQuery,
   useLazyGetWorkbenchCaseQuery,
 } from '../api.js'
 import { failureOfError, failureText } from '../session/failure.js'
@@ -31,9 +32,12 @@ import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
 import {
   AssignClueModal,
   ReturnToUnassignedModal,
+  SupervisionModal,
   type AssignClueModalTarget,
   type ReturnToUnassignedModalTarget,
+  type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
+import { SupervisionHistoryList } from './SupervisionHistory.js'
 
 const STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
@@ -69,7 +73,14 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [assignOpen, setAssignOpen] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
-  const triggerRef = useRef<HTMLElement | null>(null)
+  const [reassignOpen, setReassignOpen] = useState(false)
+  const [superviseOpen, setSuperviseOpen] = useState(false)
+  const activeActionRef = useRef<'assign' | 'return' | 'reassign' | 'supervise' | null>(null)
+  const pendingRefocusRef = useRef(false)
+  const assignTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const returnTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const reassignTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const superviseTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const lastActorIdRef = useRef<string | null>(null)
 
   // 路由切换（clueId 变化或挂载）后聚焦页面 h1。
@@ -82,6 +93,8 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     setFeedback(null)
     setAssignOpen(false)
     setReturnOpen(false)
+    setReassignOpen(false)
+    setSuperviseOpen(false)
   }, [clueId])
 
   useEffect(() => {
@@ -90,6 +103,10 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
       setFeedback(null)
       setAssignOpen(false)
       setReturnOpen(false)
+      setReassignOpen(false)
+      setSuperviseOpen(false)
+      activeActionRef.current = null
+      pendingRefocusRef.current = false
     }
     lastActorIdRef.current = actorQuery.data.id
   }, [actorQuery.data])
@@ -104,6 +121,10 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
   const loading = !noAccess && (!actorQuery.data || !clueQuery.data || actorQuery.isFetching || clueQuery.isFetching)
   const clue = !noAccess && !loading ? (clueQuery.data ?? null) : null
   const actor = actorQuery.data ?? null
+  const supervisionsQuery = useGetWorkbenchSupervisionsQuery(
+    { targetType: 'clue', targetId: clue?.id ?? clueId },
+    { skip: noAccess || loading || clue === null },
+  )
 
   const headingTitle = noAccess ? '无权访问或记录不存在' : clue ? clue.title : '线索详情'
   const headingDescription = clue && !noAccess ? `线索编号：${clue.clueNo}` : undefined
@@ -128,6 +149,8 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     decision?.actions.accept.visible && !decision.actions.accept.enabled,
   )
   const acceptReason = decision?.actions.accept.disabledReason ?? ACCEPT_DISABLED_REASON
+  const showReassign = Boolean(decision?.actions.reassign.visible && decision.actions.reassign.enabled)
+  const showSupervise = Boolean(decision?.actions.supervise.visible && decision.actions.supervise.enabled)
   const showEnterWorkspace = Boolean(
     clue &&
       decision?.workspace.canView &&
@@ -146,6 +169,8 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
   const showActions = Boolean(
     clue &&
       (showAssign ||
+        showReassign ||
+        showSupervise ||
         showAccept ||
         showAcceptDisabled ||
         showEnterWorkspace ||
@@ -187,10 +212,44 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     }
   }
 
-  const returnFocusToTrigger = () => {
-    const trigger = triggerRef.current
-    if (trigger && trigger.isConnected) {
-      trigger.focus()
+  // 详情重取期间按钮会暂时卸载；重取完成后把焦点归还到对应触发按钮。
+  useEffect(() => {
+    if (!pendingRefocusRef.current) return
+    if (loading || clue === null) return
+    pendingRefocusRef.current = false
+    const action = activeActionRef.current
+    const target =
+      action === 'assign'
+        ? assignTriggerRef.current
+        : action === 'return'
+          ? returnTriggerRef.current
+          : action === 'reassign'
+            ? reassignTriggerRef.current
+            : action === 'supervise'
+              ? superviseTriggerRef.current
+              : null
+    if (target && target.isConnected) target.focus()
+    else headingRef.current?.focus()
+  }, [loading, clue])
+
+  const returnFocusToTrigger = (): void => {
+    const action = activeActionRef.current
+    const target =
+      action === 'assign'
+        ? assignTriggerRef.current
+        : action === 'return'
+          ? returnTriggerRef.current
+          : action === 'reassign'
+            ? reassignTriggerRef.current
+            : action === 'supervise'
+              ? superviseTriggerRef.current
+              : null
+    if (target && target.isConnected) {
+      target.focus()
+      return
+    }
+    if (loading) {
+      pendingRefocusRef.current = true
       return
     }
     headingRef.current?.focus()
@@ -203,25 +262,51 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     window.dispatchEvent(new PopStateEvent('popstate'))
   }
 
-  const openAssign = (event: MouseEvent<HTMLElement>) => {
-    triggerRef.current = event.currentTarget
+  const openAssign = () => {
+    activeActionRef.current = 'assign'
+    pendingRefocusRef.current = false
     setFeedback(null)
     setAssignOpen(true)
   }
 
-  const openReturn = (event: MouseEvent<HTMLElement>) => {
-    triggerRef.current = event.currentTarget
+  const openReturn = () => {
+    activeActionRef.current = 'return'
+    pendingRefocusRef.current = false
     setFeedback(null)
     setReturnOpen(true)
   }
 
+  const openReassign = () => {
+    activeActionRef.current = 'reassign'
+    pendingRefocusRef.current = false
+    setFeedback(null)
+    setReassignOpen(true)
+  }
+
+  const openSupervise = () => {
+    activeActionRef.current = 'supervise'
+    pendingRefocusRef.current = false
+    setFeedback(null)
+    setSuperviseOpen(true)
+  }
+
   const assignTarget: AssignClueModalTarget | null = clue
     ? {
+        targetType: 'clue',
         id: clue.id,
         clueNo: clue.clueNo,
         title: clue.title,
         revision: clue.revision,
         currentAssigneeId: clue.assigneeId,
+      }
+    : null
+  const superviseTarget: SupervisionModalTarget | null = clue
+    ? {
+        targetType: 'clue',
+        targetId: clue.id,
+        recordNo: clue.clueNo,
+        title: clue.title,
+        revision: clue.revision,
       }
     : null
   const returnTarget: ReturnToUnassignedModalTarget | null = clue
@@ -296,12 +381,33 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
                 <div className="ne-card__body ne-workbench__action-row">
                   {showAssign ? (
                     <Button
+                      ref={assignTriggerRef}
                       type="primary"
                       htmlType="button"
                       autoInsertSpace={false}
                       onClick={openAssign}
                     >
                       分派
+                    </Button>
+                  ) : null}
+                  {showReassign ? (
+                    <Button
+                      ref={reassignTriggerRef}
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={openReassign}
+                    >
+                      转派
+                    </Button>
+                  ) : null}
+                  {showSupervise ? (
+                    <Button
+                      ref={superviseTriggerRef}
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={openSupervise}
+                    >
+                      督办
                     </Button>
                   ) : null}
                   {showAccept ? (
@@ -362,7 +468,13 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
                     </span>
                   ) : null}
                   {showReturn ? (
-                    <Button danger htmlType="button" autoInsertSpace={false} onClick={openReturn}>
+                    <Button
+                      ref={returnTriggerRef}
+                      danger
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={openReturn}
+                    >
                       退回未分派
                     </Button>
                   ) : null}
@@ -422,6 +534,20 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
                 </section>
               </div>
             </section>
+            <section
+              className="ne-card ne-workbench__supervision-card"
+              aria-label="督办记录"
+            >
+              <div className="ne-card__body">
+                <h3 className="ne-workbench__supervision-title">督办记录</h3>
+                <SupervisionHistoryList
+                  records={supervisionsQuery.data ?? []}
+                  loading={supervisionsQuery.isFetching && supervisionsQuery.data === undefined}
+                  error={supervisionsQuery.isError}
+                  onRetry={() => void supervisionsQuery.refetch()}
+                />
+              </div>
+            </section>
           </div>
         )}
       </section>
@@ -435,14 +561,64 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
         onAfterClose={returnFocusToTrigger}
         onSuccess={(_updated, assignee) => {
           setAssignOpen(false)
+          pendingRefocusRef.current = true
           returnFocusToTrigger()
           setFeedback({ tone: 'success', text: `已分派给 ${assignee.displayName}` })
         }}
         onConflict={() => {
           setAssignOpen(false)
+          pendingRefocusRef.current = true
           returnFocusToTrigger()
           setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
+        }}
+      />
+      <AssignClueModal
+        open={reassignOpen}
+        clue={assignTarget}
+        mode="reassign"
+        onCancel={() => {
+          setReassignOpen(false)
+          pendingRefocusRef.current = false
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={(_updated, assignee) => {
+          setReassignOpen(false)
+          pendingRefocusRef.current = true
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: `已转派给 ${assignee.displayName}` })
+        }}
+        onConflict={() => {
+          setReassignOpen(false)
+          pendingRefocusRef.current = true
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void clueQuery.refetch()
+        }}
+      />
+      <SupervisionModal
+        open={superviseOpen}
+        target={superviseTarget}
+        onCancel={() => {
+          setSuperviseOpen(false)
+          pendingRefocusRef.current = false
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={() => {
+          setSuperviseOpen(false)
+          pendingRefocusRef.current = true
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: '已记录督办要求' })
+        }}
+        onConflict={() => {
+          setSuperviseOpen(false)
+          pendingRefocusRef.current = true
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void clueQuery.refetch()
+          void supervisionsQuery.refetch()
         }}
       />
       <ReturnToUnassignedModal
@@ -455,11 +631,13 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
         onAfterClose={returnFocusToTrigger}
         onSuccess={() => {
           setReturnOpen(false)
+          pendingRefocusRef.current = true
           returnFocusToTrigger()
           setFeedback({ tone: 'success', text: '已退回未分派' })
         }}
         onConflict={() => {
           setReturnOpen(false)
+          pendingRefocusRef.current = true
           returnFocusToTrigger()
           setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
           void clueQuery.refetch()

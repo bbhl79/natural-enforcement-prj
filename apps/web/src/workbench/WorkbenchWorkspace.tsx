@@ -6,7 +6,7 @@
 // - 无权/不存在统一「无权访问或记录不存在」+「返回工作台」，不泄露标题、不自动重定向；
 // - 文档标题与路由切换聚焦 h1；只读/已结案状态按 accessMode 呈现提示。
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { Button } from 'antd'
+import { Button, ConfigProvider, Dropdown } from 'antd'
 import {
   workbenchCluePath,
   workbenchStatusLabel,
@@ -23,6 +23,7 @@ import {
 import {
   useGetWorkbenchActorQuery,
   useGetWorkbenchRecordsQuery,
+  useGetWorkbenchSupervisionsQuery,
   useGetWorkbenchWorkspaceQuery,
 } from '../api.js'
 import { PageHeader } from '../ui/PageHeader.js'
@@ -51,6 +52,13 @@ import {
   WorkspaceLeftRail,
   type WorkspaceRailEntry,
 } from './workspace/WorkspaceLeftRail.js'
+import {
+  AssignClueModal,
+  SupervisionModal,
+  type AssignClueModalTarget,
+  type SupervisionModalTarget,
+} from './WorkbenchDialogs.js'
+import { SupervisionHistoryList } from './SupervisionHistory.js'
 
 export interface WorkbenchWorkspaceProps {
   readonly workspaceId: string
@@ -76,11 +84,14 @@ function readonlyHintOf(status: string, accessMode: 'editable' | 'readonly'): st
   return '仅当前承办人可对话，当前为只读模式'
 }
 
+const WORKSPACE_STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
+
 export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspaceProps) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lastFocusKeyRef = useRef<string | null>(null)
   const deliverablesPanelId = useId()
   const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const moreButtonRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const hydratedPanelKeyRef = useRef<string | null>(null)
   const actorQuery = useGetWorkbenchActorQuery()
@@ -98,6 +109,12 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const [pendingHeadingFocus, setPendingHeadingFocus] = useState(false)
   const [summaryOverrides, setSummaryOverrides] = useState<Record<string, DeliverableSummary>>({})
   const [deletedDeliverableIds, setDeletedDeliverableIds] = useState<readonly string[]>([])
+  const [reassignOpen, setReassignOpen] = useState(false)
+  const [superviseOpen, setSuperviseOpen] = useState(false)
+  const [workspaceFeedback, setWorkspaceFeedback] = useState<{
+    tone: 'success' | 'error'
+    text: string
+  } | null>(null)
 
   // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
   const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
@@ -143,6 +160,26 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const actorIdValue = actor?.id ?? null
   const detailReady = detail !== null
   const editableWorkspace = detailReady && !effectiveNoAccess && accessMode === 'editable'
+  const showWorkspaceReassign = Boolean(
+    accessDecision?.actions.reassign.visible && accessDecision.actions.reassign.enabled,
+  )
+  const showWorkspaceSupervise = Boolean(
+    accessDecision?.actions.supervise.visible && accessDecision.actions.supervise.enabled,
+  )
+  const supervisionsQuery = useGetWorkbenchSupervisionsQuery(
+    {
+      targetType: detail?.record.recordType ?? 'clue',
+      targetId: detail?.record.id ?? '',
+    },
+    { skip: detail === null || effectiveNoAccess },
+  )
+
+  // 切换工作区或演示身份时清空上一工作区的弹窗与反馈状态。
+  useEffect(() => {
+    setReassignOpen(false)
+    setSuperviseOpen(false)
+    setWorkspaceFeedback(null)
+  }, [workspaceId, actorIdValue])
 
   // 左栏状态：当前工作区各 Bot 草稿标识（只读不读取/不展示遗留草稿）。
   const [draftBots, setDraftBots] = useState<Partial<Record<BotId, boolean>>>({})
@@ -533,6 +570,71 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
 
   const readonlyText = detail ? readonlyHintOf(detail.record.status, accessMode) : null
 
+  const workspaceReassignTarget: AssignClueModalTarget | null = detail
+    ? {
+        targetType: detail.record.recordType,
+        id: detail.record.id,
+        clueNo: detail.record.recordNo,
+        title: detail.record.title,
+        revision: detail.record.revision,
+        currentAssigneeId: detail.record.assigneeId,
+      }
+    : null
+  const workspaceSuperviseTarget: SupervisionModalTarget | null = detail
+    ? {
+        targetType: detail.record.recordType,
+        targetId: detail.record.id,
+        recordNo: detail.record.recordNo,
+        title: detail.record.title,
+        revision: detail.record.revision,
+      }
+    : null
+
+  const moreMenuItems: Array<{ key: string; label: string }> = []
+  if (showWorkspaceReassign) moreMenuItems.push({ key: 'reassign', label: '转派' })
+  if (showWorkspaceSupervise) moreMenuItems.push({ key: 'supervise', label: '督办' })
+
+  const returnWorkspaceFocus = (): void => {
+    const trigger = moreButtonRef.current
+    if (trigger && trigger.isConnected) {
+      trigger.focus()
+      return
+    }
+    headingRef.current?.focus()
+  }
+
+  const handleMoreMenuClick = (info: { key: string }): void => {
+    if (info.key === 'reassign') {
+      setWorkspaceFeedback(null)
+      setReassignOpen(true)
+      return
+    }
+    if (info.key === 'supervise') {
+      setWorkspaceFeedback(null)
+      setSuperviseOpen(true)
+    }
+  }
+
+  const refreshWorkspaceAfterConflict = (): void => {
+    void workspaceQuery.refetch()
+    void recordsQuery.refetch()
+    void supervisionsQuery.refetch()
+  }
+
+  const workspaceFeedbackNode = workspaceFeedback ? (
+    <div
+      className={
+        workspaceFeedback.tone === 'error'
+          ? 'ne-workbench__feedback ne-workbench__feedback--error'
+          : 'ne-workbench__feedback'
+      }
+      role={workspaceFeedback.tone === 'error' ? 'alert' : 'status'}
+      data-testid="workbench-workspace-feedback"
+    >
+      {workspaceFeedback.text}
+    </div>
+  ) : null
+
   return (
     <div
       className="ne-workbench__workspace-root"
@@ -605,8 +707,37 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
               >
                 成果
               </Button>
+              {moreMenuItems.length > 0 ? (
+                <ConfigProvider theme={{ token: { motion: false } }}>
+                  <Dropdown
+                    trigger={['click']}
+                    menu={{ items: moreMenuItems, onClick: handleMoreMenuClick }}
+                  >
+                    <Button
+                      ref={moreButtonRef}
+                      data-testid="workbench-workspace-more"
+                      htmlType="button"
+                      autoInsertSpace={false}
+                    >
+                      更多
+                    </Button>
+                  </Dropdown>
+                </ConfigProvider>
+              ) : null}
             </div>
           </header>
+          {workspaceFeedbackNode}
+          {detail ? (
+            <section className="ne-workbench__ws-supervision" aria-label="督办记录">
+              <h3 className="ne-workbench__ws-supervision-title">督办记录</h3>
+              <SupervisionHistoryList
+                records={supervisionsQuery.data ?? []}
+                loading={supervisionsQuery.isFetching && supervisionsQuery.data === undefined}
+                error={supervisionsQuery.isError}
+                onRetry={() => void supervisionsQuery.refetch()}
+              />
+            </section>
+          ) : null}
           {detail ? (
             <WorkspaceConversationPanel
               workspaceId={workspaceId}
@@ -643,6 +774,47 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           />
         ) : null}
       </div>
+      <AssignClueModal
+        open={reassignOpen && workspaceReassignTarget !== null}
+        clue={workspaceReassignTarget}
+        mode="reassign"
+        onCancel={() => {
+          setReassignOpen(false)
+          returnWorkspaceFocus()
+        }}
+        onAfterClose={returnWorkspaceFocus}
+        onSuccess={(_record, assignee) => {
+          setReassignOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'success', text: `已转派给 ${assignee.displayName}` })
+        }}
+        onConflict={() => {
+          setReassignOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          refreshWorkspaceAfterConflict()
+        }}
+      />
+      <SupervisionModal
+        open={superviseOpen && workspaceSuperviseTarget !== null}
+        target={workspaceSuperviseTarget}
+        onCancel={() => {
+          setSuperviseOpen(false)
+          returnWorkspaceFocus()
+        }}
+        onAfterClose={returnWorkspaceFocus}
+        onSuccess={() => {
+          setSuperviseOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'success', text: '已记录督办要求' })
+        }}
+        onConflict={() => {
+          setSuperviseOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          refreshWorkspaceAfterConflict()
+        }}
+      />
     </div>
   )
 }

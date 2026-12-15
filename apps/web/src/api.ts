@@ -15,6 +15,7 @@ import {
   AUTH_ROUTES,
   CallerScopesSchema,
   CaseDetailSchema,
+  CaseRecordSchema,
   ClueDetailSchema,
   ClueRecordSchema,
   ConversationMessagePageSchema,
@@ -39,14 +40,20 @@ import {
   RoleDefinitionSchema,
   RoleListSchema,
   SendConversationMessageResponseSchema,
+  SupervisionListSchema,
+  SupervisionRecordSchema,
   WORKBENCH_API_ROUTES,
   WorkbenchRecordSummaryPageSchema,
   WorkspaceDetailSchema,
   workbenchCaseApiPath,
+  workbenchCaseReassignApiPath,
+  workbenchCaseSupervisionsApiPath,
   workbenchClueAcceptApiPath,
   workbenchClueApiPath,
   workbenchClueAssignApiPath,
+  workbenchClueReassignApiPath,
   workbenchClueReturnToUnassignedApiPath,
+  workbenchClueSupervisionsApiPath,
   workbenchDeliverableApiPath,
   workbenchDeliverableVersionApiPath,
   workbenchDeliverableVersionRestoreApiPath,
@@ -57,6 +64,7 @@ import {
   workbenchWorkspaceDeliverablesApiPath,
   workbenchWorkspaceMessagesApiPath,
   type AcceptClueRequest,
+  type AppendSupervisionRequest,
   type AssignableUsers,
   type AssignClueRequest,
   type AssignMarkDto,
@@ -64,6 +72,7 @@ import {
   type BotId,
   type CallerScopes,
   type CaseDetail,
+  type CaseRecord,
   type ClueDetail,
   type ClueRecord,
   type ConversationMessage,
@@ -87,6 +96,7 @@ import {
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
+  type ReassignRequest,
   type RenameDeliverableRequest,
   type RestoreDeliverableVersionRequest,
   type ReturnToUnassignedRequest,
@@ -95,6 +105,8 @@ import {
   type SaveDeliverableVersionRequest,
   type SendConversationMessageRequest,
   type SendConversationMessageResponse,
+  type SupervisionRecord,
+  type SupervisionTargetType,
   type UpdateRoleRequest,
   type WorkbenchRecordSummaryPage,
   type WorkbenchRecordsQueryParams,
@@ -342,6 +354,55 @@ export const neApi = createApi({
       invalidatesTags: ['WorkbenchRecords'],
     }),
 
+    // 工作台（#210）：转派线索/案件与督办记录查询/追加。复用 WorkbenchRecords 标签。
+    reassignWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: ReassignRequest }>({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueReassignApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    reassignWorkbenchCase: b.mutation<CaseRecord, { caseId: string; body: ReassignRequest }>({
+      query: ({ caseId, body }) => ({
+        url: workbenchCaseReassignApiPath(caseId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(CaseRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    getWorkbenchSupervisions: b.query<
+      SupervisionRecord[],
+      { targetType: SupervisionTargetType; targetId: string }
+    >({
+      query: ({ targetType, targetId }) =>
+        targetType === 'clue'
+          ? workbenchClueSupervisionsApiPath(targetId)
+          : workbenchCaseSupervisionsApiPath(targetId),
+      transformResponse: validated(SupervisionListSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    appendWorkbenchSupervision: b.mutation<
+      SupervisionRecord,
+      { targetType: SupervisionTargetType; targetId: string; body: AppendSupervisionRequest }
+    >({
+      query: ({ targetType, targetId, body }) => ({
+        url:
+          targetType === 'clue'
+            ? workbenchClueSupervisionsApiPath(targetId)
+            : workbenchCaseSupervisionsApiPath(targetId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(SupervisionRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
     // 工作台（#203）：受理线索、工作区三栏骨架与案件详情。复用 WorkbenchRecords 标签。
     acceptWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: AcceptClueRequest }>({
       query: ({ clueId, body }) => ({
@@ -542,6 +603,10 @@ export const {
   useCreateWorkbenchClueMutation,
   useAssignWorkbenchClueMutation,
   useReturnWorkbenchClueToUnassignedMutation,
+  useReassignWorkbenchClueMutation,
+  useReassignWorkbenchCaseMutation,
+  useGetWorkbenchSupervisionsQuery,
+  useAppendWorkbenchSupervisionMutation,
   useAcceptWorkbenchClueMutation,
   useGetWorkbenchCaseQuery,
   useLazyGetWorkbenchCaseQuery,
