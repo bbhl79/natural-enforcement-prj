@@ -18,7 +18,7 @@ import { accountRecoveryPath, loginPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
 import { clearBusinessReturnTo } from './return-to.js'
 import { WorkbenchRouteView } from './WorkbenchRoutes.js'
-import { BUSINESS_HOME, isNonBusinessPath } from './workbench-routes.js'
+import { BUSINESS_HOME, isNonBusinessPath, matchWorkbenchRoute } from './workbench-routes.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
@@ -105,10 +105,13 @@ function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: bo
     }
   }
   const online = health.data?.status === 'ok'
+  const route = matchWorkbenchRoute(pathname)
+  const fullBleed = route?.kind === 'workspace' || route?.kind === 'bot'
 
   return (
     <AppShell
       portal="business"
+      fullBleed={fullBleed}
       user={
         current.data
           ? {

@@ -1,0 +1,377 @@
+// 办案工作页三栏骨架（#203 / SPEC §2、§3、§7、§8、§10）：
+// - `/workbench/workspaces/:workspaceId` 与 `.../bots/:botId`；
+// - 缺省/非法 botId 按「用户 + 工作区」记忆否则目录第一个回退，并用 replaceState 补全；
+// - 左栏切换 Bot/工作区用 pushState，popstate 恢复地址；桌面左栏切换不移焦点；
+// - 三栏：左栏 Bot+工作区列表、中栏当前 (workspaceId, botId) 对话占位、右栏默认关闭；
+// - 无权/不存在统一「无权访问或记录不存在」+「返回工作台」，不泄露标题、不自动重定向；
+// - 文档标题与路由切换聚焦 h1；只读/已结案状态按 accessMode 呈现提示。
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Button } from 'antd'
+import {
+  workbenchCluePath,
+  workbenchStatusLabel,
+  workbenchWorkspaceBotPath,
+  type BotId,
+  type CaseStatus,
+  type ClueStatus,
+  type DemoActor,
+} from '@ne/contracts'
+import {
+  useGetWorkbenchActorQuery,
+  useGetWorkbenchRecordsQuery,
+  useGetWorkbenchWorkspaceQuery,
+} from '../api.js'
+import { PageHeader } from '../ui/PageHeader.js'
+import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
+import { SYSTEM_NAME } from '../ui/system-name.js'
+import { resolveCaseAccess, resolveClueAccess } from './access.js'
+import { resolveDemoActor } from './actor.js'
+import { DEFAULT_WORKBENCH_BOT_ID, WORKBENCH_BOT_CATALOG, findWorkbenchBot, isWorkbenchBotId, resolveDefaultWorkbenchBotId } from './bot-catalog.js'
+import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
+import {
+  consumeLeftRailNavigation,
+  navigatePush,
+  navigateWorkspaceLeftRail,
+  replaceCanonicalPath,
+} from './navigation.js'
+import { writeLastSelectedBot } from './user-prefs.js'
+import { WorkspaceConversationPanel } from './workspace/WorkspaceConversationPanel.js'
+import { WorkspaceDeliverablesPanel } from './workspace/WorkspaceDeliverablesPanel.js'
+import {
+  WorkspaceLeftRail,
+  type WorkspaceRailEntry,
+} from './workspace/WorkspaceLeftRail.js'
+
+export interface WorkbenchWorkspaceProps {
+  readonly workspaceId: string
+  readonly botId: string | null
+}
+
+function statusTone(status: string): StatusTone {
+  switch (status) {
+    case 'closed':
+      return 'success'
+    case 'unassigned':
+      return 'warning'
+    case 'converted':
+      return 'neutral'
+    default:
+      return 'brand'
+  }
+}
+
+function readonlyHintOf(status: string, accessMode: 'editable' | 'readonly'): string | null {
+  if (accessMode !== 'readonly') return null
+  if (status === 'closed') return '已结案，对话内容只读'
+  return '仅当前承办人可对话，当前为只读模式'
+}
+
+export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspaceProps) {
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const lastFocusKeyRef = useRef<string | null>(null)
+  const deliverablesPanelId = useId()
+  const actorQuery = useGetWorkbenchActorQuery()
+  const workspaceQuery = useGetWorkbenchWorkspaceQuery(workspaceId, {
+    refetchOnMountOrArgChange: true,
+  })
+  const recordsQuery = useGetWorkbenchRecordsQuery(
+    { view: 'all', pageSize: 50 },
+    { refetchOnMountOrArgChange: true },
+  )
+  const [rightOpen, setRightOpen] = useState(false)
+
+  // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
+  const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
+  const rawDetail = workspaceQuery.data
+  const detail =
+    rawDetail !== undefined && rawDetail.workspaceId === workspaceId ? rawDetail : null
+  const noAccess = Boolean(actorQuery.isError || workspaceQuery.isError)
+
+  const accessDecision = useMemo(() => {
+    if (!actor || !detail) return null
+    const record = detail.record
+    return record.recordType === 'case'
+      ? resolveCaseAccess(actor, {
+          status: record.status as CaseStatus,
+          assigneeId: record.assigneeId,
+          workspaceId,
+          accessMode: detail.accessMode,
+        })
+      : resolveClueAccess(actor, {
+          status: record.status as ClueStatus,
+          assigneeId: record.assigneeId,
+          workspaceId,
+          accessMode: detail.accessMode,
+        })
+  }, [actor, detail, workspaceId])
+
+  const effectiveNoAccess = Boolean(
+    noAccess ||
+      (actor !== null &&
+        detail !== null &&
+        accessDecision !== null &&
+        (!accessDecision.canView || !accessDecision.workspace.canView)),
+  )
+  const accessMode = accessDecision?.accessMode ?? detail?.accessMode ?? 'readonly'
+
+  const requestedBot = botId !== null && isWorkbenchBotId(botId) ? botId : null
+  const fallbackBotId: BotId = actor
+    ? resolveDefaultWorkbenchBotId(actor.id, workspaceId)
+    : DEFAULT_WORKBENCH_BOT_ID
+  const effectiveBotId: BotId = requestedBot ?? fallbackBotId
+  const activeBot = findWorkbenchBot(effectiveBotId) ?? WORKBENCH_BOT_CATALOG[0]!
+
+  // 身份重取期间不把上一身份记录的标题写入文档标题。
+  const visibleDetail = actor !== null ? detail : null
+  const recordNo = visibleDetail?.record.recordNo ?? null
+  const recordTitle = visibleDetail?.record.title ?? null
+  const viewReady = effectiveNoAccess || (actor !== null && detail !== null)
+
+  // 切换工作区时关闭右栏（默认关闭），不移动桌面左栏焦点。
+  useEffect(() => {
+    setRightOpen(false)
+  }, [workspaceId])
+
+  // 文档标题：使用 SYSTEM_NAME；无权/不存在不泄露标题。
+  useEffect(() => {
+    if (effectiveNoAccess) {
+      document.title = `无权访问或记录不存在 · ${SYSTEM_NAME}`
+      return
+    }
+    if (recordNo !== null && recordTitle !== null) {
+      document.title = `${recordNo} ${recordTitle} · 办案工作页 · ${SYSTEM_NAME}`
+      return
+    }
+    document.title = `办案工作页 · ${SYSTEM_NAME}`
+  }, [effectiveNoAccess, recordNo, recordTitle])
+
+  // 路由切换聚焦 h1；桌面左栏切换（pushState）跳过，保持所点按钮焦点。
+  useEffect(() => {
+    if (!viewReady) return
+    const key = `${workspaceId}:${botId ?? ''}:${effectiveNoAccess ? 'none' : 'ready'}`
+    if (lastFocusKeyRef.current === key) return
+    lastFocusKeyRef.current = key
+    if (consumeLeftRailNavigation()) return
+    headingRef.current?.focus()
+  }, [workspaceId, botId, viewReady, effectiveNoAccess])
+
+  // 缺省/非法 botId：补全为默认 Bot 并用 replaceState 修正 URL；同时记住用户+工作区选中 Bot。
+  useEffect(() => {
+    if (!actor || !detail || effectiveNoAccess) return
+    const desired = workbenchWorkspaceBotPath(workspaceId, effectiveBotId)
+    replaceCanonicalPath(desired)
+    writeLastSelectedBot(actor.id, workspaceId, effectiveBotId)
+    // 返回工作台时高亮当前工作区对应记录行。
+    writeRecentViewedRecord(actor.id, {
+      recordType: detail.record.recordType,
+      id: detail.record.id,
+      workspaceId,
+    })
+  }, [actor, detail, effectiveNoAccess, workspaceId, effectiveBotId])
+
+  const railWorkspaces = useMemo<WorkspaceRailEntry[]>(() => {
+    const entries: WorkspaceRailEntry[] = []
+    const seen = new Set<string>()
+    for (const item of recordsQuery.data?.items ?? []) {
+      if (item.workspaceId === null || seen.has(item.workspaceId)) continue
+      seen.add(item.workspaceId)
+      entries.push({
+        workspaceId: item.workspaceId,
+        recordNo: item.recordNo,
+        title: item.title,
+      })
+    }
+    if (detail && !seen.has(workspaceId)) {
+      entries.unshift({
+        workspaceId,
+        recordNo: detail.record.recordNo,
+        title: detail.record.title,
+      })
+    }
+    return entries
+  }, [recordsQuery.data, detail, workspaceId])
+
+  const handleBack = () => {
+    const userId = actor?.id ?? resolveDemoActor().id
+    navigatePush(resolveWorkbenchBackPath(userId))
+  }
+
+  const handleSelectBot = (nextBotId: BotId) => {
+    if (!actor) return
+    if (nextBotId === effectiveBotId) return
+    writeLastSelectedBot(actor.id, workspaceId, nextBotId)
+    navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(workspaceId, nextBotId))
+  }
+
+  const handleSelectWorkspace = (targetWorkspaceId: string) => {
+    if (!actor || targetWorkspaceId === workspaceId) return
+    const targetBot = resolveDefaultWorkbenchBotId(actor.id, targetWorkspaceId)
+    navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(targetWorkspaceId, targetBot))
+  }
+
+  const handleSourceClueClick = (event: MouseEvent<HTMLAnchorElement>, clueId: string) => {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return
+    }
+    event.preventDefault()
+    navigatePush(workbenchCluePath(clueId))
+  }
+
+  if (effectiveNoAccess) {
+    return (
+      <section
+        className="ne-workbench ne-workbench__workspace-noaccess"
+        data-testid="workbench-workspace"
+      >
+        <PageHeader
+          title="无权访问或记录不存在"
+          description="请确认工作区地址是否正确，或联系主管确认访问权限后重试。"
+          titleRef={headingRef}
+          titleTabIndex={-1}
+          titleTestId="workbench-title"
+          extra={
+            <Button
+              data-testid="back-to-workbench"
+              htmlType="button"
+              autoInsertSpace={false}
+              onClick={handleBack}
+            >
+              返回工作台
+            </Button>
+          }
+        />
+      </section>
+    )
+  }
+
+  if (actor === null) {
+    return (
+      <section
+        className="ne-workbench ne-workbench__workspace-loading"
+        data-testid="workbench-workspace"
+      >
+        <PageHeader
+          title="办案工作页"
+          description="正在加载工作区…"
+          titleRef={headingRef}
+          titleTabIndex={-1}
+          titleTestId="workbench-title"
+          extra={
+            <Button
+              data-testid="back-to-workbench"
+              htmlType="button"
+              autoInsertSpace={false}
+              onClick={handleBack}
+            >
+              返回工作台
+            </Button>
+          }
+        />
+        <span role="status" aria-live="polite" data-testid="workbench-workspace-loading">
+          加载中…
+        </span>
+      </section>
+    )
+  }
+
+  const readonlyText = detail ? readonlyHintOf(detail.record.status, accessMode) : null
+
+  return (
+    <div
+      className="ne-workbench__workspace-root"
+      data-testid="workbench-workspace"
+      data-access-mode={detail ? accessMode : undefined}
+    >
+      <div className="ne-workbench__workspace">
+        <WorkspaceLeftRail
+          bots={WORKBENCH_BOT_CATALOG}
+          activeBotId={effectiveBotId}
+          hasSelectedWorkspace={detail !== null}
+          currentWorkspaceId={detail ? workspaceId : null}
+          workspaces={railWorkspaces}
+          unreadTotal={0}
+          onSelectBot={handleSelectBot}
+          onSelectWorkspace={handleSelectWorkspace}
+        />
+        <section className="ne-workbench__center" aria-label="对话">
+          <header className="ne-workbench__ws-header">
+            <div className="ne-workbench__ws-heading">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="ne-page-head__title ne-workbench__ws-title"
+                data-testid="workbench-title"
+                title={recordTitle ?? undefined}
+              >
+                {recordTitle ?? '办案工作页'}
+              </h1>
+              {detail ? (
+                <div className="ne-workbench__ws-meta">
+                  <span className="ne-workbench__ws-no">{detail.record.recordNo}</span>
+                  <StatusTag tone={statusTone(detail.record.status)}>
+                    {workbenchStatusLabel(detail.record.status)}
+                  </StatusTag>
+                </div>
+              ) : null}
+              {detail && detail.record.recordType === 'case' ? (
+                <a
+                  className="ne-workbench__source-link"
+                  href={workbenchCluePath(detail.sourceClue.id)}
+                  onClick={(event) => handleSourceClueClick(event, detail.sourceClue.id)}
+                >
+                  来源线索 {detail.sourceClue.clueNo}
+                </a>
+              ) : null}
+            </div>
+            <div className="ne-workbench__ws-actions">
+              <Button
+                data-testid="back-to-workbench"
+                htmlType="button"
+                autoInsertSpace={false}
+                onClick={handleBack}
+              >
+                返回工作台
+              </Button>
+              <Button
+                data-testid="workbench-deliverables-toggle"
+                htmlType="button"
+                autoInsertSpace={false}
+                aria-expanded={rightOpen}
+                aria-controls={deliverablesPanelId}
+                disabled={detail === null}
+                onClick={() => setRightOpen((open) => !open)}
+              >
+                成果
+              </Button>
+            </div>
+          </header>
+          {detail ? (
+            <WorkspaceConversationPanel bot={activeBot} readonlyText={readonlyText} />
+          ) : (
+            <div className="ne-workbench__conversation" data-testid="workbench-conversation">
+              <h2 className="ne-workbench__conversation-title">{activeBot.name}</h2>
+              <p className="ne-workbench__placeholder" role="status">
+                正在加载工作区…
+              </p>
+            </div>
+          )}
+        </section>
+        {rightOpen && detail ? (
+          <WorkspaceDeliverablesPanel
+            panelId={deliverablesPanelId}
+            deliverables={detail.deliverables}
+            onClose={() => setRightOpen(false)}
+          />
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+export default WorkbenchWorkspace

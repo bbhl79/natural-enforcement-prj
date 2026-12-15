@@ -112,6 +112,10 @@ export function workbenchClueReturnToUnassignedApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueReturnToUnassigned.replace(':clueId', encodeSegment(clueId))
 }
 
+export function workbenchClueAcceptApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueAccept.replace(':clueId', encodeSegment(clueId))
+}
+
 export function workbenchClueSupervisionsApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueSupervisions.replace(':clueId', encodeSegment(clueId))
 }
@@ -485,6 +489,333 @@ export const CaseWorkspaceSchema = z
   .strict()
 export type CaseWorkspace = z.infer<typeof CaseWorkspaceSchema>
 
+// ---------- Bot 标识（供 Bot 目录与对话/消息实体共用） ----------
+
+export const BOT_IDS = ['clue-verification', 'document-drafting', 'regulation-search'] as const
+export const BotIdSchema = z.enum(BOT_IDS)
+export type BotId = z.infer<typeof BotIdSchema>
+
+/** 线索详情/案件详情/工作区中复用的来源线索摘要。 */
+export const SourceClueSummarySchema = z
+  .object({
+    id: uuid,
+    clueNo: z.string().min(1),
+    title: z.string().min(1),
+    status: ClueStatusSchema,
+    source: ClueSourceSchema,
+    assigneeId: uuid.nullable(),
+    workspaceId: uuid.nullable(),
+    caseId: uuid.nullable(),
+  })
+  .strict()
+export type SourceClueSummary = z.infer<typeof SourceClueSummarySchema>
+
+/** 受理线索请求：只接收 expectedRevision。 */
+export const AcceptClueRequestSchema = z
+  .object({
+    expectedRevision: revision,
+  })
+  .strict()
+export type AcceptClueRequest = z.infer<typeof AcceptClueRequestSchema>
+
+/** 受理成功返回更新后的线索记录（status=verifying，携带 workspaceId）。 */
+export const AcceptClueResponseSchema = ClueRecordSchema
+export type AcceptClueResponse = z.infer<typeof AcceptClueResponseSchema>
+
+export const WorkbenchWorkspaceParamsSchema = z
+  .object({
+    workspaceId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchWorkspaceParams = z.infer<typeof WorkbenchWorkspaceParamsSchema>
+
+export const WorkbenchCaseParamsSchema = z
+  .object({
+    caseId: z.string().min(1),
+  })
+  .strict()
+export type WorkbenchCaseParams = z.infer<typeof WorkbenchCaseParamsSchema>
+
+/** 案件详情（GET /api/workbench/cases/:caseId）：案件记录 + 来源线索摘要 + 案件办理入口 accessMode。 */
+export const CaseDetailSchema = CaseRecordSchema.extend({
+  sourceClue: SourceClueSummarySchema,
+  accessMode: ClueAccessModeSchema,
+}).strict()
+export type CaseDetail = z.infer<typeof CaseDetailSchema>
+
+/** 工作区记录投影：当前工作区对应的线索或案件（含来源线索摘要与 workspaceId）。 */
+export const WorkspaceRecordSchema = z
+  .discriminatedUnion('recordType', [
+    z
+      .object({
+        recordType: z.literal('clue'),
+        id: uuid,
+        recordNo: z.string().min(1),
+        title: z.string().min(1),
+        status: ClueStatusSchema,
+        assigneeId: uuid.nullable(),
+        workspaceId: uuid,
+        sourceClue: SourceClueSummarySchema,
+        updatedAt: isoTimestamp,
+        revision,
+      })
+      .strict(),
+    z
+      .object({
+        recordType: z.literal('case'),
+        id: uuid,
+        recordNo: z.string().min(1),
+        title: z.string().min(1),
+        status: CaseStatusSchema,
+        assigneeId: uuid.nullable(),
+        workspaceId: uuid,
+        sourceClue: SourceClueSummarySchema,
+        updatedAt: isoTimestamp,
+        revision,
+      })
+      .strict(),
+  ])
+export type WorkspaceRecord = z.infer<typeof WorkspaceRecordSchema>
+
+// ---------- 对话与消息实体（#203 先行契约；#204 实施对话） ----------
+
+export const CONVERSATION_GENERATION_STATUSES = ['idle', 'streaming', 'stopped', 'failed'] as const
+export const ConversationGenerationStatusSchema = z.enum(CONVERSATION_GENERATION_STATUSES)
+export type ConversationGenerationStatus = z.infer<typeof ConversationGenerationStatusSchema>
+
+export const ConversationSchema = z
+  .object({
+    id: uuid,
+    workspaceId: uuid,
+    botId: BotIdSchema,
+    createdAt: isoTimestamp,
+    updatedAt: isoTimestamp,
+  })
+  .strict()
+export type Conversation = z.infer<typeof ConversationSchema>
+
+export const ConversationMessageCardSchema = z
+  .object({
+    type: z.literal('deliverable_ready'),
+    deliverableId: uuid,
+    deliverableTitle: z.string().min(1),
+    versionId: uuid,
+    versionNumber: z.number().int().positive(),
+  })
+  .strict()
+export type ConversationMessageCard = z.infer<typeof ConversationMessageCardSchema>
+
+export const CONVERSATION_MESSAGE_ROLES = ['user', 'assistant'] as const
+export const ConversationMessageRoleSchema = z.enum(CONVERSATION_MESSAGE_ROLES)
+export type ConversationMessageRole = z.infer<typeof ConversationMessageRoleSchema>
+
+export const CONVERSATION_REPLY_STATUSES = ['streaming', 'completed', 'stopped', 'failed'] as const
+export const ConversationReplyStatusSchema = z.enum(CONVERSATION_REPLY_STATUSES)
+export type ConversationReplyStatus = z.infer<typeof ConversationReplyStatusSchema>
+
+export const ConversationMessageSchema = z
+  .object({
+    id: uuid,
+    conversationId: uuid,
+    workspaceId: uuid,
+    botId: BotIdSchema,
+    role: ConversationMessageRoleSchema,
+    content: z.string(),
+    card: ConversationMessageCardSchema.nullable(),
+    replyStatus: ConversationReplyStatusSchema.nullable(),
+    createdAt: isoTimestamp,
+    completedAt: isoTimestamp.nullable(),
+  })
+  .strict()
+  .superRefine((message, ctx) => {
+    if (message.role === 'user' && message.replyStatus !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['replyStatus'],
+        message: '用户消息的 replyStatus 恒为 null',
+      })
+    }
+  })
+export type ConversationMessage = z.infer<typeof ConversationMessageSchema>
+
+/** 工作区 GET 返回的对话摘要：含对话级生成状态（最新助手消息 completed 推导为 idle）。 */
+export const ConversationSummarySchema = z
+  .object({
+    id: uuid,
+    workspaceId: uuid,
+    botId: BotIdSchema,
+    generationStatus: ConversationGenerationStatusSchema,
+    messageCount: z.number().int().min(0),
+    lastMessageAt: isoTimestamp.nullable(),
+    updatedAt: isoTimestamp,
+  })
+  .strict()
+export type ConversationSummary = z.infer<typeof ConversationSummarySchema>
+
+// ---------- 成果与版本实体（#203 先行契约；#206 实施成果） ----------
+
+export const DELIVERABLE_KINDS = ['markdown', 'table'] as const
+export const DeliverableKindSchema = z.enum(DELIVERABLE_KINDS)
+export type DeliverableKind = z.infer<typeof DeliverableKindSchema>
+
+export const DELIVERABLE_ORIGINS = ['seed', 'bot', 'manual'] as const
+export const DeliverableOriginSchema = z.enum(DELIVERABLE_ORIGINS)
+export type DeliverableOrigin = z.infer<typeof DeliverableOriginSchema>
+
+export const DELIVERABLE_TABLE_CELL_MAX = 500
+export const DELIVERABLE_TABLE_ROW_MAX = 100
+export const DELIVERABLE_TITLE_MAX = 50
+export const DELIVERABLE_VERSION_NOTE_MAX = 100
+
+const tableCellSchema = z.string().max(DELIVERABLE_TABLE_CELL_MAX)
+
+export const DeliverableTableRowSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    item: tableCellSchema,
+    finding: tableCellSchema,
+    remark: tableCellSchema,
+  })
+  .strict()
+export type DeliverableTableRow = z.infer<typeof DeliverableTableRowSchema>
+
+export const DeliverableMarkdownContentSchema = z
+  .object({
+    kind: z.literal('markdown'),
+    markdown: z.string(),
+  })
+  .strict()
+export type DeliverableMarkdownContent = z.infer<typeof DeliverableMarkdownContentSchema>
+
+export const DeliverableTableContentSchema = z
+  .object({
+    kind: z.literal('table'),
+    template: z.literal('verification_points'),
+    rows: z.array(DeliverableTableRowSchema).max(DELIVERABLE_TABLE_ROW_MAX),
+  })
+  .strict()
+export type DeliverableTableContent = z.infer<typeof DeliverableTableContentSchema>
+
+/** 按 kind 判别的成果内容联合。 */
+export const DeliverableContentSchema = z.discriminatedUnion('kind', [
+  DeliverableMarkdownContentSchema,
+  DeliverableTableContentSchema,
+])
+export type DeliverableContent = z.infer<typeof DeliverableContentSchema>
+
+export const DeliverableVersionSavedBySchema = z
+  .object({
+    id: z.string().min(1),
+    displayName: z.string().min(1),
+    kind: z.enum(['user', 'bot']),
+  })
+  .strict()
+export type DeliverableVersionSavedBy = z.infer<typeof DeliverableVersionSavedBySchema>
+
+export const DeliverableVersionSchema = z
+  .object({
+    id: uuid,
+    deliverableId: uuid,
+    workspaceId: uuid,
+    versionNumber: z.number().int().positive(),
+    note: z.string().max(DELIVERABLE_VERSION_NOTE_MAX).nullable(),
+    content: DeliverableContentSchema,
+    savedBy: DeliverableVersionSavedBySchema,
+    createdAt: isoTimestamp,
+  })
+  .strict()
+export type DeliverableVersion = z.infer<typeof DeliverableVersionSchema>
+
+const deliverableTitleSchema = z
+  .string()
+  .min(1)
+  .max(DELIVERABLE_TITLE_MAX)
+  .refine((value) => value.trim().length > 0, { message: '成果标题不能只包含空白字符' })
+
+export const DeliverableSchema = z
+  .object({
+    id: uuid,
+    workspaceId: uuid,
+    title: deliverableTitleSchema,
+    kind: DeliverableKindSchema,
+    origin: DeliverableOriginSchema,
+    latestVersionId: uuid.nullable(),
+    latestVersionNumber: z.number().int().min(0),
+    createdAt: isoTimestamp,
+    updatedAt: isoTimestamp,
+    revision,
+  })
+  .strict()
+  .superRefine((deliverable, ctx) => {
+    if (deliverable.latestVersionNumber === 0 && deliverable.latestVersionId !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['latestVersionId'],
+        message: 'latestVersionNumber 为 0 时 latestVersionId 必须为 null',
+      })
+    }
+    if (deliverable.latestVersionNumber > 0 && deliverable.latestVersionId === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['latestVersionId'],
+        message: 'latestVersionNumber 大于 0 时 latestVersionId 必填',
+      })
+    }
+  })
+export type Deliverable = z.infer<typeof DeliverableSchema>
+
+/** 工作区 GET 返回的成果摘要：按创建时间正序；损坏成果仅标记 corrupted，不携带损坏正文。 */
+export const DeliverableSummarySchema = z
+  .object({
+    id: uuid,
+    workspaceId: uuid,
+    title: z.string(),
+    kind: DeliverableKindSchema,
+    origin: DeliverableOriginSchema,
+    latestVersionId: uuid.nullable(),
+    latestVersionNumber: z.number().int().min(0),
+    createdAt: isoTimestamp,
+    updatedAt: isoTimestamp,
+    revision,
+    corrupted: z.boolean(),
+  })
+  .strict()
+export type DeliverableSummary = z.infer<typeof DeliverableSummarySchema>
+
+export const DeliverableDraftSchema = z
+  .object({
+    workspaceId: uuid,
+    deliverableId: uuid,
+    baseVersionId: uuid.nullable(),
+    baseVersionNumber: z.number().int().min(0),
+    content: DeliverableContentSchema,
+    updatedAt: isoTimestamp,
+  })
+  .strict()
+export type DeliverableDraft = z.infer<typeof DeliverableDraftSchema>
+
+export const DeliverablePanelStateSchema = z
+  .object({
+    isOpen: z.boolean(),
+    selectedDeliverableId: uuid.nullable(),
+  })
+  .strict()
+export type DeliverablePanelState = z.infer<typeof DeliverablePanelStateSchema>
+
+/** 工作区三栏骨架响应（GET /api/workbench/workspaces/:workspaceId）。 */
+export const WorkspaceDetailSchema = z
+  .object({
+    workspaceId: uuid,
+    workspace: CaseWorkspaceSchema,
+    record: WorkspaceRecordSchema,
+    sourceClue: SourceClueSummarySchema,
+    accessMode: ClueAccessModeSchema,
+    conversations: z.array(ConversationSummarySchema),
+    deliverables: z.array(DeliverableSummarySchema),
+  })
+  .strict()
+export type WorkspaceDetail = z.infer<typeof WorkspaceDetailSchema>
+
 export const SupervisionTargetTypeSchema = z.enum(['clue', 'case'])
 export type SupervisionTargetType = z.infer<typeof SupervisionTargetTypeSchema>
 
@@ -503,10 +834,6 @@ export const SupervisionRecordSchema = z
 export type SupervisionRecord = z.infer<typeof SupervisionRecordSchema>
 
 // ---------- Bot 目录 ----------
-
-export const BOT_IDS = ['clue-verification', 'document-drafting', 'regulation-search'] as const
-export const BotIdSchema = z.enum(BOT_IDS)
-export type BotId = z.infer<typeof BotIdSchema>
 
 /** 固定 3 个 Bot 目录项；每个 Bot 恰有 3 条建议提问。 */
 export const BotDefinitionSchema = z
@@ -769,6 +1096,43 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
       403: WorkbenchErrorSchema,
       404: WorkbenchErrorSchema,
       409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueAccept,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: AcceptClueRequestSchema,
+    responses: {
+      200: ClueRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.case,
+    bearer: true,
+    pathParams: WorkbenchCaseParamsSchema,
+    responses: {
+      200: CaseDetailSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
+    },
+  },
+  {
+    method: 'get',
+    path: WORKBENCH_API_ROUTES.workspace,
+    bearer: true,
+    pathParams: WorkbenchWorkspaceParamsSchema,
+    responses: {
+      200: WorkspaceDetailSchema,
+      401: HttpErrorSchema,
+      404: WorkbenchErrorSchema,
     },
   },
 ]

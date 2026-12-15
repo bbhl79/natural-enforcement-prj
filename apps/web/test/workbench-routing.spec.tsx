@@ -128,9 +128,14 @@ describe('工作台路由渲染', () => {
 
     go('/workbench/workspaces/w1')
     expect(await screen.findByTestId('workbench-workspace')).toBeInTheDocument()
-    expect(document.title).toBe(`办案工作页 · ${SYSTEM_NAME}`)
+    await waitFor(() =>
+      expect(document.title).toBe(`无权访问或记录不存在 · ${SYSTEM_NAME}`),
+    )
+    expect(screen.getByTestId('workbench-title')).toHaveTextContent('无权访问或记录不存在')
+    await waitFor(() => expect(screen.getByTestId('workbench-title')).toHaveFocus())
     go('/workbench/workspaces/w1/bots/b1')
-    expect(await screen.findByTestId('workbench-bot')).toBeInTheDocument()
+    expect(await screen.findByTestId('workbench-workspace')).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-title')).toHaveTextContent('无权访问或记录不存在')
     await waitFor(() => expect(screen.getByTestId('workbench-title')).toHaveFocus())
 
     go('/workbench')

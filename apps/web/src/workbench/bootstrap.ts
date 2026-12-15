@@ -8,11 +8,17 @@ import {
   readRawValue,
   resolveLocalStorage,
   writeDemoEnvelope,
+  writeWorkspaceStore,
   type DemoMeta,
   type DemoReadOptions,
 } from './storage.js'
 import { writeRecordsStore } from './records-store.js'
-import { buildWorkbenchSeedRecords, WORKBENCH_SEED_TIMESTAMPS, WORKBENCH_SEED_VERSION } from './seeds.js'
+import {
+  buildWorkbenchSeedRecords,
+  buildWorkbenchSeedWorkspaces,
+  WORKBENCH_SEED_TIMESTAMPS,
+  WORKBENCH_SEED_VERSION,
+} from './seeds.js'
 
 export interface BootstrapOptions extends DemoReadOptions {
   localStorage?: Storage
@@ -69,5 +75,9 @@ export function bootstrapWorkbenchDemoStorage(options: BootstrapOptions = {}): B
     revision: 1,
   })
   writeRecordsStore(buildWorkbenchSeedRecords(), { storage, now: seedTime, revision: 1 })
+  // 工作区骨架（C/D/E/F2）：固定种子常量，revision 1。
+  for (const [workspaceId, data] of Object.entries(buildWorkbenchSeedWorkspaces())) {
+    writeWorkspaceStore(workspaceId, data, { storage, now: seedTime, revision: 1 })
+  }
   return { status: 'seeded', seeded: true, resetNeeded: false, backupKey: null }
 }
