@@ -12,12 +12,13 @@ import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 afterEach(() => {
   cleanup()
   forgetAccessToken()
+  window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
 })
 
 function renderShell(fetchImpl: typeof fetch): void {
   rememberAccessToken('access-this-session')
-  window.history.replaceState(null, '', '/')
+  window.history.replaceState(null, '', '/workbench')
   render(
     <WebProviders store={createAppStore()}>
       <BusinessApp fetchImpl={fetchImpl} />
@@ -64,12 +65,14 @@ describe('业务壳', () => {
     }
 
     renderShell(fetchImpl)
+    window.sessionStorage.setItem('ne:auth:return-to:business', '/workbench/clues/1')
     expect(screen.getByTestId('change-password')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('logout'))
 
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(screen.getByTestId('login-form')).toBeInTheDocument()
     expect(accessToken()).toBeNull()
+    expect(window.sessionStorage.getItem('ne:auth:return-to:business')).toBeNull()
     await waitFor(() => expect(seen).toEqual([
       {
         url: '/auth/logout',
@@ -110,6 +113,7 @@ describe('业务壳', () => {
     }
 
     renderShell(fetchImpl)
+    window.sessionStorage.setItem('ne:auth:return-to:business', '/workbench/clues/1')
     fireEvent.click(screen.getByTestId('logout-all'))
     const popup = await screen.findByRole('tooltip')
     expect(popup).toHaveTextContent('全部会话')
@@ -123,6 +127,7 @@ describe('业务壳', () => {
     await confirmAction('logout-all')
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(accessToken()).toBeNull()
+    expect(window.sessionStorage.getItem('ne:auth:return-to:business')).toBeNull()
     await waitFor(() => expect(seen).toEqual(['POST /auth/logout-all']))
   }, SLOW_QEMU_TIMEOUT_MS)
 
@@ -161,18 +166,20 @@ describe('业务壳', () => {
     }
 
     renderShell(fetchImpl)
+    window.sessionStorage.setItem('ne:auth:return-to:business', '/workbench/clues/1')
     fireEvent.click(screen.getByTestId('logout'))
 
     expect(await screen.findByTestId('logout-error')).toHaveTextContent('退出失败')
     expect(screen.getByTestId('logout-error')).toHaveTextContent('当前会话仍然有效')
     expect(accessToken()).toBe('access-this-session')
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/workbench')
+    expect(window.sessionStorage.getItem('ne:auth:return-to:business')).toBe('/workbench/clues/1')
     expect(screen.queryByTestId('login-form')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('已绑定双因素时展示恢复码，未绑定时不展示', async () => {
     rememberAccessToken('access-unbound')
-    window.history.replaceState(null, '', '/')
+    window.history.replaceState(null, '', '/workbench')
     const { unmount } = render(
       <WebProviders store={createAppStore()}>
         <BusinessApp
@@ -216,7 +223,7 @@ describe('业务壳', () => {
     unmount()
 
     rememberAccessToken('access-bound')
-    window.history.replaceState(null, '', '/')
+    window.history.replaceState(null, '', '/workbench')
     render(
       <WebProviders store={createAppStore()}>
         <BusinessApp

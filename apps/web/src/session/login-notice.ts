@@ -3,6 +3,7 @@
 import type { Portal } from '@ne/contracts'
 import { forgetAccessToken } from './memory.js'
 import { loginPath } from './paths.js'
+import { rememberBusinessReturnTo } from './return-to.js'
 
 export const SESSION_EXPIRED_NOTICE = '登录状态已失效，请重新登录。'
 
@@ -24,6 +25,7 @@ export function clearLoginNotice(): void {
 /** 本地会话已经不可用：清掉内存里的令牌，回该端登录页，并留下一句提示。 */
 export function backToLogin(portal: Portal, text: string): void {
   forgetAccessToken()
+  if (portal === 'business') rememberBusinessReturnTo()
   setLoginNotice(portal, text)
   window.history.pushState(null, '', loginPath(portal))
   window.dispatchEvent(new PopStateEvent('popstate'))

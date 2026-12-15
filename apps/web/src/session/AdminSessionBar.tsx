@@ -17,6 +17,7 @@ import {
 } from './failure.js'
 import { forgetAccessToken } from './memory.js'
 import { accountPasswordPath, accountRecoveryPath, loginPath } from './paths.js'
+import { clearBusinessReturnTo } from './return-to.js'
 import { useThrottle } from './throttle.js'
 
 /** 打开免问窗口被拒时给操作者的一句话。会话失效由 authedFetch 刷新或送回登录页，不走这里。 */
@@ -78,6 +79,7 @@ export function AdminSessionBar({ fetchImpl = fetch }: { fetchImpl?: typeof fetc
         return
       }
       forgetAccessToken()
+      clearBusinessReturnTo()
       window.history.pushState(null, '', loginPath('admin'))
       window.dispatchEvent(new PopStateEvent('popstate'))
     } catch (caught) {

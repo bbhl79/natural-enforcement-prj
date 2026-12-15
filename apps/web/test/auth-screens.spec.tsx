@@ -87,7 +87,7 @@ describe('强制改密屏', () => {
     fireEvent.change(screen.getByTestId('login-new-password'), { target: { value: NEW_PASSWORD } })
     fireEvent.click(screen.getByTestId('login-password-submit'))
 
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(screen.getByTestId('business-shell')).toBeInTheDocument()
     expect(accessToken()).toBe('access-after-change')
     expect(window.localStorage.length).toBe(0)
@@ -156,7 +156,7 @@ describe('强制改密屏', () => {
     fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '123456' } })
     fireEvent.click(screen.getByTestId('login-mfa-submit'))
 
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(screen.getByTestId('business-shell')).toBeInTheDocument()
     expect(accessToken()).toBe('access-after-both')
     expect(seen.map((call) => call.url)).toEqual([
@@ -356,7 +356,7 @@ describe('强制改密屏', () => {
     expect(seen).toEqual([])
     fireEvent.change(screen.getByTestId('login-totp'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('login-mfa-submit'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(seen).toEqual([{ stepToken: 'step-only-factor', recoveryCode: 'recovery-one' }])
   }, SLOW_QEMU_TIMEOUT_MS)
 
@@ -590,11 +590,11 @@ describe('绑定与一次性恢复码', () => {
     expect(window.location.href).not.toContain('code-01')
     expect(window.location.href).not.toContain('MANUALSECRET')
     fireEvent.click(screen.getByTestId('recovery-codes-continue'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
     window.history.pushState(null, '', '/login/recovery-codes')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(screen.queryByTestId('recovery-code-value')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 

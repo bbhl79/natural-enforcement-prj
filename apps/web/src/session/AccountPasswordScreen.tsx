@@ -10,6 +10,7 @@ import { authedFetch } from './authed-fetch.js'
 import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
 import { forgetAccessToken } from './memory.js'
 import { loginPath } from './paths.js'
+import { BUSINESS_HOME } from './workbench-routes.js'
 import { useThrottle } from './throttle.js'
 
 export interface AccountPasswordScreenProps {
@@ -86,7 +87,7 @@ export function AccountPasswordScreen({ portal, fetchImpl = fetch, onSignedOut }
       pageTitle="修改口令"
       pageDescription="修改成功后，当前会话会结束，需要使用新口令重新登录。"
       pageExtra={
-        <Button htmlType="button" onClick={() => go(portal === 'admin' ? '/admin' : '/')}>
+        <Button htmlType="button" onClick={() => go(portal === 'admin' ? '/admin' : BUSINESS_HOME)}>
           返回
         </Button>
       }

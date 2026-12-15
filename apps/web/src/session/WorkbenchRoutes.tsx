@@ -1,0 +1,94 @@
+import { useEffect, useRef } from 'react'
+import { Button } from 'antd'
+import { SYSTEM_NAME } from '../ui/system-name.js'
+import { BUSINESS_HOME, matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
+
+interface RouteView {
+  testId: string
+  title: string
+  description: string
+}
+
+function viewOf(route: WorkbenchRoute | null): RouteView {
+  if (route === null) {
+    return {
+      testId: 'business-not-found',
+      title: '页面不存在',
+      description: '该地址没有对应页面，请从工作台重新进入。',
+    }
+  }
+  switch (route.kind) {
+    case 'list':
+      return {
+        testId: 'workbench-list',
+        title: '线索与案件工作台',
+        description: '线索、案件与办案工作页将在这里展开。',
+      }
+    case 'clue':
+      return {
+        testId: 'workbench-clue-detail',
+        title: '线索详情',
+        description: `线索编号：${route.clueId}`,
+      }
+    case 'workspace':
+      return {
+        testId: 'workbench-workspace',
+        title: '办案工作页',
+        description: `工作区编号：${route.workspaceId}`,
+      }
+    case 'bot':
+      return {
+        testId: 'workbench-bot',
+        title: '办案工作页',
+        description: `工作区编号：${route.workspaceId} · 机器人编号：${route.botId}`,
+      }
+  }
+}
+
+/**
+ * 工作台 4 条路由与未知路径的占位页面（#198）：
+ * 同步 document.title（系统全称来自 ui/system-name.ts），路由切换或刷新后把焦点移到页面 h1。
+ * 各业务页细节由后续工单补齐。
+ */
+export function WorkbenchRouteView({ pathname }: { pathname: string }) {
+  const route = matchWorkbenchRoute(pathname)
+  const view = viewOf(route)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    document.title = `${view.title} · ${SYSTEM_NAME}`
+    headingRef.current?.focus()
+  }, [pathname, view.title])
+
+  return (
+    <section data-testid={view.testId}>
+      <div className="ne-page-head">
+        <div>
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            className="ne-page-head__title"
+            data-testid="workbench-title"
+          >
+            {view.title}
+          </h1>
+          <p className="ne-page-head__desc">{view.description}</p>
+        </div>
+        {route === null ? (
+          <div className="ne-page-head__extra">
+            <Button
+              data-testid="back-to-workbench"
+              htmlType="button"
+              onClick={() => {
+                window.history.pushState(null, '', BUSINESS_HOME)
+                window.dispatchEvent(new PopStateEvent('popstate'))
+              }}
+            >
+              返回工作台
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  )
+}

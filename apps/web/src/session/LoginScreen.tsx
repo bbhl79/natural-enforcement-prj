@@ -4,6 +4,7 @@ import { Button, Checkbox, Form, Input } from 'antd'
 import { AUTH_ROUTES, LoginResultSchema, type Portal } from '@ne/contracts'
 import { resolveApiBaseUrl } from '../api.js'
 import { AuthLayout } from '../ui/AuthLayout.js'
+import { completeLoginNavigation } from './landing.js'
 import { clearLoginNotice, loginNotice } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
@@ -107,7 +108,7 @@ export function LoginScreen({ portal, fetchImpl = fetch, onStep, onSession }: Lo
       }
       rememberAccessToken(result.accessToken)
       onSession(result.accessToken)
-      go(portal === 'admin' ? '/admin' : '/')
+      completeLoginNavigation(portal)
     } catch {
       setError('网络异常，请稍后重试。')
     } finally {

@@ -1,14 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
-import {
-  resolveApiBaseUrl,
-  setApiFetch,
-  useCallerScopesQuery,
-  useCurrentUserQuery,
-  useHealthQuery,
-} from '../api.js'
-import App from '../App.js'
+import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
 import { AppShell } from '../ui/AppShell.js'
 import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { DesignGallery } from '../ui/DesignGallery.js'
@@ -19,6 +12,9 @@ import { failureOfError, leaveFailureText, readFailure } from './failure.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 import { accountRecoveryPath, loginPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
+import { clearBusinessReturnTo } from './return-to.js'
+import { WorkbenchRouteView } from './WorkbenchRoutes.js'
+import { BUSINESS_HOME, isNonBusinessPath } from './workbench-routes.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
@@ -49,7 +45,7 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     <PortalApp
       portal="business"
       fetchImpl={fetchImpl}
-      signedInLanding="/"
+      signedInLanding={BUSINESS_HOME}
       home={<BusinessShell fetchImpl={fetchImpl} />}
     />
   )
@@ -57,8 +53,19 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
 
 function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const current = useCurrentUserQuery()
-  const scopes = useCallerScopesQuery()
   const health = useHealthQuery(undefined, { pollingInterval: 10_000 })
+  const [pathname, setPathname] = useState(() => window.location.pathname)
+  useEffect(() => {
+    const sync = (): void => setPathname(window.location.pathname)
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
+  // 旧业务首页（/ 与 /?tab=...）不再挂载：已登录访问时原地替换成工作台落点，不新增历史记录。
+  useEffect(() => {
+    if (pathname !== '/') return
+    window.history.replaceState(null, '', BUSINESS_HOME)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [pathname])
   const [leaving, setLeaving] = useState(false)
   const leavingRef = useRef(false)
   const [leaveError, setLeaveError] = useState<string | null>(null)
@@ -78,6 +85,7 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         return
       }
       forgetAccessToken()
+      clearBusinessReturnTo()
       window.history.pushState(null, '', loginPath('business'))
       window.dispatchEvent(new PopStateEvent('popstate'))
     } catch (caught) {
@@ -157,10 +165,10 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           {leaveError ? <ErrorNotice testId="logout-error">{leaveError}</ErrorNotice> : null}
         </div>
       }
-      pageTitle="执法点位"
-      pageDescription="查看附近点位、上传证据文件，并按当前账号的作用域筛选。"
     >
-      <App scopes={scopes.data?.scopes ?? []} />
+      {pathname !== '/' && !isNonBusinessPath(pathname) ? (
+        <WorkbenchRouteView pathname={pathname} />
+      ) : null}
     </AppShell>
   )
 }

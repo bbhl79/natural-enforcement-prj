@@ -6,6 +6,7 @@ import { resolveApiBaseUrl } from '../api.js'
 import { AuthLayout } from '../ui/AuthLayout.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { classifyStepFailure, NETWORK_TEXT, stepFailureText, UNAVAILABLE_TEXT } from './failure.js'
+import { completeLoginNavigation } from './landing.js'
 import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { bindPath, forcedPasswordPath, secondFactorPath } from './paths.js'
@@ -117,7 +118,7 @@ export function ForcedPasswordScreen({
       }
       rememberAccessToken(result.accessToken)
       onSession(result.accessToken)
-      go(portal === 'admin' ? '/admin' : '/')
+      completeLoginNavigation(portal)
     } finally {
       busy.current = false
       setSubmitting(false)
