@@ -3573,3 +3573,105 @@ h6.ne-md-heading {
     font-size: 16px;
   }
 }
+
+/* Bot 联动成果卡片、提示与未保存草稿离开确认 */
+
+.ne-workbench__deliverable-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  align-self: flex-start;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ne-color-text);
+  text-align: left;
+  background: var(--ne-color-brand-tint);
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: var(--ne-radius-md);
+  cursor: pointer;
+}
+
+.ne-workbench__deliverable-card-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ne-color-brand-strong);
+}
+
+.ne-workbench__deliverable-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__deliverable-card-version {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-workbench__bot-linkage {
+  flex: none;
+  margin: 0 20px 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ne-color-text);
+  background: var(--ne-color-brand-tint);
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: var(--ne-radius-md);
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__deliverable-linkage {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-workbench__deliverable-linkage--ready {
+  color: var(--ne-color-text);
+  background: var(--ne-color-brand-tint);
+  border: 1px solid var(--ne-color-brand-line);
+}
+
+.ne-workbench__deliverable-linkage--draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ne-color-warning);
+  background: var(--ne-color-warning-soft);
+  border: 1px solid var(--ne-color-warning-line);
+}
+
+.ne-workbench__deliverable-linkage--limit {
+  color: var(--ne-color-danger);
+  background: var(--ne-color-danger-soft);
+  border: 1px solid var(--ne-color-danger-line);
+}
+
+.ne-workbench__deliverable-linkage-text {
+  margin: 0;
+}
+
+.ne-workbench__deliverable-linkage-actions,
+.ne-workbench__dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ne-workbench__dialog-text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text);
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__dialog-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}

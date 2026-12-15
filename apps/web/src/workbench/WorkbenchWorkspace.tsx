@@ -31,6 +31,8 @@ import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveCaseAccess, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
+import { subscribeConversationChanges } from './conversation-runtime.js'
+import type { BotDeliverableLinkageEvent } from './bot-deliverable-linkage.js'
 import { DEFAULT_WORKBENCH_BOT_ID, WORKBENCH_BOT_CATALOG, findWorkbenchBot, isWorkbenchBotId, resolveDefaultWorkbenchBotId } from './bot-catalog.js'
 import { readWorkspaceConversationDrafts } from './conversation-drafts.js'
 import { readUserUnreadMap, subscribeUnreadChanges } from './conversation-unread.js'
@@ -48,6 +50,8 @@ import {
 } from './user-prefs.js'
 import { WorkspaceConversationPanel } from './workspace/WorkspaceConversationPanel.js'
 import { WorkspaceDeliverablesPanel } from './workspace/WorkspaceDeliverablesPanel.js'
+import { UnsavedDraftsLeaveModal } from './workspace/UnsavedDraftsLeaveModal.js'
+import { useUnsavedDeliverableDraftsGuard } from './workspace/use-unsaved-deliverable-drafts-guard.js'
 import {
   WorkspaceLeftRail,
   type WorkspaceRailEntry,
@@ -115,6 +119,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     tone: 'success' | 'error'
     text: string
   } | null>(null)
+  const [botLinkage, setBotLinkage] = useState<BotDeliverableLinkageEvent | null>(null)
 
   // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
   const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
@@ -239,6 +244,15 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     })
   }, [actorIdValue, workspaceId, detailReady, effectiveNoAccess])
 
+  // 未保存成果草稿离开确认（#209）：仅在可编辑工作区且存在当前用户草稿时拦截
+  // 左栏切换工作区与页头返回工作台；同一工作区内切换 Bot/成果/关闭右栏不经过此守卫。
+  // #211/#212 的确认转案与线索结案可复用同一 requestLeave 入口。
+  const draftsGuard = useUnsavedDeliverableDraftsGuard({
+    userId: actor?.id ?? null,
+    workspaceId,
+    enabled: actor !== null && detail !== null && !effectiveNoAccess && accessMode === 'editable',
+  })
+
   const requestedBot = botId !== null && isWorkbenchBotId(botId) ? botId : null
   const fallbackBotId: BotId = actor
     ? resolveDefaultWorkbenchBotId(actor.id, workspaceId)
@@ -261,6 +275,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       setPendingHeadingFocus(false)
       setSummaryOverrides({})
       setDeletedDeliverableIds([])
+      setBotLinkage(null)
       return
     }
     const key = `${actor.id}:${workspaceId}`
@@ -271,6 +286,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     setPendingHeadingFocus(false)
     setSummaryOverrides({})
     setDeletedDeliverableIds([])
+    setBotLinkage(null)
   }, [actor, detail, effectiveNoAccess, workspaceId])
 
   const effectiveDeliverables = useMemo<DeliverableSummary[]>(() => {
@@ -301,6 +317,26 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     }
     return effectiveDeliverables[0]?.id ?? null
   }, [panelState.selectedDeliverableId, effectiveDeliverables])
+
+  // Bot 联动成果（#209）：订阅无头运行时完成事件，保存最新联动提示并合并成果摘要；
+  // 卡片点击与右栏开合仍走统一的 handleOpenDeliverableReady（#216 窄屏抽屉复用同一入口）。
+  useEffect(() => {
+    if (actor === null || detail === null || effectiveNoAccess) return
+    return subscribeConversationChanges((event) => {
+      if (event.workspaceId !== workspaceId) return
+      const linkage = event.deliverableLinkage
+      if (!linkage) return
+      setBotLinkage(linkage)
+      if (linkage.summary) {
+        const summary = linkage.summary
+        setSummaryOverrides((previous) => {
+          const current = previous[summary.id]
+          if (current !== undefined && current.revision > summary.revision) return previous
+          return { ...previous, [summary.id]: summary }
+        })
+      }
+    })
+  }, [actor, detail, effectiveNoAccess, workspaceId])
 
   // 由「成果已就绪」或新建成果打开右栏后，焦点移到右栏标题；点开关打开时焦点留在开关。
   useEffect(() => {
@@ -390,9 +426,12 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     return entries
   }, [recordsQuery.data, detail, workspaceId])
 
-  const handleBack = () => {
+  const handleBack = (event?: MouseEvent<HTMLElement>) => {
     const userId = actor?.id ?? resolveDemoActor().id
-    navigatePush(resolveWorkbenchBackPath(userId))
+    draftsGuard.requestLeave(
+      () => navigatePush(resolveWorkbenchBackPath(userId)),
+      { returnFocusTo: event?.currentTarget ?? null },
+    )
   }
 
   const handleSelectBot = (nextBotId: BotId) => {
@@ -402,10 +441,15 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(workspaceId, nextBotId))
   }
 
-  const handleSelectWorkspace = (targetWorkspaceId: string) => {
+  const handleSelectWorkspace = (targetWorkspaceId: string, trigger?: HTMLElement | null) => {
     if (!actor || targetWorkspaceId === workspaceId) return
-    const targetBot = resolveDefaultWorkbenchBotId(actor.id, targetWorkspaceId)
-    navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(targetWorkspaceId, targetBot))
+    draftsGuard.requestLeave(
+      () => {
+        const targetBot = resolveDefaultWorkbenchBotId(actor.id, targetWorkspaceId)
+        navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(targetWorkspaceId, targetBot))
+      },
+      { returnFocusTo: trigger ?? null },
+    )
   }
 
   const handleSourceClueClick = (event: MouseEvent<HTMLAnchorElement>, clueId: string) => {
@@ -427,6 +471,22 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     writeDeliverablePanelState(actor.id, workspaceId, next)
   }
 
+  // 统一打开右栏函数：卡片点击、新建成果与 #216 窄屏右抽屉入口共用同一选中/记忆/焦点语义。
+  const openDeliverablePanel = (
+    deliverableId: string | null,
+    options: { focusHeading?: boolean } = {},
+  ): void => {
+    if (detail === null || actor === null) return
+    const target =
+      deliverableId !== null && deliverableId.length > 0
+        ? deliverableId
+        : (resolvedSelectedId ?? panelState.selectedDeliverableId)
+    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: target }
+    setPanelState(next)
+    persistPanelState(next)
+    setPendingHeadingFocus(options.focusHeading === true)
+  }
+
   const closeDeliverablesPanel = (): void => {
     const next: DeliverablePanelState = {
       isOpen: false,
@@ -445,19 +505,11 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       closeDeliverablesPanel()
       return
     }
-    const next: DeliverablePanelState = {
-      isOpen: true,
-      selectedDeliverableId: resolvedSelectedId,
-    }
-    setPanelState(next)
-    persistPanelState(next)
-    setPendingHeadingFocus(false)
+    openDeliverablePanel(null, { focusHeading: false })
   }
 
   const handleSelectDeliverable = (deliverableId: string): void => {
-    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: deliverableId }
-    setPanelState(next)
-    persistPanelState(next)
+    openDeliverablePanel(deliverableId, { focusHeading: false })
   }
 
   const handleDeliverableCreated = (created: Deliverable): void => {
@@ -475,10 +527,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       corrupted: false,
     }
     setSummaryOverrides((previous) => ({ ...previous, [created.id]: summary }))
-    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: created.id }
-    setPanelState(next)
-    persistPanelState(next)
-    setPendingHeadingFocus(true)
+    openDeliverablePanel(created.id, { focusHeading: true })
   }
 
   const handleSummaryUpdated = (summary: DeliverableSummary): void => {
@@ -502,13 +551,8 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   }
 
   const handleOpenDeliverableReady = (deliverableId: string): void => {
-    if (detail === null || actor === null) return
-    const exists = effectiveDeliverables.some((item) => item.id === deliverableId)
-    const target = exists ? deliverableId : resolvedSelectedId
-    const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: target }
-    setPanelState(next)
-    persistPanelState(next)
-    setPendingHeadingFocus(true)
+    // 桌面内嵌与 #216 窄屏右抽屉都调用同一打开函数，保证选中记忆与焦点一致。
+    openDeliverablePanel(deliverableId, { focusHeading: true })
   }
 
   if (effectiveNoAccess) {
@@ -765,6 +809,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             deliverables={effectiveDeliverables}
             selectedDeliverableId={resolvedSelectedId}
             editable={accessMode === 'editable'}
+            botLinkage={botLinkage}
             headingRef={deliverablesHeadingRef}
             onSelectDeliverable={handleSelectDeliverable}
             onDeliverableCreated={handleDeliverableCreated}
@@ -815,6 +860,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           refreshWorkspaceAfterConflict()
         }}
       />
+      <UnsavedDraftsLeaveModal {...draftsGuard.modal} />
     </div>
   )
 }
