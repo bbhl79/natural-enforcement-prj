@@ -15,6 +15,7 @@ import {
   type WorkbenchConversationExceptionSwitch,
 } from '@ne/contracts'
 import { registerWorkbenchBackgroundStopHook } from './headless-runtime.js'
+import { noteAssistantReplyPersisted } from './conversation-unread.js'
 import {
   conversationSummaryForBot,
   withUpdatedConversation,
@@ -65,6 +66,8 @@ export function publishConversationChange(event: ConversationChangeEvent): void 
 
 export interface ConversationStreamInput {
   readonly storage: Storage
+  /** 触发该回复的演示 userId（未读属于该用户；缺省时不写未读） */
+  readonly userId?: string
   readonly workspaceId: string
   readonly botId: BotId
   readonly conversationId: string
@@ -192,6 +195,16 @@ export function createConversationRuntime(
         storage: stream.input.storage,
         now,
       })
+      if (status === 'completed' || status === 'failed') {
+        noteAssistantReplyPersisted({
+          userId: stream.input.userId,
+          workspaceId: stream.input.workspaceId,
+          botId: stream.input.botId,
+          messageId: updated.id,
+          storage: stream.input.storage,
+          now,
+        })
+      }
       publishConversationChange({
         workspaceId: stream.input.workspaceId,
         botId: stream.input.botId,
@@ -295,6 +308,16 @@ export function createConversationRuntime(
       return
     }
 
+    if (terminal === 'completed' || terminal === 'failed') {
+      noteAssistantReplyPersisted({
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        botId: input.botId,
+        messageId: updated.id,
+        storage: input.storage,
+        now,
+      })
+    }
     publishConversationChange({
       workspaceId: input.workspaceId,
       botId: input.botId,

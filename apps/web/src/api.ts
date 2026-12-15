@@ -547,6 +547,7 @@ export const {
   useLazyGetWorkbenchCaseQuery,
   useGetWorkbenchWorkspaceQuery,
   useGetWorkbenchMessagesQuery,
+  useLazyGetWorkbenchMessagesQuery,
   useSendWorkbenchMessageMutation,
   useStopWorkbenchMessageMutation,
   useRetryWorkbenchMessageMutation,

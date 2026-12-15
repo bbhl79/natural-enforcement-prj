@@ -5,7 +5,7 @@
 // - 三栏：左栏 Bot+工作区列表、中栏当前 (workspaceId, botId) 对话占位、右栏默认关闭；
 // - 无权/不存在统一「无权访问或记录不存在」+「返回工作台」，不泄露标题、不自动重定向；
 // - 文档标题与路由切换聚焦 h1；只读/已结案状态按 accessMode 呈现提示。
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Button } from 'antd'
 import {
   workbenchCluePath,
@@ -31,6 +31,8 @@ import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveCaseAccess, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
 import { DEFAULT_WORKBENCH_BOT_ID, WORKBENCH_BOT_CATALOG, findWorkbenchBot, isWorkbenchBotId, resolveDefaultWorkbenchBotId } from './bot-catalog.js'
+import { readWorkspaceConversationDrafts } from './conversation-drafts.js'
+import { readUserUnreadMap, subscribeUnreadChanges } from './conversation-unread.js'
 import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
 import {
   consumeLeftRailNavigation,
@@ -138,6 +140,67 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
         (!accessDecision.canView || !accessDecision.workspace.canView)),
   )
   const accessMode = accessDecision?.accessMode ?? detail?.accessMode ?? 'readonly'
+  const actorIdValue = actor?.id ?? null
+  const detailReady = detail !== null
+  const editableWorkspace = detailReady && !effectiveNoAccess && accessMode === 'editable'
+
+  // 左栏状态：当前工作区各 Bot 草稿标识（只读不读取/不展示遗留草稿）。
+  const [draftBots, setDraftBots] = useState<Partial<Record<BotId, boolean>>>({})
+  useEffect(() => {
+    if (actorIdValue === null || !detailReady || !editableWorkspace) {
+      setDraftBots({})
+      return
+    }
+    const drafts = readWorkspaceConversationDrafts(actorIdValue, workspaceId)
+    const next: Partial<Record<BotId, boolean>> = {}
+    for (const [draftBotId, draft] of Object.entries(drafts)) {
+      if (draft && draft.content.trim().length > 0) next[draftBotId as BotId] = true
+    }
+    setDraftBots(next)
+  }, [actorIdValue, workspaceId, editableWorkspace, detailReady])
+
+  const handleConversationDraftPresence = useCallback(
+    (draftBotId: BotId, hasDraft: boolean): void => {
+      setDraftBots((previous) => {
+        const current = previous[draftBotId] === true
+        if (current === hasDraft) return previous
+        const next = { ...previous }
+        if (hasDraft) next[draftBotId] = true
+        else delete next[draftBotId]
+        return next
+      })
+    },
+    [],
+  )
+
+  // 个人未读：按 userId 读取并订阅未读变化，供左栏 Bot 条数与工作区聚合使用。
+  const [unreadByBot, setUnreadByBot] = useState<Partial<Record<BotId, number>>>({})
+  const [unreadTotalsByWorkspace, setUnreadTotalsByWorkspace] = useState<Record<string, number>>({})
+  useEffect(() => {
+    if (actorIdValue === null || !detailReady || effectiveNoAccess) {
+      setUnreadByBot({})
+      setUnreadTotalsByWorkspace({})
+      return
+    }
+    const refresh = (): void => {
+      const map = readUserUnreadMap(actorIdValue)
+      const totals: Record<string, number> = {}
+      const botCounts: Partial<Record<BotId, number>> = {}
+      for (const entry of Object.values(map)) {
+        totals[entry.workspaceId] = (totals[entry.workspaceId] ?? 0) + entry.count
+        if (entry.workspaceId === workspaceId) {
+          botCounts[entry.botId] = (botCounts[entry.botId] ?? 0) + entry.count
+        }
+      }
+      setUnreadTotalsByWorkspace(totals)
+      setUnreadByBot(botCounts)
+    }
+    refresh()
+    return subscribeUnreadChanges((event) => {
+      if (event.userId !== actorIdValue) return
+      refresh()
+    })
+  }, [actorIdValue, workspaceId, detailReady, effectiveNoAccess])
 
   const requestedBot = botId !== null && isWorkbenchBotId(botId) ? botId : null
   const fallbackBotId: BotId = actor
@@ -483,8 +546,11 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           hasSelectedWorkspace={detail !== null}
           currentWorkspaceId={detail ? workspaceId : null}
           workspaces={railWorkspaces}
-          unreadTotal={0}
+          unreadTotal={unreadTotalsByWorkspace[workspaceId] ?? 0}
           botStatuses={botStatuses}
+          unreadByBot={unreadByBot}
+          draftBots={editableWorkspace ? draftBots : {}}
+          unreadTotalsByWorkspace={unreadTotalsByWorkspace}
           onSelectBot={handleSelectBot}
           onSelectWorkspace={handleSelectWorkspace}
         />
@@ -545,8 +611,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             <WorkspaceConversationPanel
               workspaceId={workspaceId}
               bot={activeBot}
+              userId={actor.id}
               readonlyText={readonlyText}
               onOpenDeliverableReady={handleOpenDeliverableReady}
+              onDraftPresenceChange={handleConversationDraftPresence}
             />
           ) : (
             <div className="ne-workbench__conversation" data-testid="workbench-conversation">

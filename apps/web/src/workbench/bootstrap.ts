@@ -13,9 +13,11 @@ import {
   type DemoReadOptions,
 } from './storage.js'
 import { writeRecordsStore } from './records-store.js'
+import { writeConversationUnreadEntry } from './conversation-unread.js'
 import {
   buildWorkbenchSeedRecords,
   buildWorkbenchSeedWorkspaces,
+  WORKBENCH_SEED_D_UNREAD,
   WORKBENCH_SEED_TIMESTAMPS,
   WORKBENCH_SEED_VERSION,
 } from './seeds.js'
@@ -79,5 +81,17 @@ export function bootstrapWorkbenchDemoStorage(options: BootstrapOptions = {}): B
   for (const [workspaceId, data] of Object.entries(buildWorkbenchSeedWorkspaces())) {
     writeWorkspaceStore(workspaceId, data, { storage, now: seedTime, revision: 1 })
   }
+  // 个人未读基线：仅首次初始化写入；meta 已存在时绝不覆盖用户已读状态。
+  writeConversationUnreadEntry(
+    WORKBENCH_SEED_D_UNREAD.userId,
+    {
+      workspaceId: WORKBENCH_SEED_D_UNREAD.workspaceId,
+      botId: WORKBENCH_SEED_D_UNREAD.botId,
+      count: WORKBENCH_SEED_D_UNREAD.count,
+      firstUnreadMessageId: WORKBENCH_SEED_D_UNREAD.firstUnreadMessageId,
+      updatedAt: WORKBENCH_SEED_D_UNREAD.updatedAt,
+    },
+    { storage, now: seedTime, revision: 1 },
+  )
   return { status: 'seeded', seeded: true, resetNeeded: false, backupKey: null }
 }
