@@ -325,6 +325,7 @@ async function postMessageResponse(
   const summary = conversationSummaryForBot(written, target.workspaceId, conversation.botId)
   runtime.startStream({
     storage: ctx.storage,
+    userId: ctx.actor.id,
     workspaceId: target.workspaceId,
     botId: conversation.botId,
     conversationId: conversation.id,
@@ -457,6 +458,7 @@ function retryMessageResponse(
   })
   runtime.startStream({
     storage: ctx.storage,
+    userId: ctx.actor.id,
     workspaceId,
     botId: conversation.botId,
     conversationId: conversation.id,

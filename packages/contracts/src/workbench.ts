@@ -652,6 +652,17 @@ export const ConversationSummarySchema = z
   .strict()
 export type ConversationSummary = z.infer<typeof ConversationSummarySchema>
 
+/** 未发送对话草稿（#205 / SPEC §1、§5、§8）：仅浏览器本地个人状态，按用户 + 工作区 + Bot 隔离。 */
+export const ConversationDraftSchema = z
+  .object({
+    workspaceId: uuid,
+    botId: BotIdSchema,
+    content: z.string(),
+    updatedAt: isoTimestamp,
+  })
+  .strict()
+export type ConversationDraft = z.infer<typeof ConversationDraftSchema>
+
 // ---------- 对话消息收发 / 分页 / 停止 / 重试请求响应与路径契约（#204） ----------
 
 export const CONVERSATION_MESSAGE_CONTENT_MAX = 2000

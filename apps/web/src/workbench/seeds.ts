@@ -319,6 +319,19 @@ export const WORKBENCH_SEED_ACTOR_LIST: readonly DemoActor[] = [
   WORKBENCH_SEED_ACTORS.handler2,
 ]
 
+/**
+ * 情境 D 未读基线（#205 / SPEC §5）：承办人周敏在长历史工作区的另一 Bot（文书起草辅助）
+ * 有 1 条未读（对应预置 failed 回复）；stopped 不算未读。测试通过导出常量读取。
+ */
+export const WORKBENCH_SEED_D_UNREAD = {
+  userId: WORKBENCH_ACTOR_IDS.handler1,
+  workspaceId: WORKBENCH_WORKSPACE_IDS.d,
+  botId: WORKBENCH_SEED_D_AUX_BOT_ID,
+  count: 1,
+  firstUnreadMessageId: WORKBENCH_SEED_D_DRAFTING_MESSAGE_IDS.failedAssistant,
+  updatedAt: WORKBENCH_SEED_TIMESTAMPS.metaInitializedAt,
+} as const
+
 /** 演示身份缺省：主管 */
 export const WORKBENCH_SEED_DEFAULT_ACTOR_ID = WORKBENCH_ACTOR_IDS.supervisor
 
