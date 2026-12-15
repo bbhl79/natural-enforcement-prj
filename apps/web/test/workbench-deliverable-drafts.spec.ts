@@ -11,6 +11,7 @@ import {
 import {
   deleteDeliverableDraft,
   readDeliverableDraft,
+  readDeliverableDraftState,
   readWorkspaceDeliverableDrafts,
   writeDeliverableDraft,
 } from '../src/workbench/deliverable-drafts.js'
@@ -147,6 +148,9 @@ describe('成果草稿存储', () => {
     writeRawValue(key, JSON.stringify(raw), storage)
     expect(readDeliverableDraft(USER1, WS1, DEL1, storage)).not.toBeNull()
     expect(readDeliverableDraft(USER1, WS2, DEL2, storage)).toBeNull()
+    expect(readDeliverableDraftState(USER1, WS1, DEL1, storage).status).toBe('ok')
+    expect(readDeliverableDraftState(USER1, WS2, DEL2, storage).status).toBe('corrupted')
+    expect(readDeliverableDraftState(USER1, WS1, DEL2, storage).status).toBe('missing')
     expect(Object.keys(readWorkspaceDeliverableDrafts(USER1, WS1, storage))).toEqual([DEL1])
     expect(readWorkspaceDeliverableDrafts(USER1, WS2, storage)).toEqual({})
 
