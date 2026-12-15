@@ -553,7 +553,9 @@ describe('BusinessApp 集成与受控认证边界', () => {
 
     releaseRefresh()
     expect(
-      await screen.findByTestId('workbench-row-XS-2026-0001', undefined, { timeout: 5000 }),
+      await screen.findByTestId('workbench-row-XS-2026-0001', undefined, {
+        timeout: SLOW_QEMU_TIMEOUT_MS,
+      }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/workbench')
     expect(accessToken()).toBe('restored-token')
