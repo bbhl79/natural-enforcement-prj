@@ -564,12 +564,17 @@ describe('预览、编辑、草稿与保存版本（WB-DELIV-03/04/11）', () =>
     const toggle = screen.getByTestId('workbench-deliverables-toggle')
     fireEvent.click(toggle)
     const reopened = await screen.findByTestId('workbench-deliverables')
-    expect(within(reopened).getByTestId('deliverable-unsaved')).toBeInTheDocument()
-    expect(within(reopened).getByTestId('deliverable-preview').textContent).toContain('待补充事项')
-    fireEvent.click(within(reopened).getByRole('button', { name: '编辑' }))
-    expect((within(reopened).getByLabelText('Markdown 正文') as HTMLTextAreaElement).value).toBe(
-      thirdMarkdown,
+    await within(reopened).findByTestId('deliverable-preview')
+    await waitFor(() =>
+      expect(within(reopened).getByTestId('deliverable-unsaved')).toBeInTheDocument(),
     )
+    expect((await within(reopened).findByTestId('deliverable-preview')).textContent).toContain(
+      '待补充事项',
+    )
+    fireEvent.click(await within(reopened).findByRole('button', { name: '编辑' }))
+    expect(
+      (await within(reopened).findByLabelText('Markdown 正文') as HTMLTextAreaElement).value,
+    ).toBe(thirdMarkdown)
     // 刷新（保留 localStorage）后仍可恢复草稿（可编辑用户）
     cleanup()
     forgetAccessToken()
@@ -577,10 +582,13 @@ describe('预览、编辑、草稿与保存版本（WB-DELIV-03/04/11）', () =>
     renderDemo({ path: workspacePath(C.workspaceId), actorId: handler2 })
     await waitForWorkspace('XS-2026-0003', '白云区太和镇疑似非法开采砂石线索')
     const restoredPanel = await screen.findByTestId('workbench-deliverables')
-    expect(within(restoredPanel).getByTestId('deliverable-unsaved')).toBeInTheDocument()
-    fireEvent.click(within(restoredPanel).getByRole('button', { name: '编辑' }))
+    await within(restoredPanel).findByTestId('deliverable-preview')
+    await waitFor(() =>
+      expect(within(restoredPanel).getByTestId('deliverable-unsaved')).toBeInTheDocument(),
+    )
+    fireEvent.click(await within(restoredPanel).findByRole('button', { name: '编辑' }))
     expect(
-      (within(restoredPanel).getByLabelText('Markdown 正文') as HTMLTextAreaElement).value,
+      (await within(restoredPanel).findByLabelText('Markdown 正文') as HTMLTextAreaElement).value,
     ).toBe(thirdMarkdown)
   }, SLOW_QEMU_TIMEOUT_MS)
 
