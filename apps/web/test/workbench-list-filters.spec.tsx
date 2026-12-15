@@ -1,7 +1,15 @@
 // 工作台列表筛选/搜索/分页与 URL 同步（#200 集成层）：
 // 渲染真实 BusinessApp + demo fetch + 真实 RTK Query/History/sessionStorage。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor as rtlWaitFor,
+  within,
+} from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -26,6 +34,21 @@ import {
 } from '../src/workbench/list-context.js'
 import { SYSTEM_NAME } from '../src/ui/system-name.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
+
+// qemu 并发下渲染/请求可超过默认 1000ms，本文件所有等待统一放宽到慢用例上限。
+const WAIT = { timeout: SLOW_QEMU_TIMEOUT_MS }
+const waitFor = <T,>(
+  callback: () => T | Promise<T>,
+  options?: Parameters<typeof rtlWaitFor>[1],
+): Promise<T> => rtlWaitFor<T>(callback, { ...WAIT, ...options })
+const findByText = (
+  text: Parameters<typeof screen.findByText>[0],
+  options?: Parameters<typeof screen.findByText>[2],
+) => screen.findByText(text, undefined, { ...WAIT, ...options })
+const findByTestId = (
+  id: Parameters<typeof screen.findByTestId>[0],
+  options?: Parameters<typeof screen.findByTestId>[2],
+) => screen.findByTestId(id, undefined, { ...WAIT, ...options })
 
 afterEach(() => {
   cleanup()
@@ -108,7 +131,7 @@ function rowNos(): string[] {
 }
 
 function findByRow(recordNo: string) {
-  return screen.findByTestId(`workbench-row-${recordNo}`, undefined, { timeout: 5000 })
+  return findByTestId(`workbench-row-${recordNo}`)
 }
 
 function quickButton(name: string): HTMLElement {
@@ -232,7 +255,7 @@ describe('视图 Tab 与快捷筛选', () => {
 
     fireEvent.click(quickButton('我承办的'))
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('quick')).toBe('mine'))
-    await screen.findByText('未找到符合条件的记录')
+    await findByText('未找到符合条件的记录')
     expect(rowNos()).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
     await findByRow('AJ-2026-0001')
@@ -319,7 +342,7 @@ describe('办案人员筛选与越权边界', () => {
     expect(within(group).getByRole('button', { name: '我在办的' })).toBeInTheDocument()
 
     fireEvent.click(quickButton('待受理'))
-    await screen.findByText('未找到符合条件的记录')
+    await findByText('未找到符合条件的记录')
     expect(new URLSearchParams(window.location.search).get('quick')).toBe('assigned')
 
     fireEvent.click(quickButton('我在办的'))
@@ -369,7 +392,7 @@ describe('单关键字搜索', () => {
     expect(new URLSearchParams(window.location.search).get('q')).toBeNull()
 
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
-    await screen.findByText('未找到符合条件的记录')
+    await findByText('未找到符合条件的记录')
     expect(recordsRequests(requests).length).toBe(before + 1)
     expect(recordsRequests(requests).at(-1)?.searchParams.get('q')).toBe('钢结构厂房')
     expect(new URLSearchParams(window.location.search).get('q')).toBe('钢结构厂房')
@@ -496,7 +519,7 @@ describe('排序、分页与页码重置', () => {
     onlyClosed.clues = onlyClosed.clues.filter((clue) => clue.status === 'closed')
     onlyClosed.cases = []
     renderDemo({ path: '/workbench?page=2&pageSize=10', records: onlyClosed })
-    await screen.findByText('暂无线索，可点击右上角『模拟接收线索』开始演示')
+    await findByText('暂无线索，可点击右上角『模拟接收线索』开始演示')
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('page')).toBeNull())
     expect(new URLSearchParams(window.location.search).get('pageSize')).toBe('10')
   }, SLOW_QEMU_TIMEOUT_MS)
@@ -549,7 +572,7 @@ describe('列表四态：加载、失败与重试', () => {
     })
     gateNext = true
     fireEvent.click(screen.getByRole('tab', { name: '已结案' }))
-    expect(await screen.findByTestId('workbench-list-loading')).toBeInTheDocument()
+    expect(await findByTestId('workbench-list-loading')).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { level: 1, name: '线索与案件工作台' }),
     ).toBeInTheDocument()
@@ -590,7 +613,7 @@ describe('列表四态：加载、失败与重试', () => {
         return base(input, init)
       },
     })
-    expect(await screen.findByText('列表加载失败')).toBeInTheDocument()
+    expect(await findByText('列表加载失败')).toBeInTheDocument()
     expect(screen.getByTestId('workbench-list-error')).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: '搜索关键字' })).toHaveValue('非法采砂')
     expect(screen.getByRole('tab', { name: '全部' })).toHaveAttribute('aria-selected', 'true')
@@ -737,7 +760,7 @@ describe('列表上下文、历史恢复与最近查看高亮', () => {
     const supervisor = WORKBENCH_ACTOR_IDS.supervisor
     writeWorkbenchListContext(supervisor, '/workbench?view=all&pageSize=10')
     renderDemo({ path: '/points' })
-    expect(await screen.findByTestId('business-not-found')).toBeInTheDocument()
+    expect(await findByTestId('business-not-found')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('back-to-workbench'))
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/workbench?view=all&pageSize=10'))
     await findByRow('XS-2026-0007')

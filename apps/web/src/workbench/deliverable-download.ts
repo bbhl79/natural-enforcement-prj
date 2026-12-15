@@ -92,11 +92,56 @@ export function buildDeliverableDownload(
 
 /** 通过临时 Blob URL 触发浏览器下载；只读用户同样可用。 */
 export function downloadDeliverableVersion(source: DeliverableDownloadSource): void {
-  const payload = buildDeliverableDownload(source)
+  triggerBlobDownload(buildDeliverableDownload(source))
+}
+
+function triggerBlobDownload(payload: DeliverableDownloadPayload): void {
   const href = URL.createObjectURL(payload.blob)
   const anchor = document.createElement('a')
   anchor.href = href
   anchor.download = payload.fileName
   anchor.click()
   URL.revokeObjectURL(href)
+}
+
+export interface DeliverableEditingDownloadSource {
+  readonly title: string
+  readonly content: DeliverableContent
+  readonly createdAt: string
+}
+
+/** 恢复出口「导出当前编辑内容」文件名：`成果名_编辑中_YYYYMMDD-HHmm.{md|csv}`。 */
+export function editingDeliverableDownloadFileName(
+  title: string,
+  createdAt: string,
+  kind: DeliverableKind,
+): string {
+  return `${sanitizeFileNameTitle(title)}_编辑中_${formatDownloadTimestamp(createdAt)}.${extensionOf(kind)}`
+}
+
+/**
+ * 导出当前内存编辑内容（未保存草稿也可导出）：
+ * markdown → `.md` 原始文本；table → 带 BOM 的 `.csv`（同版本下载格式）。
+ */
+export function buildDeliverableEditingDownload(
+  source: DeliverableEditingDownloadSource,
+): DeliverableDownloadPayload {
+  const kind = source.content.kind
+  const fileName = editingDeliverableDownloadFileName(source.title, source.createdAt, kind)
+  if (source.content.kind === 'table') {
+    const csv = buildTableCsv(source.content)
+    const text = String.fromCharCode(0xfeff) + csv
+    const mimeType = 'text/csv;charset=utf-8'
+    return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
+  }
+  const text = source.content.markdown
+  const mimeType = 'text/markdown;charset=utf-8'
+  return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
+}
+
+/** 恢复出口：触发「导出当前编辑内容」下载（不依赖已保存版本与本地存储）。 */
+export function downloadDeliverableEditingContent(
+  source: DeliverableEditingDownloadSource,
+): void {
+  triggerBlobDownload(buildDeliverableEditingDownload(source))
 }

@@ -144,7 +144,9 @@ export function WorkspaceDeliverablesPanel({
   )
 
   const isItemUnsaved = (item: DeliverableSummary): boolean =>
-    editable && (drafts[item.id] !== undefined || item.latestVersionNumber === 0)
+    editable &&
+    !item.corrupted &&
+    (drafts[item.id] !== undefined || item.latestVersionNumber === 0)
 
   const openNew = (event: MouseEvent<HTMLElement>): void => {
     newTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
@@ -346,6 +348,14 @@ export function WorkspaceDeliverablesPanel({
               >
                 <span className="ne-deliverable-switcher__title">{selected.title}</span>
                 <span className="ne-tag">{DELIVERABLE_KIND_LABELS[selected.kind]}</span>
+                {selected.corrupted ? (
+                  <span
+                    className="ne-tag ne-tag--warning"
+                    data-testid="deliverable-corrupted-badge"
+                  >
+                    已损坏
+                  </span>
+                ) : null}
                 <span className="ne-deliverable-switcher__meta">
                   {versionLabelOf(selected)}
                   {selectedUnsaved ? ' · 未保存' : ''}
@@ -390,6 +400,9 @@ export function WorkspaceDeliverablesPanel({
                         <span className="ne-deliverable-option__time">
                           {formatLocalTime(item.updatedAt)}
                         </span>
+                        {item.corrupted ? (
+                          <span className="ne-tag ne-tag--warning">已损坏</span>
+                        ) : null}
                         {unsaved ? (
                           <span className="ne-tag ne-tag--warning">未保存</span>
                         ) : null}
