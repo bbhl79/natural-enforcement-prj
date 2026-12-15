@@ -32,7 +32,7 @@ export interface WorkspaceLeftRailProps {
   /** 各工作区未读合计（按 workspaceId 索引；用于左栏工作区项聚合显示） */
   readonly unreadTotalsByWorkspace?: Readonly<Record<string, number>>
   readonly onSelectBot: (botId: BotId) => void
-  readonly onSelectWorkspace: (workspaceId: string) => void
+  readonly onSelectWorkspace: (workspaceId: string, trigger?: HTMLElement | null) => void
 }
 
 function workspaceUnreadLabel(total: number): string {
@@ -140,7 +140,7 @@ export function WorkspaceLeftRail({
                 aria-label={`${item.recordNo} ${item.title}`}
                 data-testid={`workbench-rail-workspace-${item.workspaceId}`}
                 title={`${item.recordNo} ${item.title}`}
-                onClick={() => onSelectWorkspace(item.workspaceId)}
+                onClick={(event) => onSelectWorkspace(item.workspaceId, event.currentTarget)}
               >
                 <span className="ne-workbench__rail-workspace-no">{item.recordNo}</span>
                 <span className="ne-workbench__rail-workspace-title">{item.title}</span>

@@ -114,7 +114,7 @@ const HANDLER2 = WORKBENCH_ACTOR_IDS.handler2
 const HANDLER1 = WORKBENCH_ACTOR_IDS.handler1
 
 describe('GET/POST /api/workbench/workspaces/:workspaceId/deliverables', () => {
-  it('列表返回按创建时间正序的成果摘要；空工作区返回空数组；无权/不存在 404', async () => {
+  it('列表返回按创建时间正序的成果摘要（含情境 D 多份成果）；无权/不存在 404', async () => {
     const local = new MemoryStorage()
     const { fetch: handler2Fetch } = makeFetch(HANDLER2, local)
     const cList = await request(handler2Fetch, `/api/workbench/workspaces/${C_WS}/deliverables`)
@@ -132,7 +132,11 @@ describe('GET/POST /api/workbench/workspaces/:workspaceId/deliverables', () => {
     const { fetch: handler1Fetch } = makeFetch(HANDLER1, local)
     const dList = await request(handler1Fetch, `/api/workbench/workspaces/${D_WS}/deliverables`)
     expect(dList.res.status).toBe(200)
-    expect(DeliverableSummaryListSchema.parse(dList.body)).toEqual([])
+    expect(DeliverableSummaryListSchema.parse(dList.body).map((item) => item.title)).toEqual([
+      '核查材料',
+      '核查要点表',
+      '《立案（不予立案）呈批表》草稿',
+    ])
 
     // 非承办 handler 访问他人工作区 404；不存在 workspace 404
     expect((await request(handler1Fetch, `/api/workbench/workspaces/${C_WS}/deliverables`)).res.status).toBe(404)

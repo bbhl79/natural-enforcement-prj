@@ -119,6 +119,18 @@ function workspacePath(workspaceId: string): string {
   return `/workbench/workspaces/${workspaceId}/bots/clue-verification`
 }
 
+/** 情境 D 自 #209 起预置成果；需空工作区的用例先清空 D 的成果与版本。 */
+function clearWorkspaceDDeliverables(): void {
+  bootstrapWorkbenchDemoStorage({ storage: window.localStorage })
+  const read = readWorkspaceData(WORKBENCH_WORKSPACE_IDS.d, { storage: window.localStorage })
+  if (read.status !== 'ok' || read.data === null) return
+  writeWorkspaceData(
+    WORKBENCH_WORKSPACE_IDS.d,
+    { ...read.data, deliverables: [], versions: [] },
+    { storage: window.localStorage },
+  )
+}
+
 async function waitForWorkspace(recordNo: string, title: string) {
   const heading = await screen.findByRole(
     'heading',
@@ -481,6 +493,7 @@ describe('核查要点表编辑、草稿与保存版本（WB-DELIV-03、WB-A11Y-
 describe('手动新建空白核查要点表（WB-DELIV-01、WB-DELIV-03）', () => {
   it('可编辑用户新建 table 成果：类型选择/标题校验、0 版进入编辑态、首次保存生成 v1、切换器与右栏记忆恢复', async () => {
     const handler1 = WORKBENCH_ACTOR_IDS.handler1
+    clearWorkspaceDDeliverables()
     const { requests } = renderDemo({ path: workspacePath(D.workspaceId), actorId: handler1 })
     await waitForWorkspace('XS-2026-0004', '黄埔区新龙镇违法占用林地建设堆场线索')
     const { panel } = await openPanel()

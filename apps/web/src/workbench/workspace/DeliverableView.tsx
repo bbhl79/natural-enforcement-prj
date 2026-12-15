@@ -59,6 +59,8 @@ export interface DeliverableViewProps {
   readonly initialEdit: boolean
   /** 右栏内嵌态/抽屉始终使用逐行卡片或字段组展示核查要点表。 */
   readonly forceTableCards?: boolean
+  /** Bot 联动产生的新版本 id：触发详情/版本刷新；存在草稿时保留草稿与编辑基准（#209）。 */
+  readonly botLinkageVersionId?: string | null
   readonly onDraftPresenceChange: (deliverableId: string, hasDraft: boolean) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
   readonly onDeliverableDeleted?: (deliverableId: string) => void
@@ -87,6 +89,7 @@ export function DeliverableView({
   editable,
   initialEdit,
   forceTableCards = false,
+  botLinkageVersionId = null,
   onDraftPresenceChange,
   onSummaryUpdated,
   onDeliverableDeleted,
@@ -105,6 +108,8 @@ export function DeliverableView({
   const [restoreVersion, restoreState] = useRestoreWorkbenchDeliverableVersionMutation()
   const [detailState, setDetailState] = useState<DeliverableDetail | null>(null)
   const [working, setWorking] = useState<DeliverableContent | null>(null)
+  const [editBaseVersionId, setEditBaseVersionId] = useState<string | null>(null)
+  const [editBaseVersionNumber, setEditBaseVersionNumber] = useState(0)
   const [mode, setMode] = useState<'preview' | 'edit'>(initialEdit ? 'edit' : 'preview')
   const [note, setNote] = useState('')
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -116,6 +121,12 @@ export function DeliverableView({
   const [deleteVersionTarget, setDeleteVersionTarget] = useState<DeliverableVersion | null>(null)
   const [deleteDeliverableOpen, setDeleteDeliverableOpen] = useState(false)
   const initializedRef = useRef(false)
+  const draftActiveRef = useRef(false)
+  const lastLatestVersionIdRef = useRef<string | null | undefined>(undefined)
+  const refetchDetailRef = useRef(detailQuery.refetch)
+  refetchDetailRef.current = detailQuery.refetch
+  const refetchVersionsRef = useRef(versionsQuery.refetch)
+  refetchVersionsRef.current = versionsQuery.refetch
   const renameTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteVersionTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteDeliverableTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
@@ -136,10 +147,15 @@ export function DeliverableView({
   }, [queryDetail])
 
   // 首次拿到详情时初始化工作正文（可编辑用户恢复草稿；只读用户只用最新已保存版本）。
+  // editBase 记录草稿所基于的版本：Bot 联动更新已保存正文后仍以原基准保存，触发冲突规则。
   useEffect(() => {
     if (!detailState || initializedRef.current) return
     initializedRef.current = true
     const saved = savedDeliverableContent(detailState)
+    setEditBaseVersionId(detailState.latestVersionId)
+    setEditBaseVersionNumber(detailState.latestVersionNumber)
+    lastLatestVersionIdRef.current = detailState.latestVersionId
+    draftActiveRef.current = false
     if (detailState.corrupted) {
       setWorking(saved)
       return
@@ -160,6 +176,9 @@ export function DeliverableView({
       !deliverableContentEquals(draft.content, saved)
     ) {
       setWorking(draft.content)
+      setEditBaseVersionId(draft.baseVersionId)
+      setEditBaseVersionNumber(draft.baseVersionNumber)
+      draftActiveRef.current = true
       onDraftPresenceChange(deliverableId, true)
       return
     }
@@ -180,6 +199,31 @@ export function DeliverableView({
     deliverableId,
     onDraftPresenceChange,
   ])
+
+  // 已保存正文被 Bot/其他来源更新到新版本时：
+  // - 有未保存草稿 → 保留草稿内容与编辑基准，不覆盖草稿；
+  // - 无草稿/只读 → 跟随最新已保存版本刷新工作正文与编辑基准。
+  useEffect(() => {
+    if (detailState === null) return
+    const latest = detailState.latestVersionId
+    if (lastLatestVersionIdRef.current === undefined) {
+      lastLatestVersionIdRef.current = latest
+      return
+    }
+    if (lastLatestVersionIdRef.current === latest) return
+    lastLatestVersionIdRef.current = latest
+    if (editable && draftActiveRef.current) return
+    setWorking(savedDeliverableContent(detailState))
+    setEditBaseVersionId(detailState.latestVersionId)
+    setEditBaseVersionNumber(detailState.latestVersionNumber)
+  }, [detailState, editable])
+
+  // Bot 联动追加版本后刷新详情与版本列表（查询结果由 queryDetail 效应合并）。
+  useEffect(() => {
+    if (botLinkageVersionId === null) return
+    void refetchDetailRef.current()
+    void refetchVersionsRef.current()
+  }, [botLinkageVersionId])
 
   const versions = useMemo(() => {
     const raw = versionsQuery.data
@@ -285,6 +329,7 @@ export function DeliverableView({
     if (!editable || detailState === null) return
     const saved = savedDeliverableContent(detailState)
     if (deliverableContentEquals(next, saved)) {
+      draftActiveRef.current = false
       try {
         deleteDeliverableDraft(userId, workspaceId, deliverableId)
       } catch {
@@ -296,11 +341,12 @@ export function DeliverableView({
     const draft: DeliverableDraft = {
       workspaceId,
       deliverableId,
-      baseVersionId: detailState.latestVersionId,
-      baseVersionNumber: detailState.latestVersionNumber,
+      baseVersionId: editBaseVersionId,
+      baseVersionNumber: editBaseVersionNumber,
       content: next,
       updatedAt: new Date().toISOString(),
     }
+    draftActiveRef.current = true
     try {
       writeDeliverableDraft(userId, draft)
     } catch {
@@ -319,7 +365,7 @@ export function DeliverableView({
       const version = await saveVersion({
         deliverableId,
         body: {
-          baseVersionId: detailState.latestVersionId,
+          baseVersionId: editBaseVersionId,
           content: working,
           ...(note.trim().length > 0 ? { note: note.trim() } : {}),
           expectedRevision: detailState.revision,
@@ -331,6 +377,7 @@ export function DeliverableView({
         // 保存已成功；草稿清理失败不阻断已保存版本展示
       }
       onDraftPresenceChange(deliverableId, false)
+      draftActiveRef.current = false
       const nextDetail: DeliverableDetail = {
         ...detailState,
         latestVersionId: version.id,
@@ -341,6 +388,9 @@ export function DeliverableView({
         updatedAt: version.createdAt,
       }
       setDetailState(nextDetail)
+      setEditBaseVersionId(version.id)
+      setEditBaseVersionNumber(version.versionNumber)
+      lastLatestVersionIdRef.current = version.id
       setWorking(version.content)
       setNote('')
       setPreviewVersionId(null)
@@ -350,6 +400,11 @@ export function DeliverableView({
     } catch (caught) {
       const failure = failureOfError(caught)
       setSaveError(failure.message ?? failureText(failure))
+      // 基准版本冲突：刷新最新版本信息以供用户选择，但保留草稿与编辑基准。
+      if (failure.status === 409) {
+        void detailQuery.refetch()
+        void versionsQuery.refetch()
+      }
     }
   }
 
@@ -371,6 +426,7 @@ export function DeliverableView({
         // 恢复已成功；草稿清理失败不阻断已保存版本展示
       }
       onDraftPresenceChange(deliverableId, false)
+      draftActiveRef.current = false
       const nextDetail: DeliverableDetail = {
         ...detailState,
         latestVersionId: restored.id,
@@ -381,6 +437,9 @@ export function DeliverableView({
         updatedAt: restored.createdAt,
       }
       setDetailState(nextDetail)
+      setEditBaseVersionId(restored.id)
+      setEditBaseVersionNumber(restored.versionNumber)
+      lastLatestVersionIdRef.current = restored.id
       setWorking(restored.content)
       setNote('')
       setPreviewVersionId(null)

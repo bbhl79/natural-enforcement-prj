@@ -9,6 +9,7 @@ import {
   ConversationMessageSchema,
   WORKBENCH_CONVERSATION_EXCEPTION_SWITCHES,
   WORKBENCH_CONVERSATION_WRITE_INTERVAL_MS,
+  type BotDeliverableTemplate,
   type BotId,
   type ConversationMessage,
   type ConversationSummary,
@@ -16,6 +17,13 @@ import {
 } from '@ne/contracts'
 import { registerWorkbenchBackgroundStopHook } from './headless-runtime.js'
 import { noteAssistantReplyPersisted } from './conversation-unread.js'
+import {
+  applyBotDeliverableLinkage,
+  botDeliverableLimitSuffix,
+  type ApplyBotDeliverableLinkageResult,
+  type BotDeliverableLinkageEvent,
+} from './bot-deliverable-linkage.js'
+import { generateUuid } from './api/http.js'
 import {
   conversationSummaryForBot,
   withUpdatedConversation,
@@ -40,6 +48,8 @@ export interface ConversationChangeEvent {
   readonly message?: ConversationMessage
   readonly messages?: readonly ConversationMessage[]
   readonly summary: ConversationSummary | null
+  /** Bot 联动成果结果（#209）：生成/更新/50 版上限阻止；供右栏与对话提示。 */
+  readonly deliverableLinkage?: BotDeliverableLinkageEvent
 }
 
 type ConversationChangeListener = (event: ConversationChangeEvent) => void
@@ -77,6 +87,8 @@ export interface ConversationStreamInput {
   readonly failureAfterChunks: number | null
   /** 输出 N 个切片后确定性停止（null 表示不自动停止） */
   readonly autoStopAfterChunks: number | null
+  /** 回复成功完成时确定性生成/更新成果（#209；由对话脚本常量决定） */
+  readonly deliverableLinkage?: BotDeliverableTemplate
 }
 
 export interface CreateConversationRuntimeOptions {
@@ -177,11 +189,26 @@ export function createConversationRuntime(
     if (!current || current.role !== 'assistant') return null
     const content =
       current.content.length >= stream.content.length ? current.content : stream.content
+    let linkageResult: ApplyBotDeliverableLinkageResult | null = null
+    if (status === 'completed' && stream.input.deliverableLinkage !== undefined) {
+      linkageResult = applyBotDeliverableLinkage(read.data, {
+        workspaceId: stream.input.workspaceId,
+        botId: stream.input.botId,
+        linkage: stream.input.deliverableLinkage,
+        now,
+        generateId: generateUuid,
+      })
+    }
+    const finalContent =
+      linkageResult?.event.limitReached === true
+        ? content + botDeliverableLimitSuffix(linkageResult.event.message)
+        : content
     let updated: ConversationMessage
     try {
       updated = ConversationMessageSchema.parse({
         ...current,
-        content,
+        content: finalContent,
+        card: linkageResult?.card ?? null,
         replyStatus: status,
         completedAt: current.completedAt ?? now,
       })
@@ -189,7 +216,7 @@ export function createConversationRuntime(
       return null
     }
     try {
-      let nextData = withUpdatedMessage(read.data, updated)
+      let nextData = withUpdatedMessage(linkageResult?.data ?? read.data, updated)
       nextData = withUpdatedConversation(nextData, stream.input.conversationId, now)
       const written = writeConversationWorkspace(stream.input.workspaceId, nextData, {
         storage: stream.input.storage,
@@ -215,6 +242,7 @@ export function createConversationRuntime(
           stream.input.workspaceId,
           stream.input.botId,
         ),
+        ...(linkageResult ? { deliverableLinkage: linkageResult.event } : {}),
       })
     } catch {
       return null
@@ -280,11 +308,30 @@ export function createConversationRuntime(
       terminal = 'completed'
     }
 
+    let linkageResult: ApplyBotDeliverableLinkageResult | null = null
+    if (
+      terminal === 'completed' &&
+      input.deliverableLinkage !== undefined
+    ) {
+      linkageResult = applyBotDeliverableLinkage(read.data, {
+        workspaceId: input.workspaceId,
+        botId: input.botId,
+        linkage: input.deliverableLinkage,
+        now,
+        generateId: generateUuid,
+      })
+    }
+    const content =
+      linkageResult?.event.limitReached === true
+        ? stream.content + botDeliverableLimitSuffix(linkageResult.event.message)
+        : stream.content
+
     let updated: ConversationMessage
     try {
       updated = ConversationMessageSchema.parse({
         ...current,
-        content: stream.content,
+        content,
+        card: linkageResult?.card ?? null,
         replyStatus: terminal ?? 'streaming',
         completedAt: terminal ? now : null,
       })
@@ -295,7 +342,7 @@ export function createConversationRuntime(
 
     let written
     try {
-      let nextData = withUpdatedMessage(read.data, updated)
+      let nextData = withUpdatedMessage(linkageResult?.data ?? read.data, updated)
       if (terminal !== null) {
         nextData = withUpdatedConversation(nextData, input.conversationId, now)
       }
@@ -324,6 +371,7 @@ export function createConversationRuntime(
       kind: terminal ?? 'slice',
       message: updated,
       summary: conversationSummaryForBot(written, input.workspaceId, input.botId),
+      ...(linkageResult ? { deliverableLinkage: linkageResult.event } : {}),
     })
 
     if (terminal !== null) {

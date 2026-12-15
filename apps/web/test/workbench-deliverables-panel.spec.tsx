@@ -125,6 +125,18 @@ function workspacePath(workspaceId: string): string {
   return `/workbench/workspaces/${workspaceId}/bots/clue-verification`
 }
 
+/** 情境 D 自 #209 起预置多份多版本成果；需空工作区的用例先清空 D 的成果与版本。 */
+function clearWorkspaceDDeliverables(): void {
+  bootstrapWorkbenchDemoStorage({ storage: window.localStorage })
+  const read = readWorkspaceData(WORKBENCH_WORKSPACE_IDS.d, { storage: window.localStorage })
+  if (read.status !== 'ok' || read.data === null) return
+  writeWorkspaceData(
+    WORKBENCH_WORKSPACE_IDS.d,
+    { ...read.data, deliverables: [], versions: [] },
+    { storage: window.localStorage },
+  )
+}
+
 async function waitForWorkspace(recordNo: string, title: string) {
   const heading = await screen.findByRole(
     'heading',
@@ -265,6 +277,7 @@ describe('右栏开合记忆、切换器与焦点（WB-DELIV-02、WB-WS-07/08、
     forgetAccessToken()
     setApiFetch(undefined)
     window.history.replaceState(null, '', '/')
+    clearWorkspaceDDeliverables()
     renderDemo({ path: workspacePath(D.workspaceId), actorId: WORKBENCH_ACTOR_IDS.handler1 })
     await waitForWorkspace('XS-2026-0004', '黄埔区新龙镇违法占用林地建设堆场线索')
     const { panel: emptyPanel } = await openPanel()
@@ -277,6 +290,7 @@ describe('右栏开合记忆、切换器与焦点（WB-DELIV-02、WB-WS-07/08、
     forgetAccessToken()
     setApiFetch(undefined)
     window.history.replaceState(null, '', '/')
+    clearWorkspaceDDeliverables()
     renderDemo({ path: workspacePath(D.workspaceId), actorId: WORKBENCH_ACTOR_IDS.supervisor })
     await waitForWorkspace('XS-2026-0004', '黄埔区新龙镇违法占用林地建设堆场线索')
     const { panel: readonlyPanel } = await openPanel()
@@ -663,6 +677,7 @@ describe('预览、编辑、草稿与保存版本（WB-DELIV-03/04/11）', () =>
 describe('手动新建、重命名与空态（WB-DELIV-01）', () => {
   it('可编辑用户新建 Markdown：标题校验 1–50；创建 0 版空白成果直接进入编辑态并聚焦右栏标题；首次保存生成 v1；重命名仅改元数据不生成版本', async () => {
     const handler1 = WORKBENCH_ACTOR_IDS.handler1
+    clearWorkspaceDDeliverables()
     const { requests } = renderDemo({ path: workspacePath(D.workspaceId), actorId: handler1 })
     await waitForWorkspace('XS-2026-0004', '黄埔区新龙镇违法占用林地建设堆场线索')
     const { panel } = await openPanel()
@@ -787,6 +802,7 @@ describe('手动新建、重命名与空态（WB-DELIV-01）', () => {
   it('只读空态与可编辑空态边界；可编辑空态新建入口可用', async () => {
     // 已在上一用例与右栏记忆用例覆盖空态差异；此处验证可编辑空态切器无残留
     const handler1 = WORKBENCH_ACTOR_IDS.handler1
+    clearWorkspaceDDeliverables()
     renderDemo({ path: workspacePath(D.workspaceId), actorId: handler1 })
     await waitForWorkspace('XS-2026-0004', '黄埔区新龙镇违法占用林地建设堆场线索')
     const { panel } = await openPanel()

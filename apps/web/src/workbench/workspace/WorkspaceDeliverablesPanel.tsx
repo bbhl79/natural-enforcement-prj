@@ -17,11 +17,20 @@ import { Button } from 'antd'
 import {
   DELIVERABLE_KIND_LABELS,
   type Deliverable,
+  type DeliverableDraft,
   type DeliverableSummary,
 } from '@ne/contracts'
 import { formatLocalTime } from '../../lib/format.js'
 import { EmptyState } from '../../ui/EmptyState.js'
-import { readWorkspaceDeliverableDrafts } from '../deliverable-drafts.js'
+import {
+  deleteDeliverableDraft,
+  readDeliverableDraft,
+  readWorkspaceDeliverableDrafts,
+} from '../deliverable-drafts.js'
+import {
+  formatBotDraftCoexistenceNotice,
+  type BotDeliverableLinkageEvent,
+} from '../bot-deliverable-linkage.js'
 import { NewDeliverableModal } from './DeliverableDialogs.js'
 import { DeliverableView } from './DeliverableView.js'
 
@@ -35,6 +44,7 @@ export interface WorkspaceDeliverablesPanelProps {
   readonly deliverables: readonly DeliverableSummary[]
   readonly selectedDeliverableId: string | null
   readonly editable: boolean
+  readonly botLinkage?: BotDeliverableLinkageEvent | null
   readonly headingRef?: RefObject<HTMLHeadingElement | null>
   readonly onSelectDeliverable: (deliverableId: string) => void
   readonly onDeliverableCreated: (deliverable: Deliverable) => void
@@ -54,6 +64,7 @@ export function WorkspaceDeliverablesPanel({
   deliverables,
   selectedDeliverableId,
   editable,
+  botLinkage = null,
   headingRef,
   onSelectDeliverable,
   onDeliverableCreated,
@@ -65,7 +76,9 @@ export function WorkspaceDeliverablesPanel({
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [autoEditId, setAutoEditId] = useState<string | null>(null)
-  const [draftPresence, setDraftPresence] = useState<Record<string, boolean>>({})
+  const [drafts, setDrafts] = useState<Record<string, DeliverableDraft>>({})
+  const [dismissedLinkageKeys, setDismissedLinkageKeys] = useState<readonly string[]>([])
+  const [reloadTokens, setReloadTokens] = useState<Record<string, number>>({})
   const newTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const createdThisOpenRef = useRef(false)
 
@@ -84,18 +97,27 @@ export function WorkspaceDeliverablesPanel({
     [deliverables, effectiveSelectedId],
   )
 
-  // 可编辑用户：读取当前用户 + 工作区下已存在的成果草稿，用于列表/标题「未保存」标记。
-  // 只读场景不读取、不展示遗留草稿。
+  // 可编辑用户：读取当前用户 + 工作区下已存在的成果草稿，用于列表/标题「未保存」标记
+  // 与 Bot 联动共存提示；只读场景不读取、不展示遗留草稿。
   useEffect(() => {
     if (!editable) {
-      setDraftPresence({})
+      setDrafts({})
       return
     }
-    const drafts = readWorkspaceDeliverableDrafts(userId, workspaceId)
-    const presence: Record<string, boolean> = {}
-    for (const deliverableId of Object.keys(drafts)) presence[deliverableId] = true
-    setDraftPresence(presence)
-  }, [editable, userId, workspaceId, deliverables])
+    setDrafts(readWorkspaceDeliverableDrafts(userId, workspaceId))
+  }, [
+    editable,
+    userId,
+    workspaceId,
+    deliverables,
+    botLinkage?.deliverableId,
+    botLinkage?.versionId,
+  ])
+
+  // 新的 Bot 联动版本到达时恢复提示可见性（用户曾对旧版本选择继续编辑）。
+  useEffect(() => {
+    setDismissedLinkageKeys([])
+  }, [botLinkage?.deliverableId, botLinkage?.versionId])
 
   // 新建成功后让对应 DeliverableView 仅首次以编辑态挂载。
   useEffect(() => {
@@ -104,19 +126,25 @@ export function WorkspaceDeliverablesPanel({
     }
   }, [autoEditId, effectiveSelectedId])
 
-  const handleDraftPresenceChange = useCallback((deliverableId: string, hasDraft: boolean) => {
-    setDraftPresence((previous) => {
-      const currently = previous[deliverableId] === true
-      if (currently === hasDraft) return previous
-      const next = { ...previous }
-      if (hasDraft) next[deliverableId] = true
-      else delete next[deliverableId]
-      return next
-    })
-  }, [])
+  const handleDraftPresenceChange = useCallback(
+    (deliverableId: string, hasDraft: boolean) => {
+      setDrafts((previous) => {
+        if (!hasDraft) {
+          if (!(deliverableId in previous)) return previous
+          const next = { ...previous }
+          delete next[deliverableId]
+          return next
+        }
+        const draft = readDeliverableDraft(userId, workspaceId, deliverableId)
+        if (draft === null) return previous
+        return { ...previous, [deliverableId]: draft }
+      })
+    },
+    [userId, workspaceId],
+  )
 
   const isItemUnsaved = (item: DeliverableSummary): boolean =>
-    editable && (draftPresence[item.id] === true || item.latestVersionNumber === 0)
+    editable && (drafts[item.id] !== undefined || item.latestVersionNumber === 0)
 
   const openNew = (event: MouseEvent<HTMLElement>): void => {
     newTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
@@ -147,6 +175,61 @@ export function WorkspaceDeliverablesPanel({
   }
 
   const selectedUnsaved = selected !== null ? isItemUnsaved(selected) : false
+  const selectedDraft = selected !== null ? drafts[selected.id] : undefined
+
+  const matchingLinkage =
+    botLinkage !== null &&
+    selected !== null &&
+    botLinkage.deliverableId === selected.id
+      ? botLinkage
+      : null
+  const matchingLinkageKey =
+    matchingLinkage === null
+      ? null
+      : `${matchingLinkage.deliverableId}:${matchingLinkage.versionId ?? 'limit'}`
+  const visibleLinkage =
+    matchingLinkage !== null &&
+    matchingLinkageKey !== null &&
+    !dismissedLinkageKeys.includes(matchingLinkageKey)
+      ? matchingLinkage
+      : null
+  const coexistenceLinkage =
+    visibleLinkage !== null &&
+    editable &&
+    !visibleLinkage.limitReached &&
+    selectedDraft !== undefined &&
+    visibleLinkage.versionNumber !== null &&
+    selectedDraft.baseVersionNumber < visibleLinkage.versionNumber
+      ? visibleLinkage
+      : null
+
+  const dismissLinkageNotice = (): void => {
+    if (matchingLinkageKey === null) return
+    setDismissedLinkageKeys((previous) =>
+      previous.includes(matchingLinkageKey) ? previous : [...previous, matchingLinkageKey],
+    )
+  }
+
+  const handleDiscardDraftForLatest = (): void => {
+    if (selected === null || coexistenceLinkage === null) return
+    const deliverableId = selected.id
+    try {
+      deleteDeliverableDraft(userId, workspaceId, deliverableId)
+    } catch {
+      // 破坏/不可用存储下仍尝试展示新版；删除失败不阻断界面切换。
+    }
+    setDrafts((previous) => {
+      if (!(deliverableId in previous)) return previous
+      const next = { ...previous }
+      delete next[deliverableId]
+      return next
+    })
+    dismissLinkageNotice()
+    setReloadTokens((previous) => ({
+      ...previous,
+      [deliverableId]: (previous[deliverableId] ?? 0) + 1,
+    }))
+  }
 
   return (
     <aside
@@ -176,6 +259,57 @@ export function WorkspaceDeliverablesPanel({
       >
         {DELIVERABLE_DEMO_BOUNDARY_NOTE}
       </p>
+
+      {visibleLinkage?.limitReached ? (
+        <div
+          className="ne-workbench__deliverable-linkage ne-workbench__deliverable-linkage--limit"
+          role="alert"
+          data-testid="bot-linkage-limit-notice"
+        >
+          {visibleLinkage.message}
+        </div>
+      ) : coexistenceLinkage !== null && selectedDraft !== undefined ? (
+        <div
+          className="ne-workbench__deliverable-linkage ne-workbench__deliverable-linkage--draft"
+          role="status"
+          data-testid="bot-linkage-draft-notice"
+        >
+          <p className="ne-workbench__deliverable-linkage-text">
+            {formatBotDraftCoexistenceNotice(
+              coexistenceLinkage.versionNumber ?? 0,
+              selectedDraft.baseVersionNumber,
+            )}
+          </p>
+          <div className="ne-workbench__deliverable-linkage-actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="bot-linkage-continue-edit"
+              onClick={dismissLinkageNotice}
+            >
+              继续编辑
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="bot-linkage-discard-draft"
+              onClick={handleDiscardDraftForLatest}
+            >
+              放弃草稿查看新版
+            </Button>
+          </div>
+        </div>
+      ) : visibleLinkage !== null ? (
+        <p
+          className="ne-workbench__deliverable-linkage ne-workbench__deliverable-linkage--ready"
+          role="status"
+          data-testid="bot-linkage-ready-notice"
+        >
+          {visibleLinkage.message}
+        </p>
+      ) : null}
 
       {deliverables.length === 0 ? (
         <div className="ne-workbench__deliverables-empty" data-testid="deliverables-empty">
@@ -281,13 +415,20 @@ export function WorkspaceDeliverablesPanel({
 
           {selected !== null ? (
             <DeliverableView
-              key={selected.id}
+              key={`${selected.id}:${reloadTokens[selected.id] ?? 0}`}
               workspaceId={workspaceId}
               userId={userId}
               deliverableId={selected.id}
               editable={editable}
               initialEdit={autoEditId === selected.id}
               forceTableCards
+              botLinkageVersionId={
+                botLinkage !== null &&
+                !botLinkage.limitReached &&
+                botLinkage.deliverableId === selected.id
+                  ? botLinkage.versionId
+                  : null
+              }
               onDraftPresenceChange={handleDraftPresenceChange}
               onSummaryUpdated={onSummaryUpdated}
               onDeliverableDeleted={onDeliverableDeleted}

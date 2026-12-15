@@ -2,6 +2,11 @@
 // 固定 UUID / 编号 / 时间戳全部从导出常量读取，测试不写魔法字符串；
 // 种子构建器纯确定性：每次调用返回深拷贝，调用方修改互不影响。
 // 工作区聚合（对话、成果）种子由后续工作区/对话/成果票沿用同一套固定常量补齐。
+import {
+  WORKBENCH_BOT_DELIVERABLE_NOTES,
+  WORKBENCH_BOT_DELIVERABLE_TARGETS,
+  WORKBENCH_BOT_DELIVERABLE_TEMPLATES,
+} from '@ne/contracts'
 import type {
   BotDefinition,
   BotId,
@@ -11,6 +16,7 @@ import type {
   Conversation,
   ConversationMessage,
   Deliverable,
+  DeliverableContent,
   DeliverableVersion,
   DemoActor,
   SupervisionRecord,
@@ -214,12 +220,26 @@ export const WORKBENCH_DELIVERABLE_IDS = {
   c: { material: 'f1000000-0000-4000-8000-000000000001' },
   e: { material: 'f1000000-0000-4000-8000-000000000002' },
   f2: { material: 'f1000000-0000-4000-8000-000000000003' },
+  d: {
+    material: 'f1000000-0000-4000-8000-000000000004',
+    points: 'f1000000-0000-4000-8000-000000000005',
+    filingForm: 'f1000000-0000-4000-8000-000000000006',
+  },
 } as const
 
 export const WORKBENCH_VERSION_IDS = {
   c: { materialV1: 'f2000000-0000-4000-8000-000000000001' },
   e: { materialV1: 'f2000000-0000-4000-8000-000000000002' },
   f2: { materialV1: 'f2000000-0000-4000-8000-000000000003' },
+  d: {
+    materialV1: 'f2000000-0000-4000-8000-000000000004',
+    materialV2: 'f2000000-0000-4000-8000-000000000005',
+    materialV3: 'f2000000-0000-4000-8000-000000000006',
+    pointsV1: 'f2000000-0000-4000-8000-000000000007',
+    pointsV2: 'f2000000-0000-4000-8000-000000000008',
+    filingFormV1: 'f2000000-0000-4000-8000-000000000009',
+    filingFormV2: 'f2000000-0000-4000-8000-000000000010',
+  },
 } as const
 
 export const WORKBENCH_RECORD_NUMBERS = {
@@ -266,6 +286,13 @@ export const WORKBENCH_SEED_TIMESTAMPS = {
   f2ClosedAt: '2026-03-10T05:00:00.000Z',
   eInitialDeliverableAt: '2026-02-18T02:00:00.000Z',
   f2InitialDeliverableAt: '2026-02-12T02:00:00.000Z',
+  dInitialDeliverableAt: '2026-02-20T02:10:00.000Z',
+  dPointsV1At: '2026-02-22T03:00:00.000Z',
+  dMaterialV2At: '2026-02-24T03:00:00.000Z',
+  dFilingFormV1At: '2026-02-28T04:00:00.000Z',
+  dMaterialV3At: '2026-03-01T05:00:00.000Z',
+  dPointsV2At: '2026-03-03T04:00:00.000Z',
+  dFilingFormV2At: '2026-03-05T04:00:00.000Z',
 } as const
 
 export const WORKBENCH_SEED_ACTORS = {
@@ -719,6 +746,155 @@ function buildSeedWorkspace(input: {
   }
 }
 
+/** 情境 D 多成果与多版本种子（#209）：核查材料 3 版含恢复记录、核查要点表 2 版、立案呈批表草稿 2 版。 */
+function buildSeedDMultiDeliverables(): {
+  deliverables: Deliverable[]
+  versions: DeliverableVersion[]
+} {
+  const materialV1Content: DeliverableContent = {
+    kind: 'markdown',
+    markdown: buildInitialVerificationMaterialMarkdown(seedClueD),
+  }
+  const materialV1: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.materialV1,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.material,
+    workspaceId: WS.d,
+    versionNumber: 1,
+    note: '初始核查材料',
+    content: materialV1Content,
+    savedBy: {
+      id: ID.handler1,
+      displayName: WORKBENCH_SEED_ACTORS.handler1.displayName,
+      kind: 'user',
+    },
+    createdAt: T.dInitialDeliverableAt,
+  }
+  const materialV2: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.materialV2,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.material,
+    workspaceId: WS.d,
+    versionNumber: 2,
+    note: '补充现场核查记录',
+    content: {
+      kind: 'markdown',
+      markdown: `${materialV1Content.markdown}\n\n## 补充核查记录\n- 已现场核对图斑范围与堆场位置。\n`,
+    },
+    savedBy: materialV1.savedBy,
+    createdAt: T.dMaterialV2At,
+  }
+  const materialV3: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.materialV3,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.material,
+    workspaceId: WS.d,
+    versionNumber: 3,
+    note: '恢复自 v1',
+    content: materialV1Content,
+    savedBy: materialV1.savedBy,
+    createdAt: T.dMaterialV3At,
+  }
+  const material: Deliverable = {
+    id: WORKBENCH_DELIVERABLE_IDS.d.material,
+    workspaceId: WS.d,
+    title: '核查材料',
+    kind: 'markdown',
+    origin: 'seed',
+    latestVersionId: materialV3.id,
+    latestVersionNumber: 3,
+    createdAt: T.dInitialDeliverableAt,
+    updatedAt: T.dMaterialV3At,
+    revision: 3,
+  }
+
+  const verificationBotSavedBy = {
+    id: 'clue-verification' as const,
+    displayName: WORKBENCH_SEED_BOTS[0]!.name,
+    kind: 'bot' as const,
+  }
+  const pointsV1: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.pointsV1,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
+    workspaceId: WS.d,
+    versionNumber: 1,
+    note: WORKBENCH_BOT_DELIVERABLE_NOTES.generate,
+    content: structuredClone(
+      WORKBENCH_BOT_DELIVERABLE_TEMPLATES.verificationPoints.generateContent,
+    ),
+    savedBy: verificationBotSavedBy,
+    createdAt: T.dPointsV1At,
+  }
+  const pointsV2: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.pointsV2,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
+    workspaceId: WS.d,
+    versionNumber: 2,
+    note: WORKBENCH_BOT_DELIVERABLE_NOTES.update,
+    content: structuredClone(
+      WORKBENCH_BOT_DELIVERABLE_TEMPLATES.verificationPoints.updateContent,
+    ),
+    savedBy: verificationBotSavedBy,
+    createdAt: T.dPointsV2At,
+  }
+  const points: Deliverable = {
+    id: WORKBENCH_DELIVERABLE_IDS.d.points,
+    workspaceId: WS.d,
+    title: WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.title,
+    kind: 'table',
+    origin: 'bot',
+    latestVersionId: pointsV2.id,
+    latestVersionNumber: 2,
+    createdAt: T.dPointsV1At,
+    updatedAt: T.dPointsV2At,
+    revision: 2,
+  }
+
+  const draftingBotSavedBy = {
+    id: 'document-drafting' as const,
+    displayName: WORKBENCH_SEED_BOTS[1]!.name,
+    kind: 'bot' as const,
+  }
+  const filingFormV1: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.filingFormV1,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.filingForm,
+    workspaceId: WS.d,
+    versionNumber: 1,
+    note: WORKBENCH_BOT_DELIVERABLE_NOTES.generate,
+    content: structuredClone(
+      WORKBENCH_BOT_DELIVERABLE_TEMPLATES.filingForm.generateContent,
+    ),
+    savedBy: draftingBotSavedBy,
+    createdAt: T.dFilingFormV1At,
+  }
+  const filingFormV2: DeliverableVersion = {
+    id: WORKBENCH_VERSION_IDS.d.filingFormV2,
+    deliverableId: WORKBENCH_DELIVERABLE_IDS.d.filingForm,
+    workspaceId: WS.d,
+    versionNumber: 2,
+    note: WORKBENCH_BOT_DELIVERABLE_NOTES.update,
+    content: structuredClone(
+      WORKBENCH_BOT_DELIVERABLE_TEMPLATES.filingForm.updateContent,
+    ),
+    savedBy: draftingBotSavedBy,
+    createdAt: T.dFilingFormV2At,
+  }
+  const filingForm: Deliverable = {
+    id: WORKBENCH_DELIVERABLE_IDS.d.filingForm,
+    workspaceId: WS.d,
+    title: WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.title,
+    kind: 'markdown',
+    origin: 'bot',
+    latestVersionId: filingFormV2.id,
+    latestVersionNumber: 2,
+    createdAt: T.dFilingFormV1At,
+    updatedAt: T.dFilingFormV2At,
+    revision: 2,
+  }
+
+  return {
+    deliverables: [material, points, filingForm],
+    versions: [materialV1, materialV2, materialV3, pointsV1, pointsV2, filingFormV1, filingFormV2],
+  }
+}
+
 const seedClueC = seedClueById(CLUE.c)
 const seedClueD = seedClueById(CLUE.d)
 const seedClueE = seedClueById(CLUE.e)
@@ -745,20 +921,28 @@ const seedWorkspaces: Record<string, WorkspaceData> = {
       createdAt: T.cWorkspaceCreatedAt,
     },
   }),
-  // 情境 D：长历史综合工作区（约 60 条固定消息 + 另一 Bot stopped/failed 回复；多份成果由后续票补齐）
-  [WS.d]: buildSeedWorkspace({
-    workspaceId: WS.d,
-    workspace: {
-      id: WS.d,
-      originClueId: CLUE.d,
-      caseId: null,
-      createdAt: T.dWorkspaceCreatedAt,
-      updatedAt: seedClueD.updatedAt,
-      revision: 1,
-    },
-    conversationIds: WORKBENCH_CONVERSATION_IDS.d,
-    messages: [...buildSeedDLongHistoryMessages(), ...buildSeedDDraftingMessages()],
-  }),
+  // 情境 D：长历史综合工作区（约 60 条固定消息 + 另一 Bot stopped/failed 回复 + 多份多版本成果）
+  [WS.d]: (() => {
+    const workspace = buildSeedWorkspace({
+      workspaceId: WS.d,
+      workspace: {
+        id: WS.d,
+        originClueId: CLUE.d,
+        caseId: null,
+        createdAt: T.dWorkspaceCreatedAt,
+        updatedAt: seedClueD.updatedAt,
+        revision: 1,
+      },
+      conversationIds: WORKBENCH_CONVERSATION_IDS.d,
+      messages: [...buildSeedDLongHistoryMessages(), ...buildSeedDDraftingMessages()],
+    })
+    const multi = buildSeedDMultiDeliverables()
+    return {
+      ...workspace,
+      deliverables: multi.deliverables,
+      versions: multi.versions,
+    }
+  })(),
   // 情境 E：已转案案件沿用同一工作区
   [WS.e]: buildSeedWorkspace({
     workspaceId: WS.e,
