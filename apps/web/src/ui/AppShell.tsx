@@ -32,6 +32,8 @@ export interface AppShellProps {
   pageDescription?: string
   pageExtra?: ReactNode
   navTestId?: string
+  /** 满宽满高内容模式（办案工作页）：突破 1280px 容器与默认 padding */
+  fullBleed?: boolean
   children: ReactNode
 }
 
@@ -59,6 +61,7 @@ export function AppShell({
   pageDescription,
   pageExtra,
   navTestId,
+  fullBleed = false,
   children,
 }: AppShellProps) {
   const navigate = onNavigate ?? defaultNavigate
@@ -67,7 +70,10 @@ export function AppShell({
   const mainId = `ne-main-${generatedId}`
 
   return (
-    <div className="ne-shell" data-testid={portal === 'admin' ? 'admin-shell' : 'business-shell'}>
+    <div
+      className={fullBleed ? 'ne-shell ne-shell--workbench' : 'ne-shell'}
+      data-testid={portal === 'admin' ? 'admin-shell' : 'business-shell'}
+    >
       <a className="ne-skip-link" href={`#${mainId}`}>
         跳到主要内容
       </a>
@@ -135,7 +141,11 @@ export function AppShell({
         ) : null}
 
         <main id={mainId} tabIndex={-1} className="ne-shell__content">
-          <div className="ne-shell__page">
+          <div
+            className={
+              fullBleed ? 'ne-shell__page ne-shell__page--fill' : 'ne-shell__page'
+            }
+          >
             {pageTitle ? (
               <PageHeader title={pageTitle} description={pageDescription} extra={pageExtra} />
             ) : null}

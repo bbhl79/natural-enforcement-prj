@@ -5,6 +5,7 @@ import { resolveDemoActor } from '../workbench/actor.js'
 import { resolveWorkbenchBackPath } from '../workbench/list-context.js'
 import { WorkbenchClueDetail } from '../workbench/WorkbenchClueDetail.js'
 import { WorkbenchList } from '../workbench/WorkbenchList.js'
+import { WorkbenchWorkspace } from '../workbench/WorkbenchWorkspace.js'
 import { matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
 
 interface RouteView {
@@ -68,7 +69,8 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   const route = matchWorkbenchRoute(pathname)
   const isList = route?.kind === 'list'
   const isClue = route?.kind === 'clue'
-  const view = isList || isClue ? null : viewOf(route)
+  const isWorkspace = route?.kind === 'workspace' || route?.kind === 'bot'
+  const view = isList || isClue || isWorkspace ? null : viewOf(route)
   const title = view?.title
   const headingRef = useRef<HTMLHeadingElement>(null)
 
@@ -82,6 +84,15 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   if (route?.kind === 'clue') {
     // key=clueId：切换线索时重建详情页并重新聚焦新页 h1
     return <WorkbenchClueDetail key={route.clueId} clueId={route.clueId} />
+  }
+  if (route?.kind === 'workspace' || route?.kind === 'bot') {
+    // 不按 workspaceId 重置组件：左栏切换工作区时保留左栏 DOM 与所点按钮焦点。
+    return (
+      <WorkbenchWorkspace
+        workspaceId={route.workspaceId}
+        botId={route.kind === 'bot' ? route.botId : null}
+      />
+    )
   }
   if (view === null) return null
 

@@ -14,6 +14,7 @@ import {
   AssignMarkResultSchema,
   AUTH_ROUTES,
   CallerScopesSchema,
+  CaseDetailSchema,
   ClueDetailSchema,
   ClueRecordSchema,
   CreateEnforcementPointResultSchema,
@@ -30,14 +31,20 @@ import {
   RoleListSchema,
   WORKBENCH_API_ROUTES,
   WorkbenchRecordSummaryPageSchema,
+  WorkspaceDetailSchema,
+  workbenchCaseApiPath,
+  workbenchClueAcceptApiPath,
   workbenchClueApiPath,
   workbenchClueAssignApiPath,
   workbenchClueReturnToUnassignedApiPath,
+  workbenchWorkspaceApiPath,
+  type AcceptClueRequest,
   type AssignableUsers,
   type AssignClueRequest,
   type AssignMarkDto,
   type AssignMarkResult,
   type CallerScopes,
+  type CaseDetail,
   type ClueDetail,
   type ClueRecord,
   type CreateClueRequest,
@@ -56,6 +63,7 @@ import {
   type UpdateRoleRequest,
   type WorkbenchRecordSummaryPage,
   type WorkbenchRecordsQueryParams,
+  type WorkspaceDetail,
 } from '@ne/contracts'
 import { buildEvidenceUploadRequest, type EvidenceUploadInput } from './lib/evidence.js'
 import { validated } from './lib/validate.js'
@@ -298,6 +306,29 @@ export const neApi = createApi({
       transformResponse: validated(ClueRecordSchema),
       invalidatesTags: ['WorkbenchRecords'],
     }),
+
+    // 工作台（#203）：受理线索、工作区三栏骨架与案件详情。复用 WorkbenchRecords 标签。
+    acceptWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: AcceptClueRequest }>({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueAcceptApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    getWorkbenchCase: b.query<CaseDetail, string>({
+      query: (caseId) => workbenchCaseApiPath(caseId),
+      transformResponse: validated(CaseDetailSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    getWorkbenchWorkspace: b.query<WorkspaceDetail, string>({
+      query: (workspaceId) => workbenchWorkspaceApiPath(workspaceId),
+      transformResponse: validated(WorkspaceDetailSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
   }),
 })
 
@@ -324,4 +355,8 @@ export const {
   useCreateWorkbenchClueMutation,
   useAssignWorkbenchClueMutation,
   useReturnWorkbenchClueToUnassignedMutation,
+  useAcceptWorkbenchClueMutation,
+  useGetWorkbenchCaseQuery,
+  useLazyGetWorkbenchCaseQuery,
+  useGetWorkbenchWorkspaceQuery,
 } = neApi

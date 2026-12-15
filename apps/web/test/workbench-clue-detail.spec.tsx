@@ -193,7 +193,7 @@ describe('线索详情页：未受理线索（unassigned / assigned）', () => {
     expect(screen.queryByRole('button', { name: '分派' })).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('主管分派给自己（兼任承办人）：可退回未分派，不出现置灰受理与督办入口', async () => {
+  it('主管分派给自己（兼任承办人）：可退回未分派、可受理，不出现置灰受理与督办入口', async () => {
     renderDemo({ path: cluePath(WORKBENCH_CLUE_IDS.a) })
     await waitForDetailTitle(WORKBENCH_RECORD_NUMBERS.clues.a, '越秀区流花街道违法占用耕地建设厂房线索')
     fireEvent.click(screen.getByRole('button', { name: '分派' }))
@@ -204,7 +204,9 @@ describe('线索详情页：未受理线索（unassigned / assigned）', () => {
     expect(await screen.findByText('已分派给 林海涛')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('已分派')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: '退回未分派' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '受理' })).toBeNull()
+    const accept = screen.getByRole('button', { name: '受理' })
+    expect(accept).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText('仅当前承办人可受理')).toBeNull()
     expect(screen.queryByRole('button', { name: '督办' })).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 
@@ -336,7 +338,7 @@ describe('线索详情页：未受理线索（unassigned / assigned）', () => {
 })
 
 describe('线索详情页：只读骨架（verifying / closed / converted）与无权空态', () => {
-  it('verifying 线索显示只读详情骨架，不渲染三栏/右栏/入口', async () => {
+  it('verifying 线索显示只读详情与「进入工作区」入口，不渲染三栏/右栏', async () => {
     renderDemo({ path: cluePath(WORKBENCH_CLUE_IDS.c) })
     await waitForDetailTitle(
       WORKBENCH_RECORD_NUMBERS.clues.c,
@@ -346,6 +348,7 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
     expect(screen.getByText('吴磊')).toBeInTheDocument()
     expect(document.querySelector('.ne-workbench__workspace')).toBeNull()
     expect(screen.queryByText('成果已就绪')).toBeNull()
+    expect(screen.getByRole('button', { name: '进入工作区' })).toBeInTheDocument()
     for (const name of [
       '分派',
       '退回未分派',
@@ -354,7 +357,6 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
       '督办',
       '结案',
       '确认转案',
-      '进入工作区',
       '查看工作区',
       '查看案件',
     ]) {
@@ -369,7 +371,8 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
       '荔湾区东漖街道地块闲置核查线索',
     )
     expect(screen.getByText('结案')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|转案/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '查看工作区' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|确认转案|查看案件/ })).toBeNull()
 
     cleanup()
     forgetAccessToken()
@@ -381,7 +384,8 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
     )
     expect(screen.getByText('已转案')).toBeInTheDocument()
     expect(window.location.pathname).toBe(cluePath(WORKBENCH_CLUE_IDS.e))
-    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|转案/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '查看案件' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|确认转案|进入工作区|查看工作区/ })).toBeNull()
     expect(screen.queryByText('成果已就绪')).toBeNull()
 
     cleanup()
@@ -393,10 +397,10 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
       '天河区棠下街道重复反映违法建设线索',
     )
     expect(screen.getByText('结案')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|转案/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /分派|退回|受理|转派|督办|结案|确认转案|查看工作区|查看案件/ })).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('办案人员本人承办的 assigned 线索可见详情且无状态变更按钮、不请求承办人目录', async () => {
+  it('办案人员本人承办的 assigned 线索可受理，无主管状态变更按钮、不请求承办人目录', async () => {
     const { requests } = renderDemo({
       path: cluePath(WORKBENCH_CLUE_IDS.b),
       actorId: WORKBENCH_ACTOR_IDS.handler1,
@@ -408,7 +412,10 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
     expect(screen.getByText('已分派')).toBeInTheDocument()
     expect(screen.getByText('周敏')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '返回工作台' })).toBeInTheDocument()
-    for (const name of ['分派', '退回未分派', '受理', '转派', '督办', '结案', '确认转案']) {
+    const accept = screen.getByRole('button', { name: '受理' })
+    expect(accept).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText('仅当前承办人可受理')).toBeNull()
+    for (const name of ['分派', '退回未分派', '转派', '督办', '结案', '确认转案']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(requestsTo(requests, '/api/workbench/assignable-users')).toHaveLength(0)

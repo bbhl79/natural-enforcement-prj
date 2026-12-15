@@ -22,6 +22,7 @@ import {
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { handleClueApiRequest } from './api/clues.js'
+import { handleWorkspaceApiRequest } from './api/workspaces.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
 import { readRecordsStore, type WorkbenchRecordsData } from './records-store.js'
 import { createWorkbenchSessionGuard } from './session-guard.js'
@@ -396,7 +397,7 @@ function createWorkbenchDemoHandler(
       return recordsResponse(read.data, actor, url)
     }
 
-    const clueResponse = await handleClueApiRequest({
+    const apiContext = {
       url,
       method,
       actor,
@@ -404,7 +405,11 @@ function createWorkbenchDemoHandler(
       now: options.now ? options.now() : new Date().toISOString(),
       input,
       init,
-    })
+    }
+    const workspaceResponse = await handleWorkspaceApiRequest(apiContext)
+    if (workspaceResponse !== null) return workspaceResponse
+
+    const clueResponse = await handleClueApiRequest(apiContext)
     if (clueResponse !== null) return clueResponse
 
     return errorResponse(404, '工作台接口不存在')

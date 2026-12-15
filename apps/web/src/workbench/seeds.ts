@@ -4,12 +4,19 @@
 // 工作区聚合（对话、成果）种子由后续工作区/对话/成果票沿用同一套固定常量补齐。
 import type {
   BotDefinition,
+  BotId,
   CaseRecord,
+  CaseWorkspace,
   ClueRecord,
+  Conversation,
+  ConversationMessage,
+  Deliverable,
+  DeliverableVersion,
   DemoActor,
   SupervisionRecord,
 } from '@ne/contracts'
 import type { WorkbenchRecordsData } from './records-store.js'
+import type { WorkspaceData } from './workspace-store.js'
 
 export const WORKBENCH_SEED_VERSION = 1
 
@@ -44,6 +51,41 @@ export const WORKBENCH_SUPERVISION_IDS = {
   d1: 'e0000000-0000-4000-8000-000000000001',
   d2: 'e0000000-0000-4000-8000-000000000002',
   e1: 'e0000000-0000-4000-8000-000000000003',
+} as const
+
+export const WORKBENCH_CONVERSATION_IDS = {
+  c: {
+    verification: 'f0000000-0000-4000-8000-000000000001',
+    drafting: 'f0000000-0000-4000-8000-000000000002',
+    regulation: 'f0000000-0000-4000-8000-000000000003',
+  },
+  d: {
+    verification: 'f0000000-0000-4000-8000-000000000004',
+    drafting: 'f0000000-0000-4000-8000-000000000005',
+    regulation: 'f0000000-0000-4000-8000-000000000006',
+  },
+  e: {
+    verification: 'f0000000-0000-4000-8000-000000000007',
+    drafting: 'f0000000-0000-4000-8000-000000000008',
+    regulation: 'f0000000-0000-4000-8000-000000000009',
+  },
+  f2: {
+    verification: 'f0000000-0000-4000-8000-000000000010',
+    drafting: 'f0000000-0000-4000-8000-000000000011',
+    regulation: 'f0000000-0000-4000-8000-000000000012',
+  },
+} as const
+
+export const WORKBENCH_DELIVERABLE_IDS = {
+  c: { material: 'f1000000-0000-4000-8000-000000000001' },
+  e: { material: 'f1000000-0000-4000-8000-000000000002' },
+  f2: { material: 'f1000000-0000-4000-8000-000000000003' },
+} as const
+
+export const WORKBENCH_VERSION_IDS = {
+  c: { materialV1: 'f2000000-0000-4000-8000-000000000001' },
+  e: { materialV1: 'f2000000-0000-4000-8000-000000000002' },
+  f2: { materialV1: 'f2000000-0000-4000-8000-000000000003' },
 } as const
 
 export const WORKBENCH_RECORD_NUMBERS = {
@@ -88,6 +130,8 @@ export const WORKBENCH_SEED_TIMESTAMPS = {
   f2WorkspaceCreatedAt: '2026-02-12T02:00:00.000Z',
   f2UpdatedAt: '2026-03-10T05:00:00.000Z',
   f2ClosedAt: '2026-03-10T05:00:00.000Z',
+  eInitialDeliverableAt: '2026-02-18T02:00:00.000Z',
+  f2InitialDeliverableAt: '2026-02-12T02:00:00.000Z',
 } as const
 
 export const WORKBENCH_SEED_ACTORS = {
@@ -384,4 +428,227 @@ export const WORKBENCH_SEED_RECORDS: WorkbenchRecordsData = {
 /** 纯确定性种子构建器：返回深拷贝，避免测试/调用方之间共享可变引用。 */
 export function buildWorkbenchSeedRecords(): WorkbenchRecordsData {
   return structuredClone(WORKBENCH_SEED_RECORDS)
+}
+
+/** 受理时生成的初始「核查材料」Markdown 正文（确定性模板；仅演示用）。 */
+export function buildInitialVerificationMaterialMarkdown(clue: {
+  readonly clueNo: string
+  readonly title: string
+}): string {
+  return [
+    '# 核查材料',
+    '',
+    '## 线索基本情况',
+    `- 线索编号：${clue.clueNo}`,
+    `- 线索标题：${clue.title}`,
+    '',
+    '## 核查要点',
+    '- 核查用地审批手续与权属来源',
+    '- 核查现场情况与相关证据材料',
+    '- 核查是否涉及其他违法行为',
+    '',
+    '## 核查结论',
+    '（待补充）',
+  ].join('\n')
+}
+
+function seedConversations(
+  workspaceId: string,
+  ids: { verification: string; drafting: string; regulation: string },
+  createdAt: string,
+): Conversation[] {
+  const byBot: Record<string, string> = {
+    'clue-verification': ids.verification,
+    'document-drafting': ids.drafting,
+    'regulation-search': ids.regulation,
+  }
+  return WORKBENCH_SEED_BOTS.map((bot) => ({
+    id: byBot[bot.id] as string,
+    workspaceId,
+    botId: bot.id as BotId,
+    createdAt,
+    updatedAt: createdAt,
+  }))
+}
+
+function seedInitialMaterial(input: {
+  workspaceId: string
+  deliverableId: string
+  versionId: string
+  clue: Pick<ClueRecord, 'clueNo' | 'title'>
+  assigneeId: string
+  assigneeName: string
+  createdAt: string
+}): { deliverable: Deliverable; version: DeliverableVersion } {
+  return {
+    deliverable: {
+      id: input.deliverableId,
+      workspaceId: input.workspaceId,
+      title: '核查材料',
+      kind: 'markdown',
+      origin: 'seed',
+      latestVersionId: input.versionId,
+      latestVersionNumber: 1,
+      createdAt: input.createdAt,
+      updatedAt: input.createdAt,
+      revision: 1,
+    },
+    version: {
+      id: input.versionId,
+      deliverableId: input.deliverableId,
+      workspaceId: input.workspaceId,
+      versionNumber: 1,
+      note: '初始核查材料',
+      content: {
+        kind: 'markdown',
+        markdown: buildInitialVerificationMaterialMarkdown(input.clue),
+      },
+      savedBy: {
+        id: input.assigneeId,
+        displayName: input.assigneeName,
+        kind: 'user',
+      },
+      createdAt: input.createdAt,
+    },
+  }
+}
+
+const seedClueById = (id: string): ClueRecord => {
+  const clue = seedClues.find((item) => item.id === id)
+  if (!clue) throw new Error(`missing seeded clue ${id}`)
+  return clue
+}
+
+function buildSeedWorkspace(input: {
+  workspaceId: string
+  workspace: CaseWorkspace
+  conversationIds: { verification: string; drafting: string; regulation: string }
+  material?: {
+    deliverableId: string
+    versionId: string
+    clue: ClueRecord
+    savedById: string
+    savedByName: string
+    createdAt: string
+  }
+}): WorkspaceData {
+  const conversations = seedConversations(
+    input.workspaceId,
+    input.conversationIds,
+    input.workspace.createdAt,
+  )
+  const deliverables: Deliverable[] = []
+  const versions: DeliverableVersion[] = []
+  if (input.material) {
+    const seeded = seedInitialMaterial({
+      workspaceId: input.workspaceId,
+      deliverableId: input.material.deliverableId,
+      versionId: input.material.versionId,
+      clue: input.material.clue,
+      assigneeId: input.material.savedById,
+      assigneeName: input.material.savedByName,
+      createdAt: input.material.createdAt,
+    })
+    deliverables.push(seeded.deliverable)
+    versions.push(seeded.version)
+  }
+  const messages: ConversationMessage[] = []
+  return {
+    workspace: input.workspace,
+    conversations,
+    messages,
+    deliverables,
+    versions,
+  }
+}
+
+const seedClueC = seedClueById(CLUE.c)
+const seedClueD = seedClueById(CLUE.d)
+const seedClueE = seedClueById(CLUE.e)
+const seedClueF2 = seedClueById(CLUE.f2)
+
+const seedWorkspaces: Record<string, WorkspaceData> = {
+  [WS.c]: buildSeedWorkspace({
+    workspaceId: WS.c,
+    workspace: {
+      id: WS.c,
+      originClueId: CLUE.c,
+      caseId: null,
+      createdAt: T.cWorkspaceCreatedAt,
+      updatedAt: seedClueC.updatedAt,
+      revision: 1,
+    },
+    conversationIds: WORKBENCH_CONVERSATION_IDS.c,
+    material: {
+      deliverableId: WORKBENCH_DELIVERABLE_IDS.c.material,
+      versionId: WORKBENCH_VERSION_IDS.c.materialV1,
+      clue: seedClueC,
+      savedById: ID.handler2,
+      savedByName: WORKBENCH_SEED_ACTORS.handler2.displayName,
+      createdAt: T.cWorkspaceCreatedAt,
+    },
+  }),
+  // 情境 D：长历史综合工作区骨架（约 60 条消息与多份成果由后续票补齐）
+  [WS.d]: buildSeedWorkspace({
+    workspaceId: WS.d,
+    workspace: {
+      id: WS.d,
+      originClueId: CLUE.d,
+      caseId: null,
+      createdAt: T.dWorkspaceCreatedAt,
+      updatedAt: seedClueD.updatedAt,
+      revision: 1,
+    },
+    conversationIds: WORKBENCH_CONVERSATION_IDS.d,
+  }),
+  // 情境 E：已转案案件沿用同一工作区
+  [WS.e]: buildSeedWorkspace({
+    workspaceId: WS.e,
+    workspace: {
+      id: WS.e,
+      originClueId: CLUE.e,
+      caseId: CASE.e,
+      createdAt: T.eWorkspaceCreatedAt,
+      updatedAt: seedClueE.updatedAt,
+      revision: 1,
+    },
+    conversationIds: WORKBENCH_CONVERSATION_IDS.e,
+    material: {
+      deliverableId: WORKBENCH_DELIVERABLE_IDS.e.material,
+      versionId: WORKBENCH_VERSION_IDS.e.materialV1,
+      clue: seedClueE,
+      savedById: ID.handler2,
+      savedByName: WORKBENCH_SEED_ACTORS.handler2.displayName,
+      createdAt: T.eInitialDeliverableAt,
+    },
+  }),
+  // 情境 F2：核查中结案的只读工作区
+  [WS.f2]: buildSeedWorkspace({
+    workspaceId: WS.f2,
+    workspace: {
+      id: WS.f2,
+      originClueId: CLUE.f2,
+      caseId: null,
+      createdAt: T.f2WorkspaceCreatedAt,
+      updatedAt: seedClueF2.updatedAt,
+      revision: 1,
+    },
+    conversationIds: WORKBENCH_CONVERSATION_IDS.f2,
+    material: {
+      deliverableId: WORKBENCH_DELIVERABLE_IDS.f2.material,
+      versionId: WORKBENCH_VERSION_IDS.f2.materialV1,
+      clue: seedClueF2,
+      savedById: ID.handler1,
+      savedByName: WORKBENCH_SEED_ACTORS.handler1.displayName,
+      createdAt: T.f2InitialDeliverableAt,
+    },
+  }),
+}
+
+/** 种子工作区骨架（固定 ID 与时间戳；测试与 bootstrap 读取同一份常量）。 */
+export const WORKBENCH_SEED_WORKSPACES: Readonly<Record<string, WorkspaceData>> = seedWorkspaces
+
+/** 纯确定性工作区种子构建器：返回深拷贝，避免测试/调用方之间共享可变引用。 */
+export function buildWorkbenchSeedWorkspaces(): Record<string, WorkspaceData> {
+  return structuredClone(seedWorkspaces)
 }

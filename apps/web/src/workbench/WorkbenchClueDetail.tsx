@@ -9,9 +9,16 @@ import { Button } from 'antd'
 import {
   CLUE_SOURCE_LABELS,
   workbenchStatusLabel,
+  workbenchWorkspacePath,
   type ClueDetail,
 } from '@ne/contracts'
-import { useGetWorkbenchActorQuery, useGetWorkbenchClueQuery } from '../api.js'
+import {
+  useAcceptWorkbenchClueMutation,
+  useGetWorkbenchActorQuery,
+  useGetWorkbenchClueQuery,
+  useLazyGetWorkbenchCaseQuery,
+} from '../api.js'
+import { failureOfError, failureText } from '../session/failure.js'
 import { formatLocalTime } from '../lib/format.js'
 import { PageHeader } from '../ui/PageHeader.js'
 import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
@@ -19,6 +26,7 @@ import { SYSTEM_NAME } from '../ui/system-name.js'
 import { ACCEPT_DISABLED_REASON, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
 import { resolveWorkbenchBackPath } from './list-context.js'
+import { navigatePush } from './navigation.js'
 import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
 import {
   AssignClueModal,
@@ -56,6 +64,8 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
   const acceptReasonId = useId()
   const actorQuery = useGetWorkbenchActorQuery()
   const clueQuery = useGetWorkbenchClueQuery(clueId, { refetchOnMountOrArgChange: true })
+  const [acceptClue, { isLoading: accepting }] = useAcceptWorkbenchClueMutation()
+  const [getWorkbenchCase, { isFetching: loadingCase }] = useLazyGetWorkbenchCaseQuery()
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [assignOpen, setAssignOpen] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
@@ -113,11 +123,69 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
   const showReturn = Boolean(
     decision?.actions.returnToUnassigned.visible && decision.actions.returnToUnassigned.enabled,
   )
+  const showAccept = Boolean(decision?.actions.accept.visible && decision.actions.accept.enabled)
   const showAcceptDisabled = Boolean(
     decision?.actions.accept.visible && !decision.actions.accept.enabled,
   )
   const acceptReason = decision?.actions.accept.disabledReason ?? ACCEPT_DISABLED_REASON
-  const showActions = clue !== null && (showAssign || showReturn || showAcceptDisabled)
+  const showEnterWorkspace = Boolean(
+    clue &&
+      decision?.workspace.canView &&
+      clue.status === 'verifying' &&
+      clue.workspaceId !== null,
+  )
+  const showViewWorkspace = Boolean(
+    clue &&
+      decision?.workspace.canView &&
+      clue.status === 'closed' &&
+      clue.workspaceId !== null,
+  )
+  const showViewCase = Boolean(
+    clue && decision?.canView && clue.status === 'converted' && clue.caseId !== null,
+  )
+  const showActions = Boolean(
+    clue &&
+      (showAssign ||
+        showAccept ||
+        showAcceptDisabled ||
+        showEnterWorkspace ||
+        showViewWorkspace ||
+        showViewCase ||
+        showReturn),
+  )
+
+  const handleAccept = async (): Promise<void> => {
+    if (!clue || accepting) return
+    setFeedback(null)
+    try {
+      const updated = await acceptClue({
+        clueId: clue.id,
+        body: { expectedRevision: clue.revision },
+      }).unwrap()
+      if (updated.workspaceId) {
+        navigatePush(workbenchWorkspacePath(updated.workspaceId))
+      }
+    } catch (caught) {
+      const failure = failureOfError(caught)
+      if (failure.status === 409) {
+        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        void clueQuery.refetch()
+      } else {
+        setFeedback({ tone: 'error', text: failureText(failure) })
+      }
+    }
+  }
+
+  const handleViewCase = async (): Promise<void> => {
+    if (!clue || clue.caseId === null || loadingCase) return
+    setFeedback(null)
+    try {
+      const caseDetail = await getWorkbenchCase(clue.caseId).unwrap()
+      navigatePush(workbenchWorkspacePath(caseDetail.workspaceId))
+    } catch (caught) {
+      setFeedback({ tone: 'error', text: failureText(failureOfError(caught)) })
+    }
+  }
 
   const returnFocusToTrigger = () => {
     const trigger = triggerRef.current
@@ -234,6 +302,46 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
                       onClick={openAssign}
                     >
                       分派
+                    </Button>
+                  ) : null}
+                  {showAccept ? (
+                    <Button
+                      type="primary"
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      loading={accepting}
+                      onClick={() => void handleAccept()}
+                    >
+                      受理
+                    </Button>
+                  ) : null}
+                  {showEnterWorkspace && clue?.workspaceId ? (
+                    <Button
+                      type="primary"
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={() => navigatePush(workbenchWorkspacePath(clue.workspaceId as string))}
+                    >
+                      进入工作区
+                    </Button>
+                  ) : null}
+                  {showViewWorkspace && clue?.workspaceId ? (
+                    <Button
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      onClick={() => navigatePush(workbenchWorkspacePath(clue.workspaceId as string))}
+                    >
+                      查看工作区
+                    </Button>
+                  ) : null}
+                  {showViewCase ? (
+                    <Button
+                      htmlType="button"
+                      autoInsertSpace={false}
+                      loading={loadingCase}
+                      onClick={() => void handleViewCase()}
+                    >
+                      查看案件
                     </Button>
                   ) : null}
                   {showAcceptDisabled ? (
