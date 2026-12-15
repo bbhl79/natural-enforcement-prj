@@ -20,7 +20,7 @@ export interface WorkspaceLeftRailProps {
   /** 当前选中工作区下各 Bot 的对话级生成状态（#204 占位：生成中/失败警示；后续票补未读/草稿） */
   readonly botStatuses?: Readonly<Partial<Record<BotId, ConversationGenerationStatus>>>
   readonly onSelectBot: (botId: BotId) => void
-  readonly onSelectWorkspace: (workspaceId: string) => void
+  readonly onSelectWorkspace: (workspaceId: string, trigger?: HTMLElement | null) => void
 }
 
 export function WorkspaceLeftRail({
@@ -91,7 +91,7 @@ export function WorkspaceLeftRail({
                 aria-label={`${item.recordNo} ${item.title}`}
                 data-testid={`workbench-rail-workspace-${item.workspaceId}`}
                 title={`${item.recordNo} ${item.title}`}
-                onClick={() => onSelectWorkspace(item.workspaceId)}
+                onClick={(event) => onSelectWorkspace(item.workspaceId, event.currentTarget)}
               >
                 <span className="ne-workbench__rail-workspace-no">{item.recordNo}</span>
                 <span className="ne-workbench__rail-workspace-title">{item.title}</span>

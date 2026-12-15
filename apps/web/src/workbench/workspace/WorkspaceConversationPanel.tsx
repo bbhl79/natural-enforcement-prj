@@ -92,6 +92,7 @@ export function WorkspaceConversationPanel({
   workspaceId,
   bot,
   readonlyText,
+  onOpenDeliverableReady,
 }: WorkspaceConversationPanelProps) {
   const dispatch = useAppDispatch()
   const inputId = useId()
@@ -109,6 +110,7 @@ export function WorkspaceConversationPanel({
 
   const [draft, setDraft] = useState('')
   const [announcement, setAnnouncement] = useState<Announcement | null>(null)
+  const [linkageNotice, setLinkageNotice] = useState<string | null>(null)
   const composingRef = useRef(false)
 
   const rawMessages = messagesQuery.data?.items
@@ -148,8 +150,9 @@ export function WorkspaceConversationPanel({
   // 订阅无头运行时变更事件：同步 RTK Query cache（当前对话消息与工作区摘要），
   // 并且只在完成/停止/失败/操作结果时播报一次（切片不播报）。
   useLayoutEffect(() => {
-    // 切换 Bot/工作区后不保留上一对话的播报文案。
+    // 切换 Bot/工作区后不保留上一对话的播报文案与 Bot 联动提示。
     setAnnouncement(null)
+    setLinkageNotice(null)
     return subscribeConversationChanges((event) => {
       if (event.workspaceId !== workspaceId) return
       if (event.summary) {
@@ -170,21 +173,48 @@ export function WorkspaceConversationPanel({
           message: event.message,
         })
       }
+      const linkageSummary = event.deliverableLinkage?.summary
+      if (linkageSummary) {
+        dispatch(
+          neApi.util.updateQueryData('getWorkbenchWorkspace', workspaceId, (draftData) => {
+            const index = draftData.deliverables.findIndex(
+              (item) => item.id === linkageSummary.id,
+            )
+            if (index >= 0) draftData.deliverables[index] = linkageSummary
+            else draftData.deliverables.push(linkageSummary)
+            draftData.deliverables.sort((a, b) => {
+              const byCreated = Date.parse(a.createdAt) - Date.parse(b.createdAt)
+              if (byCreated !== 0) return byCreated
+              return a.id.localeCompare(b.id)
+            })
+          }),
+        )
+      }
       if (event.botId !== bot.id) return
       switch (event.kind) {
         case 'sent':
+          setLinkageNotice(null)
           announce('status', '消息已发送')
           break
         case 'retried':
+          setLinkageNotice(null)
           announce('status', '已开始重新生成')
           break
         case 'completed':
-          announce('status', '回复已完成')
+          setLinkageNotice(event.deliverableLinkage?.message ?? null)
+          announce(
+            'status',
+            event.deliverableLinkage
+              ? `回复已完成；${event.deliverableLinkage.message}`
+              : '回复已完成',
+          )
           break
         case 'stopped':
+          setLinkageNotice(null)
           announce('status', '已停止生成')
           break
         case 'failed':
+          setLinkageNotice(null)
           announce('alert', '回复生成失败')
           break
         case 'slice':
@@ -262,6 +292,14 @@ export function WorkspaceConversationPanel({
         <h2 className="ne-workbench__conversation-title">{bot.name}</h2>
         <p className="ne-workbench__conversation-intro">{bot.intro}</p>
       </header>
+      {linkageNotice ? (
+        <p
+          className="ne-workbench__bot-linkage"
+          data-testid="conversation-bot-linkage-notice"
+        >
+          {linkageNotice}
+        </p>
+      ) : null}
 
       <div className="ne-workbench__messages" aria-busy={loading}>
         {loading ? (
@@ -298,6 +336,7 @@ export function WorkspaceConversationPanel({
           messages.map((message) => {
             const canRetry =
               editable && message.role === 'assistant' && retryableMessageId === message.id
+            const card = message.card
             return (
               <article
                 key={message.id}
@@ -310,6 +349,22 @@ export function WorkspaceConversationPanel({
                   {message.role === 'user' ? '我' : bot.name}
                 </div>
                 <div className="ne-workbench__message-content">{message.content}</div>
+                {card ? (
+                  <button
+                    type="button"
+                    className="ne-workbench__deliverable-card"
+                    data-testid={`workbench-deliverable-card-${card.deliverableId}`}
+                    onClick={() => onOpenDeliverableReady?.(card.deliverableId)}
+                  >
+                    <span className="ne-workbench__deliverable-card-label">成果已就绪</span>
+                    <span className="ne-workbench__deliverable-card-title">
+                      {card.deliverableTitle}
+                    </span>
+                    <span className="ne-workbench__deliverable-card-version">
+                      v{card.versionNumber}
+                    </span>
+                  </button>
+                ) : null}
                 {message.role === 'assistant' && message.replyStatus === 'streaming' ? (
                   <div
                     className="ne-workbench__message-status"

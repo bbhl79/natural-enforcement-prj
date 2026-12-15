@@ -332,6 +332,7 @@ async function postMessageResponse(
     chunks: script.chunks,
     failureAfterChunks,
     autoStopAfterChunks,
+    ...(script.deliverable ? { deliverableLinkage: script.deliverable } : {}),
   })
   publishConversationChange({
     workspaceId: target.workspaceId,
@@ -463,6 +464,7 @@ function retryMessageResponse(
     chunks: script.chunks,
     failureAfterChunks: null,
     autoStopAfterChunks: null,
+    ...(script.deliverable ? { deliverableLinkage: script.deliverable } : {}),
   })
   publishConversationChange({
     workspaceId,

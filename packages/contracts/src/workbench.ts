@@ -723,10 +723,158 @@ export const WORKBENCH_CONVERSATION_WRITE_INTERVAL_MS = 120
 export const WORKBENCH_CONVERSATION_FAILURE_AFTER_CHUNKS = 1
 export const WORKBENCH_CONVERSATION_AUTOSTOP_AFTER_CHUNKS = 1
 
+// ---------- Bot 联动成果确定性脚本常量（#209 / SPEC §9.1、§9.5） ----------
+// 预置脚本命中关键字或轮次时，回复成功完成后确定性生成/更新对应成果并附加「成果已就绪」卡片。
+// 不接真实模型：标题、内容、版本说明均为固定常量，测试与种子读取同一份导出常量。
+
+export const WORKBENCH_BOT_DELIVERABLE_NOTES = {
+  generate: 'Bot 生成',
+  update: 'Bot 更新',
+} as const
+
+export const WORKBENCH_BOT_DELIVERABLE_KEYS = {
+  verificationPoints: 'verification-points',
+  filingForm: 'filing-form',
+} as const
+export type WorkbenchBotDeliverableKey =
+  (typeof WORKBENCH_BOT_DELIVERABLE_KEYS)[keyof typeof WORKBENCH_BOT_DELIVERABLE_KEYS]
+
+/** 预置联动目标的固定标题与内容类型（供脚本、种子与测试共用）。 */
+export const WORKBENCH_BOT_DELIVERABLE_TARGETS = {
+  verificationPoints: {
+    title: '核查要点表',
+    kind: 'table',
+  },
+  filingForm: {
+    title: '《立案（不予立案）呈批表》草稿',
+    kind: 'markdown',
+  },
+} as const satisfies Record<string, { readonly title: string; readonly kind: 'markdown' | 'table' }>
+
+export interface BotDeliverableTemplate {
+  readonly key: WorkbenchBotDeliverableKey
+  readonly title: string
+  readonly kind: DeliverableKind
+  /** 成果尚不存在时写入的已保存正文（版本说明「Bot 生成」）。 */
+  readonly generateContent: DeliverableContent
+  /** 成果已存在时写入的已保存正文（版本说明「Bot 更新」）。 */
+  readonly updateContent: DeliverableContent
+}
+
+/** 预置脚本成果联动模板：表格（核查要点表）与 Markdown（立案呈批表草稿）各一。 */
+export const WORKBENCH_BOT_DELIVERABLE_TEMPLATES: Readonly<
+  Record<'verificationPoints' | 'filingForm', BotDeliverableTemplate>
+> = {
+  verificationPoints: {
+    key: WORKBENCH_BOT_DELIVERABLE_KEYS.verificationPoints,
+    title: WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.title,
+    kind: WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.kind,
+    generateContent: {
+      kind: 'table',
+      template: 'verification_points',
+      rows: [
+        {
+          id: 'bot-vp-row-1',
+          item: '用地审批手续',
+          finding: '核对是否取得用地批准文件、供地合同或权属证明',
+          remark: '待现场核实',
+        },
+        {
+          id: 'bot-vp-row-2',
+          item: '现场占地范围',
+          finding: '比对卫片图斑与实测占地范围是否一致',
+          remark: '需附坐标定位记录',
+        },
+        {
+          id: 'bot-vp-row-3',
+          item: '国土空间规划情况',
+          finding: '核实规划用途及是否涉及永久基本农田',
+          remark: '',
+        },
+      ],
+    },
+    updateContent: {
+      kind: 'table',
+      template: 'verification_points',
+      rows: [
+        {
+          id: 'bot-vp-row-1',
+          item: '用地审批手续',
+          finding: '已核对用地批准文件与权属来源，未发现合法审批手续',
+          remark: '现场核实',
+        },
+        {
+          id: 'bot-vp-row-2',
+          item: '现场占地范围',
+          finding: '实测占地范围与卫片图斑基本吻合，已记录坐标',
+          remark: '已附坐标定位记录',
+        },
+        {
+          id: 'bot-vp-row-3',
+          item: '国土空间规划情况',
+          finding: '涉及永久基本农田，需进一步核实占补平衡情况',
+          remark: '重点核查',
+        },
+        {
+          id: 'bot-vp-row-4',
+          item: '历史遗留问题',
+          finding: '核查是否存在历史违法用地补办手续或查处记录',
+          remark: '',
+        },
+      ],
+    },
+  },
+  filingForm: {
+    key: WORKBENCH_BOT_DELIVERABLE_KEYS.filingForm,
+    title: WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.title,
+    kind: WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.kind,
+    generateContent: {
+      kind: 'markdown',
+      markdown: [
+        '# 《立案（不予立案）呈批表》草稿',
+        '',
+        '## 一、线索来源与违法事实摘要',
+        '',
+        '根据线索核查情况填写线索来源、违法主体与主要违法事实。',
+        '',
+        '## 二、立案或不予立案的理由与依据',
+        '',
+        '对照相关法律法规说明是否符合立案条件，并写明拟处理意见。',
+        '',
+        '## 三、承办人意见',
+        '',
+        '（本内容为演示草稿，请承办人核对修改后使用；转案不等于正式立案，审批流程不在演示范围内。）',
+      ].join('\n'),
+    },
+    updateContent: {
+      kind: 'markdown',
+      markdown: [
+        '# 《立案（不予立案）呈批表》草稿',
+        '',
+        '## 一、线索来源与违法事实摘要',
+        '',
+        '根据线索核查情况填写线索来源、违法主体与主要违法事实；已补充现场核查经过。',
+        '',
+        '## 二、立案或不予立案的理由与依据',
+        '',
+        '对照相关法律法规说明是否符合立案条件，并写明拟处理意见；已补充证据材料清单。',
+        '',
+        '## 三、承办人意见',
+        '',
+        '建议依法立案查处，呈报部门负责人审批。',
+        '',
+        '（本内容为演示草稿，请承办人核对修改后使用；转案不等于正式立案，审批流程不在演示范围内。）',
+      ].join('\n'),
+    },
+  },
+}
+
 export interface ConversationScript {
   readonly id: string
   readonly keywords: readonly string[]
   readonly chunks: readonly string[]
+  /** 确定性成果联动信号（#209）：回复成功完成后写入已保存正文、追加版本并附加卡片。 */
+  readonly deliverable?: BotDeliverableTemplate
 }
 export type ConversationScriptCatalog = Readonly<
   Record<BotId, readonly ConversationScript[]>
@@ -743,6 +891,7 @@ export const WORKBENCH_CONVERSATION_SCRIPTS: ConversationScriptCatalog = {
         '2. 现场实际情况与卫片图斑、历史影像是否一致；\n',
         '3. 是否涉及其他违法行为或历史遗留问题。',
       ],
+      deliverable: WORKBENCH_BOT_DELIVERABLE_TEMPLATES.verificationPoints,
     },
     {
       id: 'verification-evidence',
@@ -787,6 +936,7 @@ export const WORKBENCH_CONVERSATION_SCRIPTS: ConversationScriptCatalog = {
         '3. 承办人意见与呈报审批意见。\n',
         '转案不等于正式立案，审批流程不在演示范围内。',
       ],
+      deliverable: WORKBENCH_BOT_DELIVERABLE_TEMPLATES.filingForm,
     },
     {
       id: 'drafting-conclusion',

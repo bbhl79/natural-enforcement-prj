@@ -151,3 +151,26 @@ export function deleteDeliverableDraft(
     options,
   )
 }
+
+/**
+ * 清除某用户在某工作区下的全部合法成果草稿（#209 放弃草稿并离开 / 后续确认转案、线索结案共用）。
+ * 只处理未保存草稿，绝不触碰已保存成果、版本、工作区 ID 或其他工作区/用户草稿。
+ * 返回被清除的 deliverableId 列表。
+ */
+export function discardWorkspaceDeliverableDrafts(
+  userId: string,
+  workspaceId: string,
+  storage?: Storage,
+): string[] {
+  const drafts = readWorkspaceDeliverableDrafts(userId, workspaceId, storage)
+  const discarded: string[] = []
+  for (const deliverableId of Object.keys(drafts)) {
+    try {
+      deleteDeliverableDraft(userId, workspaceId, deliverableId, storage)
+      discarded.push(deliverableId)
+    } catch {
+      // 单条清理失败不阻断离开；损坏/不可用存储由上层按约定降级。
+    }
+  }
+  return discarded
+}

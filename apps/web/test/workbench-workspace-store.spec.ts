@@ -210,3 +210,90 @@ describe('工作区聚合存储与 bootstrap', () => {
     expect(broken.backupKey).toMatch(/^ne:workbench-demo-backup:/)
   })
 })
+
+describe('情境 D 多成果与多版本种子（#209 / SPEC §5，供 #213 统一断言）', () => {
+  it('包含核查材料、核查要点表、立案呈批表草稿；含多版本、Bot 保存人与「恢复自 vN」记录', async () => {
+    const { WORKBENCH_BOT_DELIVERABLE_NOTES, WORKBENCH_BOT_DELIVERABLE_TARGETS } = await import(
+      '@ne/contracts'
+    )
+    const d = WORKBENCH_SEED_WORKSPACES[WORKBENCH_WORKSPACE_IDS.d]!
+    const titles = d.deliverables.map((item) => item.title)
+    expect(titles).toEqual([
+      '核查材料',
+      WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.title,
+      WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.title,
+    ])
+
+    const material = d.deliverables.find((item) => item.title === '核查材料')!
+    expect(material).toMatchObject({
+      id: WORKBENCH_DELIVERABLE_IDS.d.material,
+      kind: 'markdown',
+      origin: 'seed',
+      latestVersionId: WORKBENCH_VERSION_IDS.d.materialV3,
+      latestVersionNumber: 3,
+    })
+    const materialVersions = d.versions
+      .filter((item) => item.deliverableId === material.id)
+      .sort((a, b) => a.versionNumber - b.versionNumber)
+    expect(materialVersions.map((item) => item.versionNumber)).toEqual([1, 2, 3])
+    expect(materialVersions[2]).toMatchObject({
+      id: WORKBENCH_VERSION_IDS.d.materialV3,
+      note: '恢复自 v1',
+    })
+    expect(materialVersions[2]!.content).toEqual(materialVersions[0]!.content)
+
+    const points = d.deliverables.find(
+      (item) => item.id === WORKBENCH_DELIVERABLE_IDS.d.points,
+    )!
+    expect(points).toMatchObject({
+      title: WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.title,
+      kind: 'table',
+      origin: 'bot',
+      latestVersionId: WORKBENCH_VERSION_IDS.d.pointsV2,
+      latestVersionNumber: 2,
+    })
+    const pointVersions = d.versions.filter(
+      (item) => item.deliverableId === points.id,
+    )
+    expect(pointVersions).toHaveLength(2)
+    expect(pointVersions.find((item) => item.versionNumber === 1)?.note).toBe(
+      WORKBENCH_BOT_DELIVERABLE_NOTES.generate,
+    )
+    expect(pointVersions.find((item) => item.versionNumber === 2)?.note).toBe(
+      WORKBENCH_BOT_DELIVERABLE_NOTES.update,
+    )
+    for (const version of pointVersions) {
+      expect(version.savedBy).toMatchObject({
+        id: 'clue-verification',
+        displayName: WORKBENCH_SEED_BOTS[0]!.name,
+        kind: 'bot',
+      })
+    }
+
+    const filing = d.deliverables.find(
+      (item) => item.id === WORKBENCH_DELIVERABLE_IDS.d.filingForm,
+    )!
+    expect(filing).toMatchObject({
+      title: WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.title,
+      kind: 'markdown',
+      origin: 'bot',
+      latestVersionId: WORKBENCH_VERSION_IDS.d.filingFormV2,
+      latestVersionNumber: 2,
+    })
+    const filingVersions = d.versions.filter((item) => item.deliverableId === filing.id)
+    expect(filingVersions).toHaveLength(2)
+    expect(filingVersions.find((item) => item.versionNumber === 1)?.note).toBe(
+      WORKBENCH_BOT_DELIVERABLE_NOTES.generate,
+    )
+    expect(filingVersions.find((item) => item.versionNumber === 2)?.note).toBe(
+      WORKBENCH_BOT_DELIVERABLE_NOTES.update,
+    )
+    for (const version of filingVersions) {
+      expect(version.savedBy).toMatchObject({
+        id: 'document-drafting',
+        displayName: WORKBENCH_SEED_BOTS[1]!.name,
+        kind: 'bot',
+      })
+    }
+  })
+})

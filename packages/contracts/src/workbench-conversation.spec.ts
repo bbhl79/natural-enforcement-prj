@@ -18,6 +18,10 @@ import {
   WorkbenchMessageParamsSchema,
   WorkbenchWorkspaceBotParamsSchema,
   resolveWorkbenchConversationScript,
+  WORKBENCH_BOT_DELIVERABLE_NOTES,
+  WORKBENCH_BOT_DELIVERABLE_TARGETS,
+  DeliverableContentSchema,
+  validateDeliverableContent,
 } from './workbench.js'
 import { HttpErrorSchema, ValidationErrorSchema } from './http-errors.js'
 
@@ -218,6 +222,37 @@ describe('确定性脚本、触发词与异常开关常量', () => {
       expect(
         resolveWorkbenchConversationScript(botId, '完全没有命中关键字的问题', scripts.length),
       ).toBe(scripts[0])
+    }
+  })
+})
+
+describe('Bot 联动成果脚本常量（#209 / WB-BOT-10、WB-DELIV-07、WB-CONTRACT-04）', () => {
+  it('导出确定性版本说明与目标成果常量；至少一个 Markdown 与一个表格联动脚本', () => {
+    expect(WORKBENCH_BOT_DELIVERABLE_NOTES.generate.trim().length).toBeGreaterThan(0)
+    expect(WORKBENCH_BOT_DELIVERABLE_NOTES.update.trim().length).toBeGreaterThan(0)
+    expect(WORKBENCH_BOT_DELIVERABLE_NOTES.generate).not.toBe(
+      WORKBENCH_BOT_DELIVERABLE_NOTES.update,
+    )
+    expect(WORKBENCH_BOT_DELIVERABLE_TARGETS.verificationPoints.kind).toBe('table')
+    expect(WORKBENCH_BOT_DELIVERABLE_TARGETS.filingForm.kind).toBe('markdown')
+
+    const linked = BOT_IDS.flatMap((botId) => WORKBENCH_CONVERSATION_SCRIPTS[botId])
+      .map((script) => script.deliverable)
+      .filter((item): item is NonNullable<typeof item> => item !== undefined)
+    expect(linked.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(linked.map((item) => item.kind))).toEqual(new Set(['markdown', 'table']))
+    for (const linkage of linked) {
+      expect(linkage.title.length).toBeGreaterThan(0)
+      expect(linkage.title.length).toBeLessThanOrEqual(50)
+      expect(linkage.key.trim().length).toBeGreaterThan(0)
+      expect(DeliverableContentSchema.parse(linkage.generateContent)).toEqual(
+        linkage.generateContent,
+      )
+      expect(DeliverableContentSchema.parse(linkage.updateContent)).toEqual(
+        linkage.updateContent,
+      )
+      expect(validateDeliverableContent(linkage.generateContent)).toBeNull()
+      expect(validateDeliverableContent(linkage.updateContent)).toBeNull()
     }
   })
 })
