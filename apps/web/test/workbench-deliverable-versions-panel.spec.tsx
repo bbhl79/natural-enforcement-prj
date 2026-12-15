@@ -1,7 +1,14 @@
 // 成果版本历史、恢复、删除、下载与 50 版上限集成测试（#208 / WB-DELIV-04、WB-DELIV-05）：
 // 真实 BusinessApp + demo fetch + RTK Query + History + localStorage/sessionStorage。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor as rtlWaitFor,
+  within,
+} from '@testing-library/react'
 import {
   DELIVERABLE_VERSION_LIMIT,
   DeliverableVersionSchema,
@@ -29,6 +36,12 @@ import { SYSTEM_NAME } from '../src/ui/system-name.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const ORIGINAL_RESIZE_OBSERVER = globalThis.ResizeObserver
+
+// qemu 并发下渲染/请求可超过默认 1000ms，本文件所有等待统一放宽到慢用例上限。
+const waitFor = <T,>(
+  callback: () => T | Promise<T>,
+  options?: Parameters<typeof rtlWaitFor>[1],
+): Promise<T> => rtlWaitFor(callback, { timeout: SLOW_QEMU_TIMEOUT_MS, ...options })
 
 afterEach(() => {
   cleanup()
