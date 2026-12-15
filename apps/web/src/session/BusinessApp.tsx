@@ -5,6 +5,10 @@ import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } f
 import { AppShell } from '../ui/AppShell.js'
 import { useAppDispatch } from '../store.js'
 import { WorkbenchActorSwitcher } from '../workbench/WorkbenchActorSwitcher.js'
+import {
+  WorkbenchDemoDataControls,
+  WorkbenchDemoStorageAlert,
+} from '../workbench/WorkbenchDemoDataControls.js'
 import { clearWorkbenchSessionForLogout, onDemoActorSwitched } from '../workbench/actor-session.js'
 import { resolveDemoActor } from '../workbench/actor.js'
 import { ConfirmAction } from '../ui/ConfirmAction.js'
@@ -131,18 +135,21 @@ function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: bo
       headerExtra={
         <>
           {demo ? (
-            <WorkbenchActorSwitcher
-              value={actorId}
-              onChange={(nextActorId) => {
-                const result = onDemoActorSwitched(dispatch, nextActorId)
-                setActorId(result.nextActorId)
-                // 列表页切换身份时重置为无 query 的 /workbench；详情/办案深链保留原地址。
-                if (window.location.pathname === BUSINESS_HOME) {
-                  window.history.replaceState(null, '', BUSINESS_HOME)
-                  window.dispatchEvent(new PopStateEvent('popstate'))
-                }
-              }}
-            />
+            <>
+              <WorkbenchActorSwitcher
+                value={actorId}
+                onChange={(nextActorId) => {
+                  const result = onDemoActorSwitched(dispatch, nextActorId)
+                  setActorId(result.nextActorId)
+                  // 列表页切换身份时重置为无 query 的 /workbench；详情/办案深链保留原地址。
+                  if (window.location.pathname === BUSINESS_HOME) {
+                    window.history.replaceState(null, '', BUSINESS_HOME)
+                    window.dispatchEvent(new PopStateEvent('popstate'))
+                  }
+                }}
+              />
+              <WorkbenchDemoDataControls actorId={actorId} dispatch={dispatch} />
+            </>
           ) : null}
           <div className="ne-session">
           {current.data?.mfaBound ? (
@@ -194,6 +201,9 @@ function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: bo
         </>
       }
     >
+      {demo && pathname !== '/' && !isNonBusinessPath(pathname) ? (
+        <WorkbenchDemoStorageAlert pathname={pathname} dispatch={dispatch} />
+      ) : null}
       {pathname !== '/' && !isNonBusinessPath(pathname) ? (
         <WorkbenchRouteView pathname={pathname} />
       ) : null}

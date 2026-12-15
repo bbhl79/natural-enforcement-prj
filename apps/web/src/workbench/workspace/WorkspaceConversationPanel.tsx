@@ -56,6 +56,11 @@ import {
   writeConversationScrollPosition,
 } from '../conversation-scroll.js'
 import {
+  DEMO_DATA_RESET_EVENT,
+  DEMO_PERSONAL_DATA_CLEARED_EVENT,
+  type DemoPersonalDataClearedDetail,
+} from '../demo-governance.js'
+import {
   clearConversationReadingState,
   clearUnread,
   readUnreadEntry,
@@ -473,6 +478,33 @@ export function WorkspaceConversationPanel({
       }
     })
   }, [userId, workspaceId, bot.id])
+
+  // 产品「清除我的草稿与界面偏好」/「重置演示数据」后不再把旧滚动位置写回存储：
+  // 清除当前对话的内存滚动记忆，离开时清理检查不命中，下次进入按无记录定位到底部。
+  useEffect(() => {
+    const forgetScrollMemory = (): void => {
+      scrollReadyKeyRef.current = null
+      lastScrollTopRef.current = 0
+    }
+    const handlePersonalCleared = (event: Event): void => {
+      const detail = (event as CustomEvent<DemoPersonalDataClearedDetail | undefined>).detail
+      if (detail?.userId !== userId) return
+      forgetScrollMemory()
+      unreadRef.current = null
+      setUnread(null)
+      keepDividerRef.current = false
+      if (dividerIdRef.current !== null) {
+        dividerIdRef.current = null
+        setDividerId(null)
+      }
+    }
+    window.addEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+    window.addEventListener(DEMO_DATA_RESET_EVENT, forgetScrollMemory)
+    return () => {
+      window.removeEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+      window.removeEventListener(DEMO_DATA_RESET_EVENT, forgetScrollMemory)
+    }
+  }, [userId])
 
   const clearUnreadIfPresent = useCallback((): void => {
     if (unreadRef.current === null && dividerIdRef.current === null) return
