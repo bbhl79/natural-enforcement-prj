@@ -57,6 +57,37 @@ function parseDraftFor(
   return parsed.data
 }
 
+export type DeliverableDraftReadState =
+  | { readonly status: 'ok'; readonly draft: DeliverableDraft }
+  | { readonly status: 'missing' }
+  | { readonly status: 'corrupted' }
+
+/**
+ * 读取单份成果草稿并区分「不存在」与「损坏」：
+ * 条目损坏（schema 失败或归属不符）返回 corrupted，供 UI 丢弃该条并提示回退到最新已保存版本。
+ */
+export function readDeliverableDraftState(
+  userId: string,
+  workspaceId: string,
+  deliverableId: string,
+  storage?: Storage,
+): DeliverableDraftReadState {
+  try {
+    const read = readEnvelopeData(userId, storage)
+    if (read === 'missing') return { status: 'missing' }
+    const map = readDeliverableDraftsMap(read.data)
+    const entryKey = deliverableDraftEntryKey(workspaceId, deliverableId)
+    if (!(entryKey in map)) return { status: 'missing' }
+    const draft = parseDraftFor(map[entryKey], workspaceId, deliverableId)
+    return draft === null ? { status: 'corrupted' } : { status: 'ok', draft }
+  } catch (error) {
+    if (error instanceof DemoStorageError && error.reason === 'corrupted') {
+      return { status: 'corrupted' }
+    }
+    return { status: 'missing' }
+  }
+}
+
 /** 读取单份成果草稿；不存在或条目损坏返回 null（损坏条目丢弃，不拖垮同键其他草稿）。 */
 export function readDeliverableDraft(
   userId: string,
@@ -64,15 +95,8 @@ export function readDeliverableDraft(
   deliverableId: string,
   storage?: Storage,
 ): DeliverableDraft | null {
-  try {
-    const read = readEnvelopeData(userId, storage)
-    if (read === 'missing') return null
-    const map = readDeliverableDraftsMap(read.data)
-    const entryKey = deliverableDraftEntryKey(workspaceId, deliverableId)
-    return parseDraftFor(map[entryKey], workspaceId, deliverableId)
-  } catch {
-    return null
-  }
+  const state = readDeliverableDraftState(userId, workspaceId, deliverableId, storage)
+  return state.status === 'ok' ? state.draft : null
 }
 
 /**

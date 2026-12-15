@@ -292,7 +292,7 @@ export function RenameDeliverableModal({
 export interface DeleteDeliverableVersionModalProps {
   readonly open: boolean
   readonly deliverableId: string
-  readonly version: Pick<DeliverableVersion, 'id' | 'versionNumber' | 'note'> | null
+  readonly version: Pick<DeliverableVersion, 'id' | 'versionNumber' | 'note' | 'corrupted'> | null
   readonly expectedRevision: number
   readonly onCancel: () => void
   readonly onDeleted: (result: DeliverableVersionDeleted) => void
@@ -369,8 +369,11 @@ export function DeleteDeliverableVersionModal({
         width={460}
       >
         <p className="ne-deliverable-confirm-text">
-          确认删除 v{version.versionNumber}
-          {version.note ? `（${version.note}）` : ''}？删除后版本号不会复用，历史版本不可恢复。
+          {version.corrupted === true
+            ? `确认删除已损坏的 v${version.versionNumber}？删除后版本号不会复用，历史版本不可恢复。`
+            : `确认删除 v${version.versionNumber}${
+                version.note ? `（${version.note}）` : ''
+              }？删除后版本号不会复用，历史版本不可恢复。`}
         </p>
         {submitError ? (
           <p className="ne-workbench__modal-error" role="alert" data-testid="delete-version-error">
