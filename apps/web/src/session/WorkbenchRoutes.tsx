@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { Button } from 'antd'
 import { SYSTEM_NAME } from '../ui/system-name.js'
+import { WorkbenchList } from '../workbench/WorkbenchList.js'
 import { BUSINESS_HOME, matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
 
 interface RouteView {
@@ -50,15 +51,31 @@ function viewOf(route: WorkbenchRoute | null): RouteView {
  * 同步 document.title（系统全称来自 ui/system-name.ts），路由切换或刷新后把焦点移到页面 h1。
  * 各业务页细节由后续工单补齐。
  */
+function WorkbenchListRoute() {
+  const focusHeading = useCallback((node: HTMLHeadingElement | null) => {
+    if (node) node.focus()
+  }, [])
+  useEffect(() => {
+    document.title = `线索与案件工作台 · ${SYSTEM_NAME}`
+  }, [])
+  return <WorkbenchList headingRef={focusHeading} />
+}
+
 export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   const route = matchWorkbenchRoute(pathname)
-  const view = viewOf(route)
+  const isList = route?.kind === 'list'
+  const view = isList ? null : viewOf(route)
+  const title = view?.title
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
-    document.title = `${view.title} · ${SYSTEM_NAME}`
+    if (title === undefined) return
+    document.title = `${title} · ${SYSTEM_NAME}`
     headingRef.current?.focus()
-  }, [pathname, view.title])
+  }, [pathname, title])
+
+  if (isList) return <WorkbenchListRoute />
+  if (view === null) return null
 
   return (
     <section data-testid={view.testId}>

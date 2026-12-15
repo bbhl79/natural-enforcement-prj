@@ -3,6 +3,10 @@ import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
 import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
 import { AppShell } from '../ui/AppShell.js'
+import { useAppDispatch } from '../store.js'
+import { WorkbenchActorSwitcher } from '../workbench/WorkbenchActorSwitcher.js'
+import { clearWorkbenchSessionForLogout, onDemoActorSwitched } from '../workbench/actor-session.js'
+import { resolveDemoActor } from '../workbench/actor.js'
 import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { DesignGallery } from '../ui/DesignGallery.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -18,9 +22,11 @@ import { BUSINESS_HOME, isNonBusinessPath } from './workbench-routes.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
+  /** 显式演示装配标记：只有注入 demo fetch 的入口才传 true */
+  demo?: boolean
 }
 
-export function BusinessApp({ fetchImpl }: BusinessAppProps) {
+export function BusinessApp({ fetchImpl, demo = false }: BusinessAppProps) {
   if (fetchImpl) setApiFetch(fetchImpl)
   const [path, setPath] = useState(() => window.location.pathname)
   useEffect(() => {
@@ -46,12 +52,14 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
       portal="business"
       fetchImpl={fetchImpl}
       signedInLanding={BUSINESS_HOME}
-      home={<BusinessShell fetchImpl={fetchImpl} />}
+      home={<BusinessShell fetchImpl={fetchImpl} demo={demo} />}
     />
   )
 }
 
-function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
+function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: boolean }) {
+  const dispatch = useAppDispatch()
+  const [actorId, setActorId] = useState(() => resolveDemoActor().id)
   const current = useCurrentUserQuery()
   const health = useHealthQuery(undefined, { pollingInterval: 10_000 })
   const [pathname, setPathname] = useState(() => window.location.pathname)
@@ -86,6 +94,7 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       }
       forgetAccessToken()
       clearBusinessReturnTo()
+      clearWorkbenchSessionForLogout()
       window.history.pushState(null, '', loginPath('business'))
       window.dispatchEvent(new PopStateEvent('popstate'))
     } catch (caught) {
@@ -117,7 +126,22 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         </span>
       }
       headerExtra={
-        <div className="ne-session">
+        <>
+          {demo ? (
+            <WorkbenchActorSwitcher
+              value={actorId}
+              onChange={(nextActorId) => {
+                const result = onDemoActorSwitched(dispatch, nextActorId)
+                setActorId(result.nextActorId)
+                // 列表页切换身份时重置为无 query 的 /workbench；详情/办案深链保留原地址。
+                if (window.location.pathname === BUSINESS_HOME) {
+                  window.history.replaceState(null, '', BUSINESS_HOME)
+                  window.dispatchEvent(new PopStateEvent('popstate'))
+                }
+              }}
+            />
+          ) : null}
+          <div className="ne-session">
           {current.data?.mfaBound ? (
             <Button
               data-testid="recovery-codes"
@@ -163,7 +187,8 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             </Button>
           </ConfirmAction>
           {leaveError ? <ErrorNotice testId="logout-error">{leaveError}</ErrorNotice> : null}
-        </div>
+          </div>
+        </>
       }
     >
       {pathname !== '/' && !isNonBusinessPath(pathname) ? (

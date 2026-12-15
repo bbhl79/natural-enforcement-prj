@@ -6,7 +6,7 @@
 // - 标题是真实 <a href>（可新标签打开/键盘聚焦），行内按钮阻止冒泡且独立可聚焦；
 // - 每个非空单元格带 data-label，窄屏表头收起后由样式生成列名。
 // 筛选/搜索/分页控件与身份切换器装配由后续票（#200/#198/#202）接入。
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Button } from 'antd'
 import {
   workbenchRecordTargetPath,
@@ -44,6 +44,8 @@ export interface WorkbenchListProps {
   toolbarSlot?: ReactNode
   /** 页头右侧额外操作 */
   headerExtra?: ReactNode
+  /** 页面 h1 引用（路由层在切换/刷新后移焦） */
+  headingRef?: Ref<HTMLHeadingElement>
   /** 导航切换：父级可传入路由跳转；缺省 pushState + popstate */
   onNavigate?: (path: string) => void
   /** 主管「模拟接收线索」入口（#202 接入弹窗） */
@@ -189,20 +191,25 @@ function WorkbenchListShell({
   actor,
   toolbarSlot,
   headerExtra,
+  headingRef,
   onSimulateReceive,
   children,
 }: {
   actor: DemoActor | null
   toolbarSlot?: ReactNode
   headerExtra?: ReactNode
+  headingRef?: Ref<HTMLHeadingElement>
   onSimulateReceive?: () => void
   children: ReactNode
 }) {
   const showSimulateReceive = actor?.demoRole === 'supervisor'
   return (
-    <div className="ne-workbench" data-actor-role={actor?.demoRole ?? 'unknown'}>
+    <div className="ne-workbench" data-testid="workbench-list" data-actor-role={actor?.demoRole ?? 'unknown'}>
       <PageHeader
         title="线索与案件工作台"
+        titleRef={headingRef}
+        titleTabIndex={-1}
+        titleTestId="workbench-title"
         description="按角色查看线索与案件记录，进入对应线索详情或办案工作区。"
         extra={
           <>
@@ -247,6 +254,7 @@ function WorkbenchListForActor({
   query = {},
   toolbarSlot,
   headerExtra,
+  headingRef,
   onNavigate,
   onSimulateReceive,
   onClearFilters,
@@ -308,6 +316,7 @@ function WorkbenchListForActor({
       actor={actor}
       toolbarSlot={toolbarSlot}
       headerExtra={headerExtra}
+      headingRef={headingRef}
       onSimulateReceive={onSimulateReceive}
     >
       {body}
@@ -318,7 +327,7 @@ function WorkbenchListForActor({
 export function WorkbenchList(props: WorkbenchListProps) {
   const actorQuery = useGetWorkbenchActorQuery()
 
-  if (actorQuery.data) {
+  if (actorQuery.data && !actorQuery.isFetching) {
     // key=actor.id：身份变化即重建内部列表查询，新身份数据就绪前不渲染上一身份的行
     return <WorkbenchListForActor key={actorQuery.data.id} actor={actorQuery.data} {...props} />
   }
@@ -328,6 +337,7 @@ export function WorkbenchList(props: WorkbenchListProps) {
       actor={null}
       toolbarSlot={props.toolbarSlot}
       headerExtra={props.headerExtra}
+      headingRef={props.headingRef}
       onSimulateReceive={props.onSimulateReceive}
     >
       {actorQuery.isError && !actorQuery.isFetching ? (

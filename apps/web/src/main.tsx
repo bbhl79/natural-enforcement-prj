@@ -2,6 +2,7 @@ import { createWebRoot, DEFAULT_ROOT_ID_PREFIX } from './lib/root.js'
 import { BusinessApp } from './session/BusinessApp.js'
 import { setApiFetch } from './api.js'
 import { createWorkbenchDemoFetch } from './workbench/demo-fetch.js'
+import { WORKBENCH_DEMO_MARKER } from './workbench/demo-mode.js'
 import { applyDesignVariables } from './theme/css.js'
 import './index.css'
 
@@ -16,4 +17,4 @@ setApiFetch(createWorkbenchDemoFetch({ realFetch: (input, init) => globalThis.fe
 
 createWebRoot(document.getElementById('root')!, {
   identifierPrefix: DEFAULT_ROOT_ID_PREFIX,
-}).render(<BusinessApp />)
+}).render(<BusinessApp demo={WORKBENCH_DEMO_MARKER} />)
