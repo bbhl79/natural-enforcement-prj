@@ -22,6 +22,7 @@ import {
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { handleClueApiRequest } from './api/clues.js'
+import { handleDeliverableApiRequest } from './api/deliverables.js'
 import { handleWorkspaceApiRequest } from './api/workspaces.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
 import { readRecordsStore, type WorkbenchRecordsData } from './records-store.js'
@@ -408,6 +409,9 @@ function createWorkbenchDemoHandler(
     }
     const workspaceResponse = await handleWorkspaceApiRequest(apiContext)
     if (workspaceResponse !== null) return workspaceResponse
+
+    const deliverableResponse = await handleDeliverableApiRequest(apiContext)
+    if (deliverableResponse !== null) return deliverableResponse
 
     const clueResponse = await handleClueApiRequest(apiContext)
     if (clueResponse !== null) return clueResponse

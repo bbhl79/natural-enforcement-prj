@@ -19,6 +19,11 @@ import {
   ClueRecordSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
+  DeliverableDetailSchema,
+  DeliverableSchema,
+  DeliverableSummaryListSchema,
+  DeliverableVersionListSchema,
+  DeliverableVersionSchema,
   DemoActorSchema,
   ENFORCEMENT_POINT_ROUTES,
   EVIDENCE_ROUTES,
@@ -37,7 +42,10 @@ import {
   workbenchClueApiPath,
   workbenchClueAssignApiPath,
   workbenchClueReturnToUnassignedApiPath,
+  workbenchDeliverableApiPath,
+  workbenchDeliverableVersionsApiPath,
   workbenchWorkspaceApiPath,
+  workbenchWorkspaceDeliverablesApiPath,
   type AcceptClueRequest,
   type AssignableUsers,
   type AssignClueRequest,
@@ -48,18 +56,25 @@ import {
   type ClueDetail,
   type ClueRecord,
   type CreateClueRequest,
+  type CreateDeliverableRequest,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
   type CreateRoleRequest,
   type CurrentUser,
+  type Deliverable,
+  type DeliverableDetail,
+  type DeliverableSummary,
+  type DeliverableVersion,
   type DemoActor,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
+  type RenameDeliverableRequest,
   type ReturnToUnassignedRequest,
   type RoleDefinition,
   type RoleList,
+  type SaveDeliverableVersionRequest,
   type UpdateRoleRequest,
   type WorkbenchRecordSummaryPage,
   type WorkbenchRecordsQueryParams,
@@ -329,6 +344,64 @@ export const neApi = createApi({
       transformResponse: validated(WorkspaceDetailSchema),
       providesTags: ['WorkbenchRecords'],
     }),
+
+    // 工作台（#206）：成果列表/新建、读取/重命名、版本列表/保存。复用 WorkbenchRecords 标签。
+    getWorkbenchWorkspaceDeliverables: b.query<DeliverableSummary[], string>({
+      query: (workspaceId) => workbenchWorkspaceDeliverablesApiPath(workspaceId),
+      transformResponse: validated(DeliverableSummaryListSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    createWorkbenchDeliverable: b.mutation<
+      Deliverable,
+      { workspaceId: string; body: CreateDeliverableRequest }
+    >({
+      query: ({ workspaceId, body }) => ({
+        url: workbenchWorkspaceDeliverablesApiPath(workspaceId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(DeliverableSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    getWorkbenchDeliverable: b.query<DeliverableDetail, string>({
+      query: (deliverableId) => workbenchDeliverableApiPath(deliverableId),
+      transformResponse: validated(DeliverableDetailSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    renameWorkbenchDeliverable: b.mutation<
+      Deliverable,
+      { deliverableId: string; body: RenameDeliverableRequest }
+    >({
+      query: ({ deliverableId, body }) => ({
+        url: workbenchDeliverableApiPath(deliverableId),
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: validated(DeliverableSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    getWorkbenchDeliverableVersions: b.query<DeliverableVersion[], string>({
+      query: (deliverableId) => workbenchDeliverableVersionsApiPath(deliverableId),
+      transformResponse: validated(DeliverableVersionListSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    saveWorkbenchDeliverableVersion: b.mutation<
+      DeliverableVersion,
+      { deliverableId: string; body: SaveDeliverableVersionRequest }
+    >({
+      query: ({ deliverableId, body }) => ({
+        url: workbenchDeliverableVersionsApiPath(deliverableId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(DeliverableVersionSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
   }),
 })
 
@@ -359,4 +432,12 @@ export const {
   useGetWorkbenchCaseQuery,
   useLazyGetWorkbenchCaseQuery,
   useGetWorkbenchWorkspaceQuery,
+  useGetWorkbenchWorkspaceDeliverablesQuery,
+  useLazyGetWorkbenchWorkspaceDeliverablesQuery,
+  useCreateWorkbenchDeliverableMutation,
+  useGetWorkbenchDeliverableQuery,
+  useLazyGetWorkbenchDeliverableQuery,
+  useRenameWorkbenchDeliverableMutation,
+  useGetWorkbenchDeliverableVersionsQuery,
+  useSaveWorkbenchDeliverableVersionMutation,
 } = neApi
