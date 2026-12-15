@@ -7,6 +7,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { accessToken, forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
+import { DEMO_LIST_CONTEXT_PREFIX } from '../src/workbench/list-context.js'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 const LOGIN_NAME = 'typed-on-the-login-screen'
@@ -91,7 +92,16 @@ describe('强制改密屏', () => {
     expect(screen.getByTestId('business-shell')).toBeInTheDocument()
     expect(accessToken()).toBe('access-after-change')
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    // 落到 /workbench 后允许存在非敏感的按用户列表上下文；不得留下令牌或步骤凭证。
+    const sessionKeys = Array.from(
+      { length: window.sessionStorage.length },
+      (_, index) => window.sessionStorage.key(index) ?? '',
+    )
+    expect(sessionKeys.filter((key) => !key.startsWith(DEMO_LIST_CONTEXT_PREFIX))).toEqual([])
+    for (const key of sessionKeys) {
+      expect(window.sessionStorage.getItem(key)).not.toContain('access-after-change')
+      expect(window.sessionStorage.getItem(key)).not.toContain('step-change')
+    }
     expect(document.cookie).toBe('')
     expect(window.location.href).not.toContain('step-change')
     expect(window.location.href).not.toContain('access-after-change')

@@ -1744,6 +1744,69 @@ select.ne-input {
 
 .ne-workbench__toolbar {
   min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.ne-workbench__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.ne-workbench__views {
+  min-width: 0;
+}
+
+.ne-workbench__views .ant-tabs-nav {
+  margin-bottom: 0;
+}
+
+.ne-workbench__quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ne-workbench__select {
+  min-width: 132px;
+}
+
+.ne-workbench__search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ne-workbench__search-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ne-workbench__pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.ne-workbench__pagination .ant-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
+}
+
+.ne-workbench__row--current {
+  background: var(--ne-color-brand-tint);
+  box-shadow: inset 3px 0 0 var(--ne-color-brand);
 }
 
 .ne-table--workbench {
@@ -1874,6 +1937,29 @@ select.ne-input {
   }
 
   .ne-workbench__actions {
+    justify-content: flex-start;
+  }
+
+  .ne-workbench__filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ne-workbench__quick {
+    gap: 10px;
+  }
+
+  .ne-workbench__select,
+  .ne-workbench__search {
+    width: 100%;
+  }
+
+  .ne-workbench__search-input {
+    flex: 1 1 160px;
+  }
+
+  .ne-workbench__pagination,
+  .ne-workbench__pagination .ant-pagination {
     justify-content: flex-start;
   }
 

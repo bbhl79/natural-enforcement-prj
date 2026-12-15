@@ -20,6 +20,7 @@ import {
 } from '../src/workbench/seeds.js'
 import { WorkbenchList, type WorkbenchListProps } from '../src/workbench/WorkbenchList.js'
 import { onDemoActorSwitched } from '../src/workbench/actor-session.js'
+import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>()
@@ -197,7 +198,7 @@ describe('主管列表：列、来源/承办人/督办投影、真实链接与�
 
     // 主管可见「模拟接收线索」入口
     expect(screen.getByRole('button', { name: '模拟接收线索' })).toBeInTheDocument()
-  })
+  }, SLOW_QEMU_TIMEOUT_MS)
 
   it('行点击与标题链接按目标调用 onNavigate；行内按钮阻止冒泡且独立可聚焦', async () => {
     const onNavigate = vi.fn()
