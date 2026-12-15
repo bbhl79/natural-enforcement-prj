@@ -21,9 +21,11 @@ import {
   ConversationMessageSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
+  DeliverableDeletedSchema,
   DeliverableDetailSchema,
   DeliverableSchema,
   DeliverableSummaryListSchema,
+  DeliverableVersionDeletedSchema,
   DeliverableVersionListSchema,
   DeliverableVersionSchema,
   DemoActorSchema,
@@ -46,6 +48,8 @@ import {
   workbenchClueAssignApiPath,
   workbenchClueReturnToUnassignedApiPath,
   workbenchDeliverableApiPath,
+  workbenchDeliverableVersionApiPath,
+  workbenchDeliverableVersionRestoreApiPath,
   workbenchDeliverableVersionsApiPath,
   workbenchMessageRetryApiPath,
   workbenchMessageStopApiPath,
@@ -66,20 +70,25 @@ import {
   type ConversationMessagePage,
   type CreateClueRequest,
   type CreateDeliverableRequest,
+  type DeleteDeliverableRequest,
+  type DeleteDeliverableVersionRequest,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
   type CreateRoleRequest,
   type CurrentUser,
   type Deliverable,
+  type DeliverableDeleted,
   type DeliverableDetail,
   type DeliverableSummary,
   type DeliverableVersion,
+  type DeliverableVersionDeleted,
   type DemoActor,
   type EvidenceRecordDto,
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
   type RenameDeliverableRequest,
+  type RestoreDeliverableVersionRequest,
   type ReturnToUnassignedRequest,
   type RoleDefinition,
   type RoleList,
@@ -457,6 +466,56 @@ export const neApi = createApi({
       transformResponse: validated(DeliverableVersionSchema),
       invalidatesTags: ['WorkbenchRecords'],
     }),
+
+    // 工作台（#208）：单版本读取/删除、追加式恢复、删除手动空白成果。复用 WorkbenchRecords 标签。
+    getWorkbenchDeliverableVersion: b.query<
+      DeliverableVersion,
+      { deliverableId: string; versionId: string }
+    >({
+      query: ({ deliverableId, versionId }) =>
+        workbenchDeliverableVersionApiPath(deliverableId, versionId),
+      transformResponse: validated(DeliverableVersionSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    restoreWorkbenchDeliverableVersion: b.mutation<
+      DeliverableVersion,
+      { deliverableId: string; versionId: string; body: RestoreDeliverableVersionRequest }
+    >({
+      query: ({ deliverableId, versionId, body }) => ({
+        url: workbenchDeliverableVersionRestoreApiPath(deliverableId, versionId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(DeliverableVersionSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    deleteWorkbenchDeliverableVersion: b.mutation<
+      DeliverableVersionDeleted,
+      { deliverableId: string; versionId: string; body: DeleteDeliverableVersionRequest }
+    >({
+      query: ({ deliverableId, versionId, body }) => ({
+        url: workbenchDeliverableVersionApiPath(deliverableId, versionId),
+        method: 'DELETE',
+        body,
+      }),
+      transformResponse: validated(DeliverableVersionDeletedSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    deleteWorkbenchDeliverable: b.mutation<
+      DeliverableDeleted,
+      { deliverableId: string; body: DeleteDeliverableRequest }
+    >({
+      query: ({ deliverableId, body }) => ({
+        url: workbenchDeliverableApiPath(deliverableId),
+        method: 'DELETE',
+        body,
+      }),
+      transformResponse: validated(DeliverableDeletedSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
   }),
 })
 
@@ -500,4 +559,8 @@ export const {
   useRenameWorkbenchDeliverableMutation,
   useGetWorkbenchDeliverableVersionsQuery,
   useSaveWorkbenchDeliverableVersionMutation,
+  useGetWorkbenchDeliverableVersionQuery,
+  useRestoreWorkbenchDeliverableVersionMutation,
+  useDeleteWorkbenchDeliverableVersionMutation,
+  useDeleteWorkbenchDeliverableMutation,
 } = neApi
