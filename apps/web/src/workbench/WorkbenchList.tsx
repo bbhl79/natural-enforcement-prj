@@ -67,9 +67,11 @@ import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
 import { failureOfError, failureText } from '../session/failure.js'
 import {
   AssignClueModal,
+  CloseClueModal,
   SimulateReceiveClueModal,
   SupervisionModal,
   type AssignClueModalTarget,
+  type CloseClueModalTarget,
   type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
 
@@ -493,6 +495,7 @@ function WorkbenchListForActor({
   const [assignTarget, setAssignTarget] = useState<AssignClueModalTarget | null>(null)
   const [reassignTarget, setReassignTarget] = useState<AssignClueModalTarget | null>(null)
   const [superviseTarget, setSuperviseTarget] = useState<SupervisionModalTarget | null>(null)
+  const [closeTarget, setCloseTarget] = useState<CloseClueModalTarget | null>(null)
   const modalTriggerRef = useRef<HTMLElement | null>(null)
   const [triggerClueDetail] = useLazyGetWorkbenchClueQuery()
   const [triggerCaseDetail] = useLazyGetWorkbenchCaseQuery()
@@ -774,6 +777,35 @@ function WorkbenchListForActor({
     }
   }
 
+  const openCloseForRecord = async (
+    record: WorkbenchRecordSummary,
+    trigger: HTMLElement | null,
+  ): Promise<void> => {
+    modalTriggerRef.current = trigger
+    setFeedback(null)
+    try {
+      const detail = await triggerClueDetail(record.id).unwrap()
+      if (
+        detail.status !== 'unassigned' &&
+        detail.status !== 'assigned' &&
+        detail.status !== 'verifying'
+      ) {
+        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        void recordsQuery.refetch()
+        return
+      }
+      setCloseTarget({
+        id: detail.id,
+        clueNo: detail.clueNo,
+        title: detail.title,
+        revision: detail.revision,
+        hasWorkspace: detail.workspaceId !== null,
+      })
+    } catch (caught) {
+      handleDetailActionFailure(caught)
+    }
+  }
+
   const renderDefaultRowActions = (record: WorkbenchRecordSummary): ReactNode => {
     const target = workbenchRecordTargetPath(record)
     const openRecord = () => {
@@ -823,6 +855,22 @@ function WorkbenchListForActor({
             }}
           >
             转派
+          </Button>
+        ) : null}
+        {access.listActions.close ? (
+          <Button
+            size="small"
+            autoInsertSpace={false}
+            danger
+            className="ne-workbench__action"
+            aria-label={`结案 ${record.recordNo} ${record.title}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              const trigger = event.currentTarget
+              void openCloseForRecord(record, trigger)
+            }}
+          >
+            结案
           </Button>
         ) : null}
         {access.listActions.supervise ? (
@@ -1026,6 +1074,26 @@ function WorkbenchListForActor({
         }}
         onConflict={() => {
           setSuperviseTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+        }}
+      />
+      <CloseClueModal
+        open={closeTarget !== null}
+        clue={closeTarget}
+        onCancel={() => {
+          setCloseTarget(null)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={() => {
+          setCloseTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: '线索已结案' })
+        }}
+        onConflict={() => {
+          setCloseTarget(null)
           returnFocusToTrigger()
           setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()

@@ -124,6 +124,10 @@ export function workbenchClueReassignApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueReassign.replace(':clueId', encodeSegment(clueId))
 }
 
+export function workbenchClueCloseApiPath(clueId: string): string {
+  return WORKBENCH_API_ROUTES.clueClose.replace(':clueId', encodeSegment(clueId))
+}
+
 export function workbenchClueSupervisionsApiPath(clueId: string): string {
   return WORKBENCH_API_ROUTES.clueSupervisions.replace(':clueId', encodeSegment(clueId))
 }
@@ -460,6 +464,16 @@ export const ReturnToUnassignedRequestSchema = z
   })
   .strict()
 export type ReturnToUnassignedRequest = z.infer<typeof ReturnToUnassignedRequestSchema>
+
+/** 线索结案请求：必填理由与去向，按契约执行联动校验；乐观并发携带 expectedRevision。 */
+export const CloseClueRequestSchema = z
+  .object({
+    reason: ClueCloseReasonSchema,
+    disposition: ClueCloseDispositionSchema,
+    expectedRevision: revision,
+  })
+  .strict()
+export type CloseClueRequest = z.infer<typeof CloseClueRequestSchema>
 
 /** 转派线索/案件请求：更换承办人，不改主状态。 */
 export const ReassignRequestSchema = z
@@ -1715,6 +1729,21 @@ export const WORKBENCH_ENDPOINTS: readonly ApiContractEndpoint[] = [
     requestBody: ConvertClueToCaseRequestSchema,
     responses: {
       200: CaseRecordSchema,
+      400: ValidationErrorSchema,
+      401: HttpErrorSchema,
+      403: WorkbenchErrorSchema,
+      404: WorkbenchErrorSchema,
+      409: StateConflictErrorSchema,
+    },
+  },
+  {
+    method: 'post',
+    path: WORKBENCH_API_ROUTES.clueClose,
+    bearer: true,
+    pathParams: WorkbenchClueParamsSchema,
+    requestBody: CloseClueRequestSchema,
+    responses: {
+      200: ClueRecordSchema,
       400: ValidationErrorSchema,
       401: HttpErrorSchema,
       403: WorkbenchErrorSchema,

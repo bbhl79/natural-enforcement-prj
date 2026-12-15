@@ -41,7 +41,7 @@ const ORIGINAL_RESIZE_OBSERVER = globalThis.ResizeObserver
 const waitFor = <T,>(
   callback: () => T | Promise<T>,
   options?: Parameters<typeof rtlWaitFor>[1],
-): Promise<T> => rtlWaitFor(callback, { timeout: SLOW_QEMU_TIMEOUT_MS, ...options })
+): Promise<T> => rtlWaitFor<T>(callback, { timeout: SLOW_QEMU_TIMEOUT_MS, ...options })
 
 afterEach(() => {
   cleanup()

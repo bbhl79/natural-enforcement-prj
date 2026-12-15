@@ -521,7 +521,7 @@ const seedClues: ClueRecord[] = [
     source: 'patrol',
     sourceDetail: null,
     illegalType: '土地闲置',
-    description: '巡查发现已供地块长期未按约定动工开发，经现场核查与地类认定复核后办结。',
+    description: '巡查发现已供地块长期未按约定动工开发，经现场核查与地类认定复核后结案。',
     region: '荔湾区',
     status: 'closed',
     assigneeId: ID.handler1,
