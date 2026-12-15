@@ -22,6 +22,7 @@ import {
 } from '@ne/contracts'
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
+import { handleClueCloseApiRequest } from './api/close.js'
 import { handleClueApiRequest } from './api/clues.js'
 import { handleConversationApiRequest } from './api/conversations.js'
 import { handleDeliverableApiRequest } from './api/deliverables.js'
@@ -435,6 +436,9 @@ function createWorkbenchDemoHandler(
 
     const deliverableResponse = await handleDeliverableApiRequest(apiContext)
     if (deliverableResponse !== null) return deliverableResponse
+
+    const clueCloseResponse = await handleClueCloseApiRequest(apiContext)
+    if (clueCloseResponse !== null) return clueCloseResponse
 
     const clueResponse = await handleClueApiRequest(apiContext)
     if (clueResponse !== null) return clueResponse

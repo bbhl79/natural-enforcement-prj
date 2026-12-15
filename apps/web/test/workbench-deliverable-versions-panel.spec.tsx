@@ -38,10 +38,10 @@ import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 const ORIGINAL_RESIZE_OBSERVER = globalThis.ResizeObserver
 
 // qemu 并发下渲染/请求可超过默认 1000ms，本文件所有等待统一放宽到慢用例上限。
-const waitFor = (
-  callback: Parameters<typeof rtlWaitFor>[0],
+const waitFor = <T,>(
+  callback: () => T | Promise<T>,
   options?: Parameters<typeof rtlWaitFor>[1],
-) => rtlWaitFor(callback, { timeout: SLOW_QEMU_TIMEOUT_MS, ...options })
+): Promise<T> => rtlWaitFor<T>(callback, { timeout: SLOW_QEMU_TIMEOUT_MS, ...options })
 
 afterEach(() => {
   cleanup()

@@ -51,6 +51,7 @@ import {
   workbenchClueAcceptApiPath,
   workbenchClueApiPath,
   workbenchClueAssignApiPath,
+  workbenchClueCloseApiPath,
   workbenchClueReassignApiPath,
   workbenchClueReturnToUnassignedApiPath,
   workbenchClueSupervisionsApiPath,
@@ -73,6 +74,7 @@ import {
   type CallerScopes,
   type CaseDetail,
   type CaseRecord,
+  type CloseClueRequest,
   type ClueDetail,
   type ClueRecord,
   type ConversationMessage,
@@ -354,6 +356,17 @@ export const neApi = createApi({
       invalidatesTags: ['WorkbenchRecords'],
     }),
 
+    // 工作台（#211）：线索结案。复用 WorkbenchRecords 标签，成功后刷新列表/详情/工作区。
+    closeWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: CloseClueRequest }>({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueCloseApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
     // 工作台（#210）：转派线索/案件与督办记录查询/追加。复用 WorkbenchRecords 标签。
     reassignWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: ReassignRequest }>({
       query: ({ clueId, body }) => ({
@@ -603,6 +616,7 @@ export const {
   useCreateWorkbenchClueMutation,
   useAssignWorkbenchClueMutation,
   useReturnWorkbenchClueToUnassignedMutation,
+  useCloseWorkbenchClueMutation,
   useReassignWorkbenchClueMutation,
   useReassignWorkbenchCaseMutation,
   useGetWorkbenchSupervisionsQuery,
