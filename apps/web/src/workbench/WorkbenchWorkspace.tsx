@@ -95,6 +95,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   })
   const [pendingHeadingFocus, setPendingHeadingFocus] = useState(false)
   const [summaryOverrides, setSummaryOverrides] = useState<Record<string, DeliverableSummary>>({})
+  const [deletedDeliverableIds, setDeletedDeliverableIds] = useState<readonly string[]>([])
 
   // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
   const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
@@ -159,6 +160,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       setPanelState({ isOpen: false, selectedDeliverableId: null })
       setPendingHeadingFocus(false)
       setSummaryOverrides({})
+      setDeletedDeliverableIds([])
       return
     }
     const key = `${actor.id}:${workspaceId}`
@@ -168,13 +170,16 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     setPanelState(stored ?? { isOpen: false, selectedDeliverableId: null })
     setPendingHeadingFocus(false)
     setSummaryOverrides({})
+    setDeletedDeliverableIds([])
   }, [actor, detail, effectiveNoAccess, workspaceId])
 
   const effectiveDeliverables = useMemo<DeliverableSummary[]>(() => {
     const source = detail?.deliverables ?? []
+    const deleted = new Set(deletedDeliverableIds)
     const merged: DeliverableSummary[] = []
     const seen = new Set<string>()
     for (const item of source) {
+      if (deleted.has(item.id)) continue
       const override = summaryOverrides[item.id]
       merged.push(
         override !== undefined && override.revision >= item.revision ? override : item,
@@ -182,10 +187,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       seen.add(item.id)
     }
     for (const override of Object.values(summaryOverrides)) {
-      if (!seen.has(override.id)) merged.push(override)
+      if (!seen.has(override.id) && !deleted.has(override.id)) merged.push(override)
     }
     return merged
-  }, [detail?.deliverables, summaryOverrides])
+  }, [detail?.deliverables, summaryOverrides, deletedDeliverableIds])
 
   const resolvedSelectedId = useMemo(() => {
     if (
@@ -384,6 +389,18 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     })
   }
 
+  const handleDeliverableDeleted = (deliverableId: string): void => {
+    setDeletedDeliverableIds((previous) =>
+      previous.includes(deliverableId) ? previous : [...previous, deliverableId],
+    )
+    setSummaryOverrides((previous) => {
+      if (!(deliverableId in previous)) return previous
+      const next = { ...previous }
+      delete next[deliverableId]
+      return next
+    })
+  }
+
   const handleOpenDeliverableReady = (deliverableId: string): void => {
     if (detail === null || actor === null) return
     const exists = effectiveDeliverables.some((item) => item.id === deliverableId)
@@ -553,6 +570,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             onSelectDeliverable={handleSelectDeliverable}
             onDeliverableCreated={handleDeliverableCreated}
             onSummaryUpdated={handleSummaryUpdated}
+            onDeliverableDeleted={handleDeliverableDeleted}
             onClose={closeDeliverablesPanel}
           />
         ) : null}

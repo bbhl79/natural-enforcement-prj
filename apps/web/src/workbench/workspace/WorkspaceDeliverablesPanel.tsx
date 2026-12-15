@@ -39,6 +39,7 @@ export interface WorkspaceDeliverablesPanelProps {
   readonly onSelectDeliverable: (deliverableId: string) => void
   readonly onDeliverableCreated: (deliverable: Deliverable) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
+  readonly onDeliverableDeleted?: (deliverableId: string) => void
   readonly onClose: () => void
 }
 
@@ -57,6 +58,7 @@ export function WorkspaceDeliverablesPanel({
   onSelectDeliverable,
   onDeliverableCreated,
   onSummaryUpdated,
+  onDeliverableDeleted,
   onClose,
 }: WorkspaceDeliverablesPanelProps) {
   const switcherListId = useId()
@@ -288,6 +290,7 @@ export function WorkspaceDeliverablesPanel({
               forceTableCards
               onDraftPresenceChange={handleDraftPresenceChange}
               onSummaryUpdated={onSummaryUpdated}
+              onDeliverableDeleted={onDeliverableDeleted}
             />
           ) : null}
         </>
