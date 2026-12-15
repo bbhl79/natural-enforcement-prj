@@ -349,6 +349,45 @@ textarea {
 
 /* ---------- 登录后：工作模式外壳 ---------- */
 
+/* 跳过链接：平时视觉隐藏、聚焦后显示在视口左上角，作为外壳首个可聚焦元素。 */
+.ne-skip-link {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  color: var(--ne-color-on-brand);
+  background: var(--ne-color-brand);
+  border-radius: var(--ne-radius-md);
+  text-decoration: none;
+}
+
+.ne-skip-link:focus,
+.ne-skip-link:focus-visible {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 10px 16px;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .ne-shell {
   min-height: 100vh;
   display: flex;
@@ -1275,10 +1314,6 @@ select.ne-input {
     overflow-wrap: anywhere;
   }
 
-  .ne-shell__nav-item--active {
-    box-shadow: none;
-  }
-
   .ne-shell__content {
     padding: 24px 20px 40px;
   }
@@ -1396,7 +1431,6 @@ select.ne-input {
 
   .ne-shell__nav-item--active {
     border-color: var(--ne-color-brand);
-    box-shadow: none;
   }
 
   .ne-shell__content {

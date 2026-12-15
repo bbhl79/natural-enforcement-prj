@@ -4,6 +4,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { appTheme } from '../src/theme/antd.js'
+import { contrastRatio } from '../src/theme/contrast.js'
+import { color, tint } from '../src/theme/tokens.js'
 
 // vitest 的 jsdom 环境里 import.meta.url 不是 file: 协议，按包目录定位源码。
 const webRoot = [process.cwd(), join(process.cwd(), 'apps', 'web')].find((dir) =>
@@ -184,5 +187,124 @@ describe('设计系统门禁', () => {
       .filter((file) => !/\.(spec|test)\./.test(file))
       .flatMap(unlabeledTableCells)
     expect(offenders).toEqual([])
+  })
+
+  it('AppShell 跳过链接平时视觉隐藏、聚焦可见', () => {
+    const css = stripComments(read(join(srcRoot, 'index.css')))
+    expect(css).toMatch(/\.ne-skip-link\s*\{[^}]*clip:\s*rect\(0 0 0 0\)/)
+    expect(css).toMatch(/\.ne-skip-link:focus[^{]*\{[^}]*clip:\s*auto/)
+  })
+})
+
+// 实际相邻底色：纯色表面 + 半透明语义浅底按页面/表面合成后的底色。
+const SOLID_BACKGROUNDS = [
+  ['surface', color.surface],
+  ['page', color.page],
+  ['surfaceAlt', color.surfaceAlt],
+  ['brandTint', color.brandTint],
+  ['brandSoft', color.brandSoft],
+] as const
+
+const COMPOSED_BACKGROUNDS = [
+  ['successSoft/surface', tint.successSoft, color.surface],
+  ['successSoft/page', tint.successSoft, color.page],
+  ['warningSoft/surface', tint.warningSoft, color.surface],
+  ['warningSoft/page', tint.warningSoft, color.page],
+  ['dangerSoft/surface', tint.dangerSoft, color.surface],
+  ['dangerSoft/page', tint.dangerSoft, color.page],
+  ['dangerTint/surface', tint.dangerTint, color.surface],
+  ['dangerTint/page', tint.dangerTint, color.page],
+] as const
+
+const TEXT_TOKENS = [
+  'text',
+  'textSecondary',
+  'textMuted',
+  'brand',
+  'brandStrong',
+  'success',
+  'warning',
+  'danger',
+] as const
+
+const NON_TEXT_TOKENS = [
+  'border',
+  'borderStrong',
+  'brand',
+  'brandStrong',
+  'success',
+  'warning',
+  'danger',
+] as const
+
+describe('共享设计 token 对比度', () => {
+  it('普通文字（含 11–12px 小字）按实际底色和半透明合成底色达到 4.5:1', () => {
+    const failures: string[] = []
+    for (const tokenName of TEXT_TOKENS) {
+      const foreground = color[tokenName]
+      for (const [backgroundName, background] of SOLID_BACKGROUNDS) {
+        const ratio = contrastRatio(foreground, background)
+        if (ratio < 4.5) failures.push(`${tokenName} on ${backgroundName}: ${ratio.toFixed(2)}`)
+      }
+      for (const [backgroundName, background, base] of COMPOSED_BACKGROUNDS) {
+        const ratio = contrastRatio(foreground, background, base)
+        if (ratio < 4.5) failures.push(`${tokenName} on ${backgroundName}: ${ratio.toFixed(2)}`)
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  it('品牌底上的文字与半透明弱化文字达到 4.5:1', () => {
+    for (const background of [color.brand, color.brandStrong]) {
+      expect(contrastRatio(color.onBrand, background)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(color.brandMuted, background)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('控件边界、焦点指示、有意义图标与状态色达到 3:1', () => {
+    const failures: string[] = []
+    for (const tokenName of NON_TEXT_TOKENS) {
+      const foreground = color[tokenName]
+      for (const [backgroundName, background] of SOLID_BACKGROUNDS) {
+        const ratio = contrastRatio(foreground, background)
+        if (ratio < 3) failures.push(`${tokenName} on ${backgroundName}: ${ratio.toFixed(2)}`)
+      }
+    }
+    expect(failures).toEqual([])
+    expect(contrastRatio(color.brand, color.surface)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(color.brand, color.page)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('选中/当前态有 ≥3:1 的色条/边界指示，不只靠浅底色', () => {
+    expect(contrastRatio(color.brand, color.brandSoft)).toBeGreaterThanOrEqual(3)
+    const css = stripComments(read(join(srcRoot, 'index.css')))
+    expect(css).toMatch(
+      /\.ne-shell__nav-item--active\s*\{[^}]*box-shadow:\s*inset\s+3px\s+0\s+0\s+var\(--ne-color-brand\)/,
+    )
+    expect(css).not.toMatch(/\.ne-shell__nav-item--active\s*\{[^}]*box-shadow:\s*none/)
+  })
+
+  it('AntD 主题把修正后的 token 接到控件、禁用、占位与状态颜色', () => {
+    const theme = appTheme.token ?? {}
+    expect(theme.colorBorder).toBe(color.border)
+    expect(theme.colorBorderSecondary).toBe(color.border)
+    expect(theme.colorText).toBe(color.text)
+    expect(theme.colorTextSecondary).toBe(color.textSecondary)
+    expect(theme.colorTextTertiary).toBe(color.textMuted)
+    expect(theme.colorTextQuaternary).toBe(color.textMuted)
+    expect(theme.colorTextDisabled).toBe(color.textMuted)
+    expect(theme.colorTextPlaceholder).toBe(color.textMuted)
+    expect(theme.colorIcon).toBe(color.textSecondary)
+    expect(theme.colorWarning).toBe(color.warning)
+    expect(theme.colorSuccess).toBe(color.success)
+    expect(theme.colorError).toBe(color.danger)
+    expect(theme.colorPrimary).toBe(color.brand)
+    expect(theme.colorLink).toBe(color.brand)
+    expect(contrastRatio(theme.colorBorder as string, color.surface)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(theme.colorBorder as string, color.page)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(theme.colorBorderSecondary as string, color.surface)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(theme.colorTextDisabled as string, color.surfaceAlt)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(theme.colorTextPlaceholder as string, color.surface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(theme.colorIcon as string, color.surface)).toBeGreaterThanOrEqual(3)
   })
 })
