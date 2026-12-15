@@ -3213,9 +3213,40 @@ select.ne-input {
 }
 
 .ne-deliverable-corrupted {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   color: var(--ne-color-danger);
   background: var(--ne-color-danger-soft);
   border-color: var(--ne-color-danger-line);
+}
+
+.ne-deliverable-corrupted__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-draft-corrupted,
+.ne-deliverable-storage-warning {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--ne-color-warning);
+  background: var(--ne-color-warning-soft);
+  border: 1px solid var(--ne-color-warning-line);
+  border-radius: var(--ne-radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ne-deliverable-version-item--corrupted {
+  background: var(--ne-color-warning-soft);
+  border-color: var(--ne-color-warning-line);
 }
 
 /* 版本历史、只读快照预览与下载/恢复/删除操作 */

@@ -5,8 +5,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildDeliverableDownload,
+  buildDeliverableEditingDownload,
   deliverableDownloadFileName,
   downloadDeliverableVersion,
+  editingDeliverableDownloadFileName,
   escapeCsvCell,
   formatDownloadTimestamp,
 } from '../src/workbench/deliverable-download.js'
@@ -31,6 +33,37 @@ describe('成果下载文件名与时间格式', () => {
     expect(deliverableDownloadFileName('核查要点表', 2, LOCAL_TIME_ISO, 'table')).not.toMatch(
       /\.json$/,
     )
+  })
+})
+
+describe('恢复出口：导出当前编辑内容（#214 / WB-DELIV-09）', () => {
+  it('Markdown 编辑内容导出 .md；表格编辑内容导出带 BOM 的 .csv 且含列头与转义', async () => {
+    expect(editingDeliverableDownloadFileName('核查材料', LOCAL_TIME_ISO, 'markdown')).toBe(
+      '核查材料_编辑中_20260307-0905.md',
+    )
+    const markdown = buildDeliverableEditingDownload({
+      title: '核查材料',
+      content: { kind: 'markdown', markdown: '# 未保存编辑内容' },
+      createdAt: LOCAL_TIME_ISO,
+    })
+    expect(markdown.fileName.endsWith('.md')).toBe(true)
+    expect(markdown.text).toBe('# 未保存编辑内容')
+
+    const table = buildDeliverableEditingDownload({
+      title: '核查要点表',
+      createdAt: OTHER_TIME_ISO,
+      content: {
+        kind: 'table',
+        template: 'verification_points',
+        rows: [{ id: 'r1', item: '用地审批,手续', finding: '已核实', remark: '备注' }],
+      },
+    })
+    expect(table.fileName).toBe('核查要点表_编辑中_20261216-2359.csv')
+    const bytes = new Uint8Array(await table.blob.arrayBuffer())
+    expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+    const csv = new TextDecoder().decode(bytes.slice(3))
+    expect(csv.split('\r\n')[0]).toBe('序号,核查事项,核查情况,备注')
+    expect(csv).toContain('1,"用地审批,手续",已核实,备注')
   })
 })
 

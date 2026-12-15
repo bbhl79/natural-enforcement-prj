@@ -33,6 +33,7 @@ import { WORKBENCH_SEED_WORKSPACES } from './seeds.js'
 export const DEMO_DATA_CHANGED_EVENT = 'workbench-demo-data-changed'
 export const DEMO_PERSONAL_DATA_CLEARED_EVENT = 'workbench-demo-personal-data-cleared'
 export const DEMO_DATA_RESET_EVENT = 'workbench-demo-data-reset'
+export const DEMO_DELIVERABLE_CACHE_CLEARED_EVENT = 'workbench-demo-deliverable-cache-cleared'
 
 export interface DemoPersonalDataClearedDetail {
   readonly userId: string
@@ -122,6 +123,33 @@ export function clearWorkbenchPersonalDemoData(
   }
   dispatchDemoEvent(DEMO_PERSONAL_DATA_CLEARED_EVENT, { userId })
   return { userId, removedKeys }
+}
+
+export interface ClearDeliverableDemoCacheOptions {
+  localStorage?: Storage
+  sessionStorage?: Storage
+}
+
+export interface ClearDeliverableDemoCacheResult {
+  readonly removedKeys: readonly string[]
+}
+
+/**
+ * 存储异常恢复出口「清理本地演示成果缓存」：
+ * 只删除业务演示命名空间 `ne:workbench-demo:` 前缀内的键（localStorage + sessionStorage），
+ * 绝不触碰认证键（`ne.loginName`、`ne-refresh-claim-*`）、`ne:workbench-demo-actor`、
+ * `ne:auth:return-to:business`、备份命名空间 `ne:workbench-demo-backup:` 或其他系统键。
+ */
+export function clearWorkbenchDeliverableDemoCache(
+  options: ClearDeliverableDemoCacheOptions = {},
+): ClearDeliverableDemoCacheResult {
+  const local = options.localStorage ?? resolveLocalStorage()
+  const session = options.sessionStorage ?? resolveSessionStorage()
+  const removedKeys: string[] = []
+  removeNamespaceKeys(local, removedKeys)
+  removeNamespaceKeys(session, removedKeys)
+  dispatchDemoEvent(DEMO_DELIVERABLE_CACHE_CLEARED_EVENT)
+  return { removedKeys }
 }
 
 export interface DemoStorageDiagnosisIssue {

@@ -385,10 +385,9 @@ function createWorkbenchDemoHandler(
       local = options.localStorage ?? resolveLocalStorage()
       session = options.sessionStorage ?? resolveSessionStorage()
     } catch (error) {
-      return errorResponse(
-        500,
-        error instanceof DemoStorageError ? error.message : '本地演示存储不可用',
-      )
+      // 存储不可用不伪装成 HTTP 500：抛出结构化 DemoStorageError 交给 UI 兜底。
+      if (error instanceof DemoStorageError) throw error
+      throw new DemoStorageError('unavailable', '本地演示存储不可用', { cause: error })
     }
 
     const actor = resolveDemoActor(session)
@@ -398,10 +397,8 @@ function createWorkbenchDemoHandler(
     try {
       bootstrapWorkbenchDemoStorage({ storage: local, now: options.now?.() })
     } catch (error) {
-      return errorResponse(
-        500,
-        error instanceof DemoStorageError ? error.message : '演示数据初始化失败',
-      )
+      if (error instanceof DemoStorageError) throw error
+      throw new DemoStorageError('unavailable', '演示数据初始化失败', { cause: error })
     }
 
     // 刷新中断收口：新页面内无头运行时首次请求时把遗留 streaming 助手消息转为 stopped。

@@ -33,13 +33,21 @@ import {
 } from '../../api.js'
 import { formatLocalTime } from '../../lib/format.js'
 import { failureOfError, failureText } from '../../session/failure.js'
-import { downloadDeliverableVersion } from '../deliverable-download.js'
+import { clearWorkbenchDeliverableDemoCache } from '../demo-governance.js'
+import {
+  downloadDeliverableEditingContent,
+  downloadDeliverableVersion,
+} from '../deliverable-download.js'
 import {
   deleteDeliverableDraft,
-  readDeliverableDraft,
+  readDeliverableDraftState,
   writeDeliverableDraft,
 } from '../deliverable-drafts.js'
-import { deliverableContentEquals, savedDeliverableContent } from '../deliverable-store.js'
+import {
+  blankDeliverableContent,
+  deliverableContentEquals,
+  savedDeliverableContent,
+} from '../deliverable-store.js'
 import {
   DeleteDeliverableModal,
   DeleteDeliverableVersionModal,
@@ -50,6 +58,34 @@ import {
   VerificationPointsEditor,
   VerificationPointsPreview,
 } from './VerificationPointsTable.js'
+
+export const DELIVERABLE_DRAFT_CORRUPTED_MESSAGE =
+  '未保存草稿已损坏，已回退到最新已保存版本'
+export const DELIVERABLE_DRAFT_SAVE_WARNING = '草稿暂存失败，刷新页面将丢失当前修改'
+export const DELIVERABLE_SAVE_STORAGE_ERROR =
+  '保存失败：浏览器本地存储不可用或空间不足'
+export const DELIVERABLE_RESET_BLANK_LABEL = '重置为空白模板'
+export const DELIVERABLE_EXPORT_EDITING_LABEL = '导出当前编辑内容'
+export const DELIVERABLE_CLEAR_CACHE_LABEL = '清理本地演示成果缓存'
+export const DELIVERABLE_CACHE_CLEARED_STATUS = '已清理本地演示成果缓存'
+
+function isDemoStorageFailure(caught: unknown): boolean {
+  if (typeof caught === 'string') {
+    return caught.includes('DemoStorageError') || caught.includes('本地演示存储')
+  }
+  if (typeof caught !== 'object' || caught === null) return false
+  if (caught instanceof Error && caught.name === 'DemoStorageError') return true
+  const record = caught as { error?: unknown; message?: unknown }
+  for (const value of [record.error, record.message]) {
+    if (
+      typeof value === 'string' &&
+      (value.includes('DemoStorageError') || value.includes('本地演示存储'))
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 export interface DeliverableViewProps {
   readonly workspaceId: string
@@ -120,6 +156,10 @@ export function DeliverableView({
   const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null)
   const [deleteVersionTarget, setDeleteVersionTarget] = useState<DeliverableVersion | null>(null)
   const [deleteDeliverableOpen, setDeleteDeliverableOpen] = useState(false)
+  const [resetEditing, setResetEditing] = useState(false)
+  const [draftCorruptedNotice, setDraftCorruptedNotice] = useState(false)
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false)
+  const [recoveryStatus, setRecoveryStatus] = useState<string | null>(null)
   const initializedRef = useRef(false)
   const draftActiveRef = useRef(false)
   const lastLatestVersionIdRef = useRef<string | null | undefined>(undefined)
@@ -164,12 +204,20 @@ export function DeliverableView({
       setWorking(saved)
       return
     }
-    let draft: DeliverableDraft | null
-    try {
-      draft = readDeliverableDraft(userId, workspaceId, deliverableId)
-    } catch {
-      draft = null
+    const draftState = readDeliverableDraftState(userId, workspaceId, deliverableId)
+    if (draftState.status === 'corrupted') {
+      try {
+        deleteDeliverableDraft(userId, workspaceId, deliverableId)
+      } catch {
+        // 丢弃损坏草稿失败不阻断回退到最新已保存版本
+      }
+      draftActiveRef.current = false
+      setDraftCorruptedNotice(true)
+      onDraftPresenceChange(deliverableId, false)
+      setWorking(saved)
+      return
     }
+    const draft: DeliverableDraft | null = draftState.status === 'ok' ? draftState.draft : null
     if (
       draft !== null &&
       draft.content.kind === detailState.kind &&
@@ -243,12 +291,18 @@ export function DeliverableView({
     setRestoringVersionId(null)
     setDeleteVersionTarget(null)
     setDeleteDeliverableOpen(false)
+    setResetEditing(false)
+    setDraftCorruptedNotice(false)
+    setDraftSaveFailed(false)
+    setRecoveryStatus(null)
   }, [deliverableId])
 
   const previewVersion =
     previewVersionId === null
       ? null
-      : (versions.find((version) => version.id === previewVersionId) ?? null)
+      : (versions.find(
+          (version) => version.id === previewVersionId && version.corrupted !== true,
+        ) ?? null)
   const snapshotVersion =
     detailState !== null &&
     previewVersion !== null &&
@@ -262,6 +316,7 @@ export function DeliverableView({
     if (!versionsQuery.isSuccess) return
     const available = versions.some(
       (version) =>
+        version.corrupted !== true &&
         version.id === previewVersionId &&
         (detailState === null || version.id !== detailState.latestVersionId),
     )
@@ -326,10 +381,12 @@ export function DeliverableView({
   const handleContentChange = (next: DeliverableContent): void => {
     setWorking(next)
     setSavedStatus(null)
+    setDraftCorruptedNotice(false)
     if (!editable || detailState === null) return
     const saved = savedDeliverableContent(detailState)
     if (deliverableContentEquals(next, saved)) {
       draftActiveRef.current = false
+      setDraftSaveFailed(false)
       try {
         deleteDeliverableDraft(userId, workspaceId, deliverableId)
       } catch {
@@ -349,10 +406,51 @@ export function DeliverableView({
     draftActiveRef.current = true
     try {
       writeDeliverableDraft(userId, draft)
+      setDraftSaveFailed(false)
     } catch {
-      // 存储失败保留内存编辑（#214 接警示与恢复出口）；不影响继续输入。
+      // 存储失败保留内存编辑，编辑区顶部常驻警示；不影响继续输入。
+      setDraftSaveFailed(true)
     }
     onDraftPresenceChange(deliverableId, true)
+  }
+
+  const handleResetToBlank = (): void => {
+    if (!editable || detailState === null) return
+    setWorking(blankDeliverableContent(detailState.kind))
+    setEditBaseVersionId(detailState.latestVersionId)
+    setEditBaseVersionNumber(detailState.latestVersionNumber)
+    draftActiveRef.current = false
+    setResetEditing(true)
+    setMode('edit')
+    setSaveError(null)
+    setActionError(null)
+    setSavedStatus(null)
+    setPreviewVersionId(null)
+    setDraftSaveFailed(false)
+    setDraftCorruptedNotice(false)
+    setRecoveryStatus(null)
+  }
+
+  const handleExportEditing = (): void => {
+    if (detailState === null || working === null) return
+    downloadDeliverableEditingContent({
+      title: detailState.title,
+      content: working,
+      createdAt: new Date().toISOString(),
+    })
+  }
+
+  const handleClearDemoCache = (): void => {
+    try {
+      clearWorkbenchDeliverableDemoCache()
+      setDraftSaveFailed(false)
+      setSaveError((previous) =>
+        previous === DELIVERABLE_SAVE_STORAGE_ERROR ? null : previous,
+      )
+      setRecoveryStatus(DELIVERABLE_CACHE_CLEARED_STATUS)
+    } catch {
+      setRecoveryStatus('清理本地演示成果缓存失败')
+    }
   }
 
   const handleSave = async (): Promise<void> => {
@@ -386,6 +484,7 @@ export function DeliverableView({
         versionCount: detailState.versionCount + 1,
         revision: detailState.revision + 1,
         updatedAt: version.createdAt,
+        corrupted: false,
       }
       setDetailState(nextDetail)
       setEditBaseVersionId(version.id)
@@ -394,10 +493,15 @@ export function DeliverableView({
       setWorking(version.content)
       setNote('')
       setPreviewVersionId(null)
+      setResetEditing(false)
       setSavedStatus(`已保存为 v${version.versionNumber}`)
       onSummaryUpdated(summaryFromDetail(nextDetail))
       void versionsQuery.refetch()
     } catch (caught) {
+      if (isDemoStorageFailure(caught)) {
+        setSaveError(DELIVERABLE_SAVE_STORAGE_ERROR)
+        return
+      }
       const failure = failureOfError(caught)
       setSaveError(failure.message ?? failureText(failure))
       // 基准版本冲突：刷新最新版本信息以供用户选择，但保留草稿与编辑基准。
@@ -489,7 +593,7 @@ export function DeliverableView({
   }
 
   const handleDownload = (version: DeliverableVersion): void => {
-    if (detailState === null) return
+    if (detailState === null || version.corrupted === true) return
     downloadDeliverableVersion({
       title: detailState.title,
       versionNumber: version.versionNumber,
@@ -547,10 +651,62 @@ export function DeliverableView({
     )
   }
 
-  if (detailState.corrupted) {
+  if (detailState.corrupted && !resetEditing) {
+    const hasRetainedVersions =
+      detailState.versionCount > 0 ||
+      detailState.latestVersionNumber > 0 ||
+      detailState.latestVersionId !== null
+    const canDeleteCorrupted =
+      editable &&
+      detailState.origin === 'manual' &&
+      detailState.latestVersionNumber === 0 &&
+      detailState.latestVersionId === null &&
+      detailState.versionCount === 0
+    const canResetCorrupted = editable && hasRetainedVersions
     return (
       <div className="ne-deliverable-corrupted" role="alert" data-testid="deliverable-corrupted">
-        本地成果数据已损坏
+        <p className="ne-deliverable-corrupted__text">本地成果数据已损坏</p>
+        {editable ? (
+          <div className="ne-deliverable-actions">
+            {canResetCorrupted ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                data-testid="deliverable-reset-button"
+                onClick={handleResetToBlank}
+              >
+                {DELIVERABLE_RESET_BLANK_LABEL}
+              </Button>
+            ) : null}
+            {canDeleteCorrupted ? (
+              <Button
+                htmlType="button"
+                autoInsertSpace={false}
+                danger
+                data-testid="deliverable-delete-button"
+                ref={deleteDeliverableTriggerRef}
+                onClick={() => {
+                  setActionError(null)
+                  setDeleteDeliverableOpen(true)
+                }}
+              >
+                删除成果
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {canDeleteCorrupted ? (
+          <DeleteDeliverableModal
+            open={deleteDeliverableOpen}
+            deliverableId={deliverableId}
+            title={detailState.title}
+            expectedRevision={detailState.revision}
+            onCancel={() => setDeleteDeliverableOpen(false)}
+            onDeleted={handleDeliverableDeleted}
+            onConflict={refreshAfterAction}
+            onAfterClose={handleDeleteDeliverableAfterClose}
+          />
+        ) : null}
       </div>
     )
   }
@@ -588,6 +744,16 @@ export function DeliverableView({
           ) : null}
         </div>
       </div>
+
+      {draftCorruptedNotice ? (
+        <p
+          className="ne-deliverable-draft-corrupted"
+          role="status"
+          data-testid="deliverable-draft-corrupted"
+        >
+          {DELIVERABLE_DRAFT_CORRUPTED_MESSAGE}
+        </p>
+      ) : null}
 
       <div className="ne-deliverable-actions">
         {latestVersion !== null ? (
@@ -740,6 +906,44 @@ export function DeliverableView({
         </div>
       ) : mode === 'edit' && editable ? (
         <div className="ne-deliverable-editor">
+          {draftSaveFailed ? (
+            <p
+              className="ne-deliverable-storage-warning"
+              role="alert"
+              data-testid="deliverable-draft-save-warning"
+            >
+              {DELIVERABLE_DRAFT_SAVE_WARNING}
+            </p>
+          ) : null}
+          <div className="ne-deliverable-recovery" data-testid="deliverable-recovery-actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="deliverable-export-editing"
+              onClick={handleExportEditing}
+            >
+              {DELIVERABLE_EXPORT_EDITING_LABEL}
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="deliverable-clear-demo-cache"
+              onClick={handleClearDemoCache}
+            >
+              {DELIVERABLE_CLEAR_CACHE_LABEL}
+            </Button>
+          </div>
+          {recoveryStatus !== null ? (
+            <p
+              className="ne-deliverable-saved"
+              role="status"
+              data-testid="deliverable-recovery-status"
+            >
+              {recoveryStatus}
+            </p>
+          ) : null}
           {working.kind === 'markdown' ? (
             <>
               <label className="ne-deliverable-editor__label" htmlFor={editorId}>
@@ -823,18 +1027,22 @@ export function DeliverableView({
         ) : (
           <ul className="ne-deliverable-versions__list" aria-label="版本列表">
             {orderedVersions.map((version) => {
+              const isCorrupted = version.corrupted === true
               const isLatest = version.id === detailState.latestVersionId
               const isPreviewing = snapshotVersion?.id === version.id
               return (
                 <li
                   key={version.id}
                   className={
-                    isPreviewing
-                      ? 'ne-deliverable-version-item ne-deliverable-version-item--active'
-                      : 'ne-deliverable-version-item'
+                    isCorrupted
+                      ? 'ne-deliverable-version-item ne-deliverable-version-item--corrupted'
+                      : isPreviewing
+                        ? 'ne-deliverable-version-item ne-deliverable-version-item--active'
+                        : 'ne-deliverable-version-item'
                   }
                   data-testid={`deliverable-version-row-${version.versionNumber}`}
                   data-version-id={version.id}
+                  data-corrupted={isCorrupted ? 'true' : undefined}
                 >
                   <button
                     type="button"
@@ -845,7 +1053,9 @@ export function DeliverableView({
                     }
                     data-testid={`deliverable-version-select-${version.versionNumber}`}
                     aria-current={isPreviewing ? 'true' : undefined}
+                    disabled={isCorrupted}
                     onClick={() => {
+                      if (isCorrupted) return
                       setActionError(null)
                       setPreviewVersionId(isLatest ? null : version.id)
                     }}
@@ -856,6 +1066,14 @@ export function DeliverableView({
                     {isLatest ? (
                       <span className="ne-tag" data-testid="deliverable-latest-badge">
                         最新
+                      </span>
+                    ) : null}
+                    {isCorrupted ? (
+                      <span
+                        className="ne-tag ne-tag--warning"
+                        data-testid="deliverable-version-corrupted-badge"
+                      >
+                        已损坏
                       </span>
                     ) : null}
                     <span className="ne-deliverable-version__note">
@@ -874,39 +1092,68 @@ export function DeliverableView({
                       autoInsertSpace={false}
                       aria-label={`下载 v${version.versionNumber}`}
                       data-testid={`deliverable-version-download-${version.versionNumber}`}
+                      disabled={isCorrupted}
                       onClick={() => handleDownload(version)}
                     >
                       下载
                     </Button>
                     {editable && !isLatest ? (
-                      <>
-                        <Button
-                          htmlType="button"
-                          autoInsertSpace={false}
-                          aria-label={`恢复 v${version.versionNumber}`}
-                          data-testid={`deliverable-version-restore-${version.versionNumber}`}
-                          disabled={limitReached || restoring}
-                          aria-describedby={limitReached ? limitReasonId : undefined}
-                          loading={restoringVersionId === version.id}
-                          onClick={() => void handleRestore(version)}
-                        >
-                          恢复
-                        </Button>
-                        <Button
-                          htmlType="button"
-                          autoInsertSpace={false}
-                          danger
-                          aria-label={`删除 v${version.versionNumber}`}
-                          data-testid={`deliverable-version-delete-${version.versionNumber}`}
-                          onClick={(event) => {
-                            deleteVersionTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
-                            setActionError(null)
-                            setDeleteVersionTarget(version)
-                          }}
-                        >
-                          删除
-                        </Button>
-                      </>
+                      isCorrupted ? (
+                        <>
+                          <Button
+                            htmlType="button"
+                            autoInsertSpace={false}
+                            aria-label={`恢复 v${version.versionNumber}`}
+                            data-testid={`deliverable-version-restore-${version.versionNumber}`}
+                            disabled
+                          >
+                            恢复
+                          </Button>
+                          <Button
+                            htmlType="button"
+                            autoInsertSpace={false}
+                            danger
+                            aria-label={`删除 v${version.versionNumber}`}
+                            data-testid={`deliverable-version-delete-${version.versionNumber}`}
+                            onClick={(event) => {
+                              deleteVersionTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
+                              setActionError(null)
+                              setDeleteVersionTarget(version)
+                            }}
+                          >
+                            删除
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            htmlType="button"
+                            autoInsertSpace={false}
+                            aria-label={`恢复 v${version.versionNumber}`}
+                            data-testid={`deliverable-version-restore-${version.versionNumber}`}
+                            disabled={limitReached || restoring}
+                            aria-describedby={limitReached ? limitReasonId : undefined}
+                            loading={restoringVersionId === version.id}
+                            onClick={() => void handleRestore(version)}
+                          >
+                            恢复
+                          </Button>
+                          <Button
+                            htmlType="button"
+                            autoInsertSpace={false}
+                            danger
+                            aria-label={`删除 v${version.versionNumber}`}
+                            data-testid={`deliverable-version-delete-${version.versionNumber}`}
+                            onClick={(event) => {
+                              deleteVersionTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
+                              setActionError(null)
+                              setDeleteVersionTarget(version)
+                            }}
+                          >
+                            删除
+                          </Button>
+                        </>
+                      )
                     ) : null}
                   </div>
                 </li>

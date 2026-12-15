@@ -1124,6 +1124,11 @@ export const DeliverableVersionSchema = z
     content: DeliverableContentSchema,
     savedBy: DeliverableVersionSavedBySchema,
     createdAt: isoTimestamp,
+    /**
+     * 单条历史版本损坏标记（#214）：读模型只在损坏条目上置 true，
+     * 健康版本不携带该字段；损坏条目的 content 仅放空白占位，不携带损坏正文。
+     */
+    corrupted: z.boolean().optional(),
   })
   .strict()
 export type DeliverableVersion = z.infer<typeof DeliverableVersionSchema>
