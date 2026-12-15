@@ -23,6 +23,11 @@ import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js
 import { DEMO_ACTOR_KEY, workspaceStorageKey } from '../src/workbench/storage.js'
 import { readWorkspaceData, writeWorkspaceData } from '../src/workbench/workspace-store.js'
 import {
+  readRecordsStore,
+  writeRecordsStore,
+  type WorkbenchRecordsData,
+} from '../src/workbench/records-store.js'
+import {
   WORKBENCH_ACTOR_IDS,
   WORKBENCH_DELIVERABLE_IDS,
   WORKBENCH_VERSION_IDS,
@@ -721,5 +726,146 @@ describe('DELETE /api/workbench/deliverables/:deliverableId', () => {
     expect(
       (await request(handler2Fetch, `/api/workbench/deliverables/${created.id}`)).res.status,
     ).toBe(200)
+  })
+})
+
+describe('多标签权限优先与冲突另存（#215）', () => {
+  function mutateRecords(
+    local: MemoryStorage,
+    updater: (data: WorkbenchRecordsData) => WorkbenchRecordsData,
+  ): void {
+    const read = readRecordsStore({ storage: local, now })
+    writeRecordsStore(updater(read.data), { storage: local, now })
+  }
+
+  it('线索已结案优先于版本冲突：保存/恢复/删除写前重读拒绝 403 并提示权限优先文案，不新增版本', async () => {
+    const local = new MemoryStorage()
+    const installed = await installVersions(local, THREE_SPECS)
+    const { fetch: handler2Fetch } = makeFetch(HANDLER2, local)
+    mutateRecords(local, (data) => ({
+      ...data,
+      clues: data.clues.map((clue) =>
+        clue.workspaceId === C_WS
+          ? {
+              ...clue,
+              status: 'closed',
+              closeReason: { kind: 'invalid', note: null },
+              closeDisposition: { kind: 'archived', detail: null },
+              closedAt: now,
+              closedBy: WORKBENCH_ACTOR_IDS.supervisor,
+              revision: clue.revision + 1,
+              updatedAt: now,
+            }
+          : clue,
+      ),
+    }))
+
+    const staleSave = await request(handler2Fetch, `/api/workbench/deliverables/${C_DEL}/versions`, {
+      method: 'POST',
+      body: {
+        baseVersionId: WORKBENCH_VERSION_IDS.c.materialV1,
+        content: { kind: 'markdown', markdown: '结案后冲突另存' },
+        note: '基于 v1 编辑，冲突另存',
+        expectedRevision: installed.deliverableRevision,
+      },
+    })
+    expect(staleSave.res.status).toBe(403)
+    expect(WorkbenchErrorSchema.parse(staleSave.body)).toMatchObject({
+      code: WORKBENCH_ERROR_CODES.FORBIDDEN,
+      message: '你已不是当前承办人或记录已只读',
+    })
+
+    const staleRestore = await request(
+      handler2Fetch,
+      `/api/workbench/deliverables/${C_DEL}/versions/${versionIdOf(1)}/restore`,
+      { method: 'POST', body: { expectedRevision: installed.deliverableRevision } },
+    )
+    expect(staleRestore.res.status).toBe(403)
+    expect(WorkbenchErrorSchema.parse(staleRestore.body).message).toBe(
+      '你已不是当前承办人或记录已只读',
+    )
+
+    const staleDelete = await request(
+      handler2Fetch,
+      `/api/workbench/deliverables/${C_DEL}/versions/${versionIdOf(2)}`,
+      { method: 'DELETE', body: { expectedRevision: installed.deliverableRevision } },
+    )
+    expect(staleDelete.res.status).toBe(403)
+    expect(WorkbenchErrorSchema.parse(staleDelete.body).message).toBe(
+      '你已不是当前承办人或记录已只读',
+    )
+
+    const versions = DeliverableVersionListSchema.parse(
+      (await request(handler2Fetch, `/api/workbench/deliverables/${C_DEL}/versions`)).body,
+    )
+    expect(versions).toHaveLength(3)
+  })
+
+  it('被转派走后优先 404 而非版本冲突；未失权时冲突另存按最新基准追加并带冲突附注', async () => {
+    const local = new MemoryStorage()
+    const installed = await installVersions(local, THREE_SPECS)
+    const { fetch: handler2Fetch } = makeFetch(HANDLER2, local)
+
+    // 以最新版本 v3 为基准冲突另存：追加 v4，不影响历史版本
+    const saved = await request(handler2Fetch, `/api/workbench/deliverables/${C_DEL}/versions`, {
+      method: 'POST',
+      body: {
+        baseVersionId: installed.latest.id,
+        content: { kind: 'markdown', markdown: '# 冲突另存 v4' },
+        note: '基于 v1 编辑，冲突另存',
+        expectedRevision: installed.deliverableRevision,
+      },
+    })
+    expect(saved.res.status).toBe(201)
+    const v4 = DeliverableVersionSchema.parse(saved.body)
+    expect(v4).toMatchObject({
+      versionNumber: 4,
+      note: '基于 v1 编辑，冲突另存',
+      content: { kind: 'markdown', markdown: '# 冲突另存 v4' },
+    })
+
+    // 他页把线索转派走：原承办人写前重读 404，而不是基于旧基准的 409 VERSION_CONFLICT
+    mutateRecords(local, (data) => ({
+      ...data,
+      clues: data.clues.map((clue) =>
+        clue.workspaceId === C_WS
+          ? {
+              ...clue,
+              assigneeId: HANDLER1,
+              revision: clue.revision + 1,
+              updatedAt: now,
+            }
+          : clue,
+      ),
+    }))
+    const staleSave = await request(handler2Fetch, `/api/workbench/deliverables/${C_DEL}/versions`, {
+      method: 'POST',
+      body: {
+        baseVersionId: installed.latest.id,
+        content: { kind: 'markdown', markdown: '被转派后的冲突另存' },
+        expectedRevision: installed.deliverableRevision,
+      },
+    })
+    expect(staleSave.res.status).toBe(404)
+    expect(WorkbenchErrorSchema.parse(staleSave.body).code).toBe(
+      WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN,
+    )
+
+    const staleRestore = await request(
+      handler2Fetch,
+      `/api/workbench/deliverables/${C_DEL}/versions/${versionIdOf(1)}/restore`,
+      { method: 'POST', body: { expectedRevision: installed.deliverableRevision + 1 } },
+    )
+    expect(staleRestore.res.status).toBe(404)
+
+    const staleDelete = await request(
+      handler2Fetch,
+      `/api/workbench/deliverables/${C_DEL}/versions/${versionIdOf(2)}`,
+      { method: 'DELETE', body: { expectedRevision: installed.deliverableRevision + 1 } },
+    )
+    expect(staleDelete.res.status).toBe(404)
+
+    const stored = readWorkspaceData(C_WS, { storage: local, now }).data!
+    expect(stored.versions.map((item) => item.versionNumber)).toEqual([1, 2, 3, 4])
   })
 })

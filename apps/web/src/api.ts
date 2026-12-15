@@ -119,6 +119,17 @@ import { validated } from './lib/validate.js'
 import { accessToken } from './session/memory.js'
 import { refreshAccess } from './session/browser-refresh.js'
 
+// 工作台缓存按变更键精准失效（#215）：records 键、单个工作区键与单个成果键分别提供标签。
+const workbenchRecordsTag = { type: 'WorkbenchRecords' as const, id: 'records' as const }
+const workbenchWorkspaceTag = (workspaceId: string) => ({
+  type: 'WorkbenchRecords' as const,
+  id: `workspace:${workspaceId}`,
+})
+const workbenchDeliverableTag = (deliverableId: string) => ({
+  type: 'WorkbenchRecords' as const,
+  id: `deliverable:${deliverableId}`,
+})
+
 // 运行时同源基准：浏览器走当前源（经 vite preview proxy → http://api:3000）；
 // jsdom / Node 26 下 fetchBaseQuery 传相对路径会因 new Request('/...') 报错，
 // 故解析为 window.location.origin；容器内真实端到端测试可通过覆盖函数指向 http://web:4173。
@@ -310,7 +321,7 @@ export const neApi = createApi({
     getWorkbenchRecords: b.query<WorkbenchRecordSummaryPage, WorkbenchRecordsQueryParams | void>({
       query: (params) => ({ url: WORKBENCH_API_ROUTES.records, params: params ?? undefined }),
       transformResponse: validated(WorkbenchRecordSummaryPageSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: () => [workbenchRecordsTag],
     }),
 
     // 工作台（#202）：线索详情、承办人目录、模拟接收、分派、退回未分派。
@@ -318,13 +329,13 @@ export const neApi = createApi({
     getWorkbenchAssignableUsers: b.query<AssignableUsers, void>({
       query: () => WORKBENCH_API_ROUTES.assignableUsers,
       transformResponse: validated(AssignableUsersSchema),
-      providesTags: ['WorkbenchActor'],
+      providesTags: ['WorkbenchActor', workbenchRecordsTag],
     }),
 
     getWorkbenchClue: b.query<ClueDetail, string>({
       query: (clueId) => workbenchClueApiPath(clueId),
       transformResponse: validated(ClueDetailSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: () => [workbenchRecordsTag],
     }),
 
     createWorkbenchClue: b.mutation<ClueRecord, CreateClueRequest>({
@@ -397,7 +408,7 @@ export const neApi = createApi({
           ? workbenchClueSupervisionsApiPath(targetId)
           : workbenchCaseSupervisionsApiPath(targetId),
       transformResponse: validated(SupervisionListSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: () => [workbenchRecordsTag],
     }),
 
     appendWorkbenchSupervision: b.mutation<
@@ -430,13 +441,16 @@ export const neApi = createApi({
     getWorkbenchCase: b.query<CaseDetail, string>({
       query: (caseId) => workbenchCaseApiPath(caseId),
       transformResponse: validated(CaseDetailSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: () => [workbenchRecordsTag],
     }),
 
     getWorkbenchWorkspace: b.query<WorkspaceDetail, string>({
       query: (workspaceId) => workbenchWorkspaceApiPath(workspaceId),
       transformResponse: validated(WorkspaceDetailSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (_result, _error, workspaceId) => [
+        workbenchRecordsTag,
+        workbenchWorkspaceTag(workspaceId),
+      ],
     }),
 
     // 工作台（#204）：独立对话消息收发/分页/停止/重试。流式切片经订阅事件同步缓存。
@@ -452,7 +466,7 @@ export const neApi = createApi({
         },
       }),
       transformResponse: validated(ConversationMessagePageSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (_result, _error, { workspaceId }) => [workbenchWorkspaceTag(workspaceId)],
     }),
 
     sendWorkbenchMessage: b.mutation<
@@ -487,7 +501,7 @@ export const neApi = createApi({
     getWorkbenchWorkspaceDeliverables: b.query<DeliverableSummary[], string>({
       query: (workspaceId) => workbenchWorkspaceDeliverablesApiPath(workspaceId),
       transformResponse: validated(DeliverableSummaryListSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (_result, _error, workspaceId) => [workbenchWorkspaceTag(workspaceId)],
     }),
 
     createWorkbenchDeliverable: b.mutation<
@@ -506,7 +520,10 @@ export const neApi = createApi({
     getWorkbenchDeliverable: b.query<DeliverableDetail, string>({
       query: (deliverableId) => workbenchDeliverableApiPath(deliverableId),
       transformResponse: validated(DeliverableDetailSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (result, _error, deliverableId) =>
+        result !== undefined
+          ? [workbenchDeliverableTag(deliverableId), workbenchWorkspaceTag(result.workspaceId)]
+          : [workbenchDeliverableTag(deliverableId)],
     }),
 
     renameWorkbenchDeliverable: b.mutation<
@@ -525,7 +542,12 @@ export const neApi = createApi({
     getWorkbenchDeliverableVersions: b.query<DeliverableVersion[], string>({
       query: (deliverableId) => workbenchDeliverableVersionsApiPath(deliverableId),
       transformResponse: validated(DeliverableVersionListSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (result, _error, deliverableId) => {
+        const workspaceId = result?.[0]?.workspaceId
+        return workspaceId !== undefined
+          ? [workbenchDeliverableTag(deliverableId), workbenchWorkspaceTag(workspaceId)]
+          : [workbenchDeliverableTag(deliverableId)]
+      },
     }),
 
     saveWorkbenchDeliverableVersion: b.mutation<
@@ -549,7 +571,10 @@ export const neApi = createApi({
       query: ({ deliverableId, versionId }) =>
         workbenchDeliverableVersionApiPath(deliverableId, versionId),
       transformResponse: validated(DeliverableVersionSchema),
-      providesTags: ['WorkbenchRecords'],
+      providesTags: (result, _error, { deliverableId }) =>
+        result !== undefined
+          ? [workbenchDeliverableTag(deliverableId), workbenchWorkspaceTag(result.workspaceId)]
+          : [workbenchDeliverableTag(deliverableId)],
     }),
 
     restoreWorkbenchDeliverableVersion: b.mutation<

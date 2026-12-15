@@ -42,7 +42,6 @@ import { readRecordsStore, type WorkbenchRecordsData } from '../records-store.js
 import { readWorkspaceData, writeWorkspaceData, type WorkspaceData } from '../workspace-store.js'
 import {
   decodeSegment,
-  forbiddenResponse,
   generateUuid,
   invalidJsonResponse,
   jsonResponse,
@@ -55,6 +54,12 @@ import {
 } from './http.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PERMISSION_PRIORITY_MESSAGE = '你已不是当前承办人或记录已只读'
+
+/** 成果写入口被拒：被转派走/只读/已结案统一给出权限优先提示（#215）。 */
+function writeForbiddenResponse(): Response {
+  return workbenchError(403, WORKBENCH_ERROR_CODES.FORBIDDEN, PERMISSION_PRIORITY_MESSAGE)
+}
 
 function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
   return readRecordsStore({ storage: ctx.storage, now: ctx.now }).data
@@ -230,7 +235,7 @@ async function createDeliverableResponse(
     ctx.now,
   )
   if (!initialAccess) return notFoundResponse()
-  if (!initialAccess.editable) return forbiddenResponse()
+  if (!initialAccess.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -242,7 +247,7 @@ async function createDeliverableResponse(
   const records = readRecords(ctx)
   const access = resolveWorkspaceAccess(records, ctx.actor, workspaceId, ctx.storage, ctx.now)
   if (!access) return notFoundResponse()
-  if (!access.editable) return forbiddenResponse()
+  if (!access.editable) return writeForbiddenResponse()
 
   const now = ctx.now
   const deliverable = DeliverableSchema.parse({
@@ -289,7 +294,7 @@ async function renameDeliverableResponse(
     ctx.now,
   )
   if (!initialFound) return notFoundResponse()
-  if (!initialFound.editable) return forbiddenResponse()
+  if (!initialFound.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -301,7 +306,7 @@ async function renameDeliverableResponse(
   const records = readRecords(ctx)
   const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
   if (!found) return notFoundResponse()
-  if (!found.editable) return forbiddenResponse()
+  if (!found.editable) return writeForbiddenResponse()
   const { deliverable } = found
   if (deliverable.revision !== body.expectedRevision) {
     return workbenchError(
@@ -352,7 +357,7 @@ async function saveVersionResponse(
     ctx.now,
   )
   if (!initialFound) return notFoundResponse()
-  if (!initialFound.editable) return forbiddenResponse()
+  if (!initialFound.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -364,7 +369,7 @@ async function saveVersionResponse(
   const records = readRecords(ctx)
   const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
   if (!found) return notFoundResponse()
-  if (!found.editable) return forbiddenResponse()
+  if (!found.editable) return writeForbiddenResponse()
   const { deliverable, data, workspaceId } = found
 
   if (body.baseVersionId !== deliverable.latestVersionId) {
@@ -514,7 +519,7 @@ async function deleteVersionResponse(
     ctx.now,
   )
   if (!initialFound) return notFoundResponse()
-  if (!initialFound.editable) return forbiddenResponse()
+  if (!initialFound.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -526,7 +531,7 @@ async function deleteVersionResponse(
   const records = readRecords(ctx)
   const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
   if (!found) return notFoundResponse()
-  if (!found.editable) return forbiddenResponse()
+  if (!found.editable) return writeForbiddenResponse()
   const { deliverable, data, workspaceId } = found
   const target = findVersionOf(found, versionId)
   if (!target) return versionNotFoundResponse()
@@ -592,7 +597,7 @@ async function restoreVersionResponse(
     ctx.now,
   )
   if (!initialFound) return notFoundResponse()
-  if (!initialFound.editable) return forbiddenResponse()
+  if (!initialFound.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -604,7 +609,7 @@ async function restoreVersionResponse(
   const records = readRecords(ctx)
   const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
   if (!found) return notFoundResponse()
-  if (!found.editable) return forbiddenResponse()
+  if (!found.editable) return writeForbiddenResponse()
   const { deliverable, data, workspaceId } = found
   const target = findVersionOf(found, versionId)
   if (!target) return versionNotFoundResponse()
@@ -692,7 +697,7 @@ async function deleteDeliverableResponse(
     ctx.now,
   )
   if (!initialFound) return notFoundResponse()
-  if (!initialFound.editable) return forbiddenResponse()
+  if (!initialFound.editable) return writeForbiddenResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
   if (!raw.ok) return invalidJsonResponse()
@@ -704,7 +709,7 @@ async function deleteDeliverableResponse(
   const records = readRecords(ctx)
   const found = findDeliverableContext(records, ctx.actor, deliverableId, ctx.storage, ctx.now)
   if (!found) return notFoundResponse()
-  if (!found.editable) return forbiddenResponse()
+  if (!found.editable) return writeForbiddenResponse()
   const { deliverable, data, workspaceId } = found
   const retainedCount = deliverableVersionsOf(deliverable.id, data.versions).length
   if (

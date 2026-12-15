@@ -3,6 +3,7 @@ import { Button } from 'antd'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveDemoActor } from '../workbench/actor.js'
 import { resolveWorkbenchBackPath } from '../workbench/list-context.js'
+import { useWorkbenchStorageSync } from '../workbench/workbench-storage-sync.js'
 import { WorkbenchClueDetail } from '../workbench/WorkbenchClueDetail.js'
 import { WorkbenchList } from '../workbench/WorkbenchList.js'
 import { WorkbenchWorkspace } from '../workbench/WorkbenchWorkspace.js'
@@ -66,6 +67,7 @@ function WorkbenchListRoute() {
 }
 
 export function WorkbenchRouteView({ pathname }: { pathname: string }) {
+  useWorkbenchStorageSync()
   const route = matchWorkbenchRoute(pathname)
   const isList = route?.kind === 'list'
   const isClue = route?.kind === 'clue'

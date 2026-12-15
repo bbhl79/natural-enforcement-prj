@@ -17,6 +17,7 @@ import {
   DELIVERABLE_VERSION_LIMIT,
   DELIVERABLE_VERSION_LIMIT_MESSAGE,
   DELIVERABLE_VERSION_NOTE_MAX,
+  WORKBENCH_ERROR_CODES,
   validateDeliverableContent,
   type Deliverable,
   type DeliverableContent,
@@ -32,8 +33,17 @@ import {
   useSaveWorkbenchDeliverableVersionMutation,
 } from '../../api.js'
 import { formatLocalTime } from '../../lib/format.js'
-import { failureOfError, failureText } from '../../session/failure.js'
+import { useAppDispatch } from '../../store.js'
+import { failureOfError, failureText, type Failure } from '../../session/failure.js'
 import { downloadDeliverableVersion } from '../deliverable-download.js'
+import {
+  PERMISSION_PRIORITY_MESSAGE,
+  buildConflictSaveNote,
+  formatExternalVersionUpdateNotice,
+} from '../deliverable-conflict.js'
+import { subscribeWorkbenchStorageChanges } from '../multi-tab-sync.js'
+import { invalidateDeliverableAccessCaches } from '../workbench-storage-sync.js'
+import { readWorkspaceData } from '../workspace-store.js'
 import {
   deleteDeliverableDraft,
   readDeliverableDraft,
@@ -44,6 +54,7 @@ import {
   DeleteDeliverableModal,
   DeleteDeliverableVersionModal,
   RenameDeliverableModal,
+  VersionConflictModal,
 } from './DeliverableDialogs.js'
 import { MarkdownPreview } from './MarkdownPreview.js'
 import {
@@ -64,6 +75,8 @@ export interface DeliverableViewProps {
   readonly onDraftPresenceChange: (deliverableId: string, hasDraft: boolean) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
   readonly onDeliverableDeleted?: (deliverableId: string) => void
+  /** 权限优先拒绝写入时通知工作区呈现提示并切换无权/只读视图（#215）。 */
+  readonly onPermissionRejected?: (message: string) => void
 }
 
 function summaryFromDetail(detail: DeliverableDetail): DeliverableSummary {
@@ -82,6 +95,18 @@ function summaryFromDetail(detail: DeliverableDetail): DeliverableSummary {
   }
 }
 
+function isVersionTargetMissingFailure(failure: Failure): boolean {
+  return failure.status === 404 && (failure.message?.includes('目标版本') ?? false)
+}
+
+/** 权限优先判定：403 只读，或 404 无权/不存在（排除单版本目标缺失）。 */
+function isPermissionPriorityFailure(failure: Failure): boolean {
+  if (failure.status === 403) return true
+  if (failure.status !== 404) return false
+  if (failure.code !== WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN) return false
+  return !isVersionTargetMissingFailure(failure)
+}
+
 export function DeliverableView({
   workspaceId,
   userId,
@@ -93,7 +118,9 @@ export function DeliverableView({
   onDraftPresenceChange,
   onSummaryUpdated,
   onDeliverableDeleted,
+  onPermissionRejected,
 }: DeliverableViewProps) {
+  const dispatch = useAppDispatch()
   const editorId = useId()
   const noteId = useId()
   const saveReasonId = useId()
@@ -120,6 +147,27 @@ export function DeliverableView({
   const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null)
   const [deleteVersionTarget, setDeleteVersionTarget] = useState<DeliverableVersion | null>(null)
   const [deleteDeliverableOpen, setDeleteDeliverableOpen] = useState(false)
+  const [versionConflict, setVersionConflict] = useState<{
+    readonly baseVersionId: string | null
+    readonly baseVersionNumber: number
+    readonly latestVersionId: string | null
+    readonly latestVersionNumber: number
+  } | null>(null)
+  const [conflictError, setConflictError] = useState<string | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
+  const [externalUpdateNotice, setExternalUpdateNotice] = useState<{
+    readonly latestVersionNumber: number
+    readonly baseVersionNumber: number
+  } | null>(null)
+  const [dismissedExternalUpdateVersion, setDismissedExternalUpdateVersion] = useState<number | null>(
+    null,
+  )
+  const [viewingLatestDraft, setViewingLatestDraft] = useState(false)
+  const [externalDraftNotice, setExternalDraftNotice] = useState<{
+    readonly content: DeliverableContent
+    readonly baseVersionId: string | null
+    readonly baseVersionNumber: number
+  } | null>(null)
   const initializedRef = useRef(false)
   const draftActiveRef = useRef(false)
   const lastLatestVersionIdRef = useRef<string | null | undefined>(undefined)
@@ -130,6 +178,20 @@ export function DeliverableView({
   const renameTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteVersionTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteDeliverableTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const onDraftPresenceChangeRef = useRef(onDraftPresenceChange)
+  onDraftPresenceChangeRef.current = onDraftPresenceChange
+  const detailStateRef = useRef<DeliverableDetail | null>(detailState)
+  detailStateRef.current = detailState
+  const editableRef = useRef(editable)
+  editableRef.current = editable
+  const workingRef = useRef<DeliverableContent | null>(working)
+  workingRef.current = working
+  const modeRef = useRef<'preview' | 'edit'>(mode)
+  modeRef.current = mode
+  const editBaseVersionIdRef = useRef<string | null>(editBaseVersionId)
+  editBaseVersionIdRef.current = editBaseVersionId
+  const editBaseVersionNumberRef = useRef(editBaseVersionNumber)
+  editBaseVersionNumberRef.current = editBaseVersionNumber
 
   const queryDetail =
     detailQuery.data !== undefined && detailQuery.data.id === deliverableId
@@ -218,6 +280,107 @@ export function DeliverableView({
     setEditBaseVersionNumber(detailState.latestVersionNumber)
   }, [detailState, editable])
 
+  // 只读/失权切换（#215）：关闭编辑相关临时态、不加载遗留草稿，也不删除本地草稿。
+  useEffect(() => {
+    if (editable || detailState === null) return
+    setMode('preview')
+    setVersionConflict(null)
+    setConflictError(null)
+    setConflictBusy(false)
+    setExternalUpdateNotice(null)
+    setDismissedExternalUpdateVersion(null)
+    setViewingLatestDraft(false)
+    setExternalDraftNotice(null)
+    setDeleteVersionTarget(null)
+    setDeleteDeliverableOpen(false)
+    setRenameOpen(false)
+    draftActiveRef.current = false
+    lastLatestVersionIdRef.current = detailState.latestVersionId
+    setEditBaseVersionId(detailState.latestVersionId)
+    setEditBaseVersionNumber(detailState.latestVersionNumber)
+    setWorking(savedDeliverableContent(detailState))
+    onDraftPresenceChangeRef.current(deliverableId, false)
+  }, [editable, detailState, deliverableId])
+
+  // 多标签同步（#215）：监听工作区/个人草稿键变化，提示其他标签新版本或刷新/提示他页草稿。
+  useEffect(() => {
+    return subscribeWorkbenchStorageChanges((change) => {
+      const currentDetail = detailStateRef.current
+      const descriptor = change.descriptor
+      if (descriptor.kind === 'workspace' && descriptor.workspaceId === workspaceId) {
+        if (!editableRef.current || currentDetail === null) return
+        let read
+        try {
+          read = readWorkspaceData(workspaceId)
+        } catch {
+          return
+        }
+        if (read.status !== 'ok' || read.data === null) return
+        const next = read.data.deliverables.find((item) => item.id === deliverableId)
+        if (!next || next.latestVersionId === currentDetail.latestVersionId) return
+        if (
+          next.latestVersionNumber > editBaseVersionNumberRef.current &&
+          (modeRef.current === 'edit' || draftActiveRef.current)
+        ) {
+          setExternalUpdateNotice({
+            latestVersionNumber: next.latestVersionNumber,
+            baseVersionNumber: editBaseVersionNumberRef.current,
+          })
+        }
+        return
+      }
+      if (descriptor.kind === 'user-drafts' && descriptor.userId === userId) {
+        if (!editableRef.current || currentDetail === null) return
+        let stored: DeliverableDraft | null
+        try {
+          stored = readDeliverableDraft(userId, workspaceId, deliverableId)
+        } catch {
+          stored = null
+        }
+        const workingNow = workingRef.current
+        if (stored !== null && stored.content.kind === currentDetail.kind) {
+          if (workingNow !== null && deliverableContentEquals(workingNow, stored.content)) {
+            const saved = savedDeliverableContent(currentDetail)
+            if (!deliverableContentEquals(stored.content, saved) && !draftActiveRef.current) {
+              draftActiveRef.current = true
+              onDraftPresenceChangeRef.current(deliverableId, true)
+            }
+            return
+          }
+          if (draftActiveRef.current) {
+            setExternalDraftNotice({
+              content: stored.content,
+              baseVersionId: stored.baseVersionId,
+              baseVersionNumber: stored.baseVersionNumber,
+            })
+            return
+          }
+          setWorking(stored.content)
+          setEditBaseVersionId(stored.baseVersionId)
+          setEditBaseVersionNumber(stored.baseVersionNumber)
+          draftActiveRef.current = true
+          setSavedStatus(null)
+          onDraftPresenceChangeRef.current(deliverableId, true)
+          return
+        }
+        if (stored === null) {
+          const saved = savedDeliverableContent(currentDetail)
+          if (draftActiveRef.current) {
+            if (workingNow !== null && deliverableContentEquals(workingNow, saved)) {
+              draftActiveRef.current = false
+              onDraftPresenceChangeRef.current(deliverableId, false)
+            }
+            return
+          }
+          if (workingNow !== null && !deliverableContentEquals(workingNow, saved)) {
+            setWorking(saved)
+          }
+          onDraftPresenceChangeRef.current(deliverableId, false)
+        }
+      }
+    })
+  }, [workspaceId, deliverableId, userId])
+
   // Bot 联动追加版本后刷新详情与版本列表（查询结果由 queryDetail 效应合并）。
   useEffect(() => {
     if (botLinkageVersionId === null) return
@@ -243,6 +406,13 @@ export function DeliverableView({
     setRestoringVersionId(null)
     setDeleteVersionTarget(null)
     setDeleteDeliverableOpen(false)
+    setVersionConflict(null)
+    setConflictError(null)
+    setConflictBusy(false)
+    setExternalUpdateNotice(null)
+    setDismissedExternalUpdateVersion(null)
+    setViewingLatestDraft(false)
+    setExternalDraftNotice(null)
   }, [deliverableId])
 
   const previewVersion =
@@ -284,6 +454,16 @@ export function DeliverableView({
     detailState !== null &&
     (detailState.versionCount >= DELIVERABLE_VERSION_LIMIT ||
       versions.length >= DELIVERABLE_VERSION_LIMIT)
+  const conflictLatestVersionNumber =
+    versionConflict === null
+      ? 0
+      : Math.max(versionConflict.latestVersionNumber, detailState?.latestVersionNumber ?? 0)
+  const showExternalUpdateNotice =
+    editable &&
+    !viewingLatestDraft &&
+    externalUpdateNotice !== null &&
+    dismissedExternalUpdateVersion !== externalUpdateNotice.latestVersionNumber &&
+    (mode === 'edit' || hasUnsavedDiff || draftActiveRef.current)
 
   let saveDisabledReason: string | null = null
   if (detailState === null || working === null) {
@@ -323,9 +503,70 @@ export function DeliverableView({
     void versionsQuery.refetch()
   }
 
+  const clearMultiTabState = (): void => {
+    setVersionConflict(null)
+    setConflictError(null)
+    setConflictBusy(false)
+    setExternalUpdateNotice(null)
+    setDismissedExternalUpdateVersion(null)
+    setViewingLatestDraft(false)
+    setExternalDraftNotice(null)
+  }
+
+  const handlePermissionPriority = (failure: Failure, context: 'save' | 'action'): void => {
+    void failure
+    const message = PERMISSION_PRIORITY_MESSAGE
+    clearMultiTabState()
+    setDeleteVersionTarget(null)
+    setDeleteDeliverableOpen(false)
+    setRenameOpen(false)
+    if (context === 'save') setSaveError(message)
+    else setActionError(message)
+    onPermissionRejected?.(message)
+    invalidateDeliverableAccessCaches(dispatch, workspaceId)
+    void detailQuery.refetch()
+    void versionsQuery.refetch()
+  }
+
+  const completeVersionSave = (
+    version: DeliverableVersion,
+    baseDetail: DeliverableDetail,
+    statusText: string,
+  ): void => {
+    try {
+      deleteDeliverableDraft(userId, workspaceId, deliverableId)
+    } catch {
+      // 保存已成功；草稿清理失败不阻断已保存版本展示
+    }
+    onDraftPresenceChange(deliverableId, false)
+    draftActiveRef.current = false
+    const nextDetail: DeliverableDetail = {
+      ...baseDetail,
+      latestVersionId: version.id,
+      latestVersionNumber: version.versionNumber,
+      latestVersion: version,
+      versionCount: baseDetail.versionCount + 1,
+      revision: baseDetail.revision + 1,
+      updatedAt: version.createdAt,
+    }
+    setDetailState(nextDetail)
+    setEditBaseVersionId(version.id)
+    setEditBaseVersionNumber(version.versionNumber)
+    lastLatestVersionIdRef.current = version.id
+    setWorking(version.content)
+    setNote('')
+    setPreviewVersionId(null)
+    clearMultiTabState()
+    setSaveError(null)
+    setSavedStatus(statusText)
+    onSummaryUpdated(summaryFromDetail(nextDetail))
+    void versionsQuery.refetch()
+  }
+
   const handleContentChange = (next: DeliverableContent): void => {
     setWorking(next)
     setSavedStatus(null)
+    setExternalDraftNotice(null)
     if (!editable || detailState === null) return
     const saved = savedDeliverableContent(detailState)
     if (deliverableContentEquals(next, saved)) {
@@ -371,41 +612,212 @@ export function DeliverableView({
           expectedRevision: detailState.revision,
         },
       }).unwrap()
-      try {
-        deleteDeliverableDraft(userId, workspaceId, deliverableId)
-      } catch {
-        // 保存已成功；草稿清理失败不阻断已保存版本展示
-      }
-      onDraftPresenceChange(deliverableId, false)
-      draftActiveRef.current = false
-      const nextDetail: DeliverableDetail = {
-        ...detailState,
-        latestVersionId: version.id,
-        latestVersionNumber: version.versionNumber,
-        latestVersion: version,
-        versionCount: detailState.versionCount + 1,
-        revision: detailState.revision + 1,
-        updatedAt: version.createdAt,
-      }
-      setDetailState(nextDetail)
-      setEditBaseVersionId(version.id)
-      setEditBaseVersionNumber(version.versionNumber)
-      lastLatestVersionIdRef.current = version.id
-      setWorking(version.content)
-      setNote('')
-      setPreviewVersionId(null)
-      setSavedStatus(`已保存为 v${version.versionNumber}`)
-      onSummaryUpdated(summaryFromDetail(nextDetail))
-      void versionsQuery.refetch()
+      completeVersionSave(version, detailState, `已保存为 v${version.versionNumber}`)
     } catch (caught) {
       const failure = failureOfError(caught)
+      if (isPermissionPriorityFailure(failure)) {
+        handlePermissionPriority(failure, 'save')
+        return
+      }
       setSaveError(failure.message ?? failureText(failure))
-      // 基准版本冲突：刷新最新版本信息以供用户选择，但保留草稿与编辑基准。
+      // 基准版本落后：刷新最新版本信息并弹冲突三选一，但保留草稿与编辑基准。
+      if (failure.status === 409 && failure.code === WORKBENCH_ERROR_CODES.VERSION_CONFLICT) {
+        setVersionConflict({
+          baseVersionId: editBaseVersionIdRef.current,
+          baseVersionNumber: editBaseVersionNumberRef.current,
+          latestVersionId: failure.latestVersionId ?? detailState.latestVersionId,
+          latestVersionNumber: failure.latestVersionNumber ?? detailState.latestVersionNumber,
+        })
+        setConflictError(null)
+        setConflictBusy(false)
+      }
       if (failure.status === 409) {
         void detailQuery.refetch()
         void versionsQuery.refetch()
       }
     }
+  }
+
+  const handleConflictCancel = (): void => {
+    if (conflictBusy) return
+    setVersionConflict(null)
+    setConflictError(null)
+    setSaveError(null)
+  }
+
+  const handleConflictKeepMine = async (): Promise<void> => {
+    if (!editable || detailState === null || working === null || versionConflict === null) return
+    if (conflictBusy || limitReached) return
+    setConflictBusy(true)
+    setConflictError(null)
+    setSaveError(null)
+    try {
+      // 写入前重读本地最新状态（最新版本、版本数与 revision）。
+      const [detailResult, versionsResult] = await Promise.all([
+        detailQuery.refetch(),
+        versionsQuery.refetch(),
+      ])
+      if (detailResult.isError) {
+        const failure = failureOfError(detailResult.error)
+        if (isPermissionPriorityFailure(failure)) {
+          handlePermissionPriority(failure, 'save')
+          return
+        }
+        setConflictError(failure.message ?? failureText(failure))
+        return
+      }
+      if (versionsResult.isError) {
+        const failure = failureOfError(versionsResult.error)
+        if (isPermissionPriorityFailure(failure)) {
+          handlePermissionPriority(failure, 'save')
+          return
+        }
+        setConflictError(failure.message ?? failureText(failure))
+        return
+      }
+      const latestDetail =
+        detailResult.data !== undefined && detailResult.data.id === deliverableId
+          ? detailResult.data
+          : detailStateRef.current
+      if (latestDetail === null) return
+      const latestVersions =
+        versionsResult.data?.filter((item) => item.deliverableId === deliverableId) ?? versions
+      if (
+        latestDetail.versionCount >= DELIVERABLE_VERSION_LIMIT ||
+        latestVersions.length >= DELIVERABLE_VERSION_LIMIT
+      ) {
+        setConflictError(DELIVERABLE_VERSION_LIMIT_MESSAGE)
+        void detailQuery.refetch()
+        void versionsQuery.refetch()
+        return
+      }
+      const noteText = buildConflictSaveNote(note, versionConflict.baseVersionNumber)
+      const version = await saveVersion({
+        deliverableId,
+        body: {
+          baseVersionId: latestDetail.latestVersionId,
+          content: working,
+          note: noteText,
+          expectedRevision: latestDetail.revision,
+        },
+      }).unwrap()
+      completeVersionSave(
+        version,
+        latestDetail,
+        `已保存为 v${version.versionNumber}（冲突另存）`,
+      )
+    } catch (caught) {
+      const failure = failureOfError(caught)
+      if (isPermissionPriorityFailure(failure)) {
+        handlePermissionPriority(failure, 'save')
+        return
+      }
+      if (failure.status === 409 && failure.code === WORKBENCH_ERROR_CODES.VERSION_CONFLICT) {
+        setVersionConflict((previous) =>
+          previous === null
+            ? previous
+            : {
+                ...previous,
+                latestVersionId: failure.latestVersionId ?? previous.latestVersionId,
+                latestVersionNumber:
+                  failure.latestVersionNumber ?? previous.latestVersionNumber,
+              },
+        )
+        setConflictError(failure.message ?? '成果已被更新，请基于最新版本处理')
+        setSaveError(failure.message ?? failureText(failure))
+        void detailQuery.refetch()
+        void versionsQuery.refetch()
+        return
+      }
+      if (
+        failure.status === 409 &&
+        failure.code === WORKBENCH_ERROR_CODES.DELIVERABLE_LIMIT_REACHED
+      ) {
+        setConflictError(failure.message ?? DELIVERABLE_VERSION_LIMIT_MESSAGE)
+        setSaveError(failure.message ?? DELIVERABLE_VERSION_LIMIT_MESSAGE)
+        void detailQuery.refetch()
+        void versionsQuery.refetch()
+        return
+      }
+      setConflictError(failure.message ?? failureText(failure))
+      if (failure.status === 409) {
+        void detailQuery.refetch()
+        void versionsQuery.refetch()
+      }
+    } finally {
+      setConflictBusy(false)
+    }
+  }
+
+  const handleConflictDiscard = async (): Promise<void> => {
+    if (!editable || detailState === null || versionConflict === null || conflictBusy) return
+    setConflictBusy(true)
+    setConflictError(null)
+    try {
+      const detailResult = await detailQuery.refetch()
+      if (detailResult.isError) {
+        const failure = failureOfError(detailResult.error)
+        if (isPermissionPriorityFailure(failure)) {
+          handlePermissionPriority(failure, 'save')
+          return
+        }
+        setConflictError(failure.message ?? failureText(failure))
+        return
+      }
+      const latestDetail =
+        detailResult.data !== undefined && detailResult.data.id === deliverableId
+          ? detailResult.data
+          : detailStateRef.current
+      if (latestDetail === null) return
+      try {
+        deleteDeliverableDraft(userId, workspaceId, deliverableId)
+      } catch {
+        // 放弃草稿时清理失败不阻断加载最新版本
+      }
+      onDraftPresenceChange(deliverableId, false)
+      draftActiveRef.current = false
+      setDetailState((previous) =>
+        previous === null || latestDetail.revision >= previous.revision ? latestDetail : previous,
+      )
+      setEditBaseVersionId(latestDetail.latestVersionId)
+      setEditBaseVersionNumber(latestDetail.latestVersionNumber)
+      lastLatestVersionIdRef.current = latestDetail.latestVersionId
+      setWorking(savedDeliverableContent(latestDetail))
+      setNote('')
+      setPreviewVersionId(null)
+      setMode('preview')
+      clearMultiTabState()
+      setSaveError(null)
+      setSavedStatus(
+        `已加载最新版本 ${latestDetail.latestVersionNumber > 0 ? `v${latestDetail.latestVersionNumber}` : '0 版'}`,
+      )
+      onSummaryUpdated(summaryFromDetail(latestDetail))
+      void versionsQuery.refetch()
+    } finally {
+      setConflictBusy(false)
+    }
+  }
+
+  const handleLoadExternalDraft = (): void => {
+    if (externalDraftNotice === null || detailState === null) return
+    setWorking(externalDraftNotice.content)
+    setEditBaseVersionId(externalDraftNotice.baseVersionId)
+    setEditBaseVersionNumber(externalDraftNotice.baseVersionNumber)
+    draftActiveRef.current = true
+    setExternalDraftNotice(null)
+    setSavedStatus(null)
+    setMode('edit')
+    onDraftPresenceChange(deliverableId, true)
+  }
+
+  const handleExportDraft = (): void => {
+    if (detailState === null || working === null) return
+    downloadDeliverableVersion({
+      title: detailState.title,
+      versionNumber: editBaseVersionNumber,
+      createdAt: new Date().toISOString(),
+      content: working,
+    })
   }
 
   const handleRestore = async (version: DeliverableVersion): Promise<void> => {
@@ -445,11 +857,16 @@ export function DeliverableView({
       setPreviewVersionId(null)
       setDeleteVersionTarget(null)
       setMode('preview')
+      clearMultiTabState()
       setSavedStatus(`已恢复为 v${restored.versionNumber}`)
       onSummaryUpdated(summaryFromDetail(nextDetail))
       void versionsQuery.refetch()
     } catch (caught) {
       const failure = failureOfError(caught)
+      if (isPermissionPriorityFailure(failure)) {
+        handlePermissionPriority(failure, 'action')
+        return
+      }
       setActionError(failure.message ?? failureText(failure))
       if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
         refreshAfterAction()
@@ -479,6 +896,7 @@ export function DeliverableView({
   const handleDeliverableDeleted = (): void => {
     setDeleteDeliverableOpen(false)
     setDeleteVersionTarget(null)
+    clearMultiTabState()
     try {
       deleteDeliverableDraft(userId, workspaceId, deliverableId)
     } catch {
@@ -560,6 +978,7 @@ export function DeliverableView({
     detailState.latestVersionNumber > 0 ? `v${detailState.latestVersionNumber}` : '0 版'
   const markdownValue =
     working.kind === 'markdown' ? working.markdown : ''
+  const latestSavedContent = savedDeliverableContent(detailState)
   const canDeleteWholeDeliverable =
     editable &&
     snapshotVersion === null &&
@@ -588,6 +1007,78 @@ export function DeliverableView({
           ) : null}
         </div>
       </div>
+
+      {editable && externalDraftNotice !== null ? (
+        <div
+          className="ne-deliverable-multitab-notice"
+          role="status"
+          data-testid="deliverable-external-draft-notice"
+        >
+          <p className="ne-deliverable-multitab-notice__text">
+            该成果草稿已在其他标签页更新（基于 v{externalDraftNotice.baseVersionNumber}{' '}
+            编辑），当前未保存修改已保留。
+          </p>
+          <div className="ne-deliverable-multitab-notice__actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              onClick={() => setExternalDraftNotice(null)}
+            >
+              继续使用当前编辑
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="deliverable-load-external-draft"
+              onClick={handleLoadExternalDraft}
+            >
+              加载其他标签页草稿
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {showExternalUpdateNotice && externalUpdateNotice !== null ? (
+        <div
+          className="ne-deliverable-multitab-notice"
+          role="status"
+          data-testid="deliverable-external-update-notice"
+        >
+          <p className="ne-deliverable-multitab-notice__text">
+            {formatExternalVersionUpdateNotice(
+              externalUpdateNotice.latestVersionNumber,
+              externalUpdateNotice.baseVersionNumber,
+            )}
+          </p>
+          <div className="ne-deliverable-multitab-notice__actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="deliverable-external-continue-edit"
+              onClick={() => {
+                setDismissedExternalUpdateVersion(externalUpdateNotice.latestVersionNumber)
+                setViewingLatestDraft(false)
+              }}
+            >
+              继续编辑
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              size="small"
+              data-testid="deliverable-external-view-latest"
+              onClick={() => {
+                setViewingLatestDraft(true)
+              }}
+            >
+              查看新版
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="ne-deliverable-actions">
         {latestVersion !== null ? (
@@ -639,18 +1130,28 @@ export function DeliverableView({
               重命名
             </Button>
             {mode === 'edit' ? (
-              <Button
-                htmlType="button"
-                autoInsertSpace={false}
-                data-testid="deliverable-save-button"
-                aria-label="保存版本"
-                disabled={saveDisabledReason !== null}
-                aria-describedby={saveDisabledReason !== null ? saveReasonId : undefined}
-                loading={saving}
-                onClick={() => void handleSave()}
-              >
-                保存版本
-              </Button>
+              <>
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  data-testid="deliverable-save-button"
+                  aria-label="保存版本"
+                  disabled={saveDisabledReason !== null}
+                  aria-describedby={saveDisabledReason !== null ? saveReasonId : undefined}
+                  loading={saving}
+                  onClick={() => void handleSave()}
+                >
+                  保存版本
+                </Button>
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  data-testid="deliverable-export-draft"
+                  onClick={handleExportDraft}
+                >
+                  导出草稿备份
+                </Button>
+              </>
             ) : null}
             {canDeleteWholeDeliverable ? (
               <Button
@@ -733,6 +1234,35 @@ export function DeliverableView({
             ) : (
               <VerificationPointsPreview
                 content={snapshotVersion.content}
+                forceCards={forceTableCards}
+              />
+            )}
+          </div>
+        </div>
+      ) : viewingLatestDraft && editable ? (
+        <div className="ne-deliverable-snapshot" data-testid="deliverable-latest-preview">
+          <div className="ne-deliverable-snapshot__banner">
+            <span className="ne-tag ne-tag--brand">最新版本</span>
+            <span className="ne-deliverable-snapshot__version">
+              {detailState.latestVersionNumber > 0
+                ? `v${detailState.latestVersionNumber}`
+                : '0 版'}
+            </span>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              data-testid="deliverable-back-to-edit"
+              onClick={() => setViewingLatestDraft(false)}
+            >
+              返回编辑
+            </Button>
+          </div>
+          <div className="ne-deliverable-preview">
+            {latestSavedContent.kind === 'markdown' ? (
+              <MarkdownPreview markdown={latestSavedContent.markdown} />
+            ) : (
+              <VerificationPointsPreview
+                content={latestSavedContent}
                 forceCards={forceTableCards}
               />
             )}
@@ -925,7 +1455,11 @@ export function DeliverableView({
             expectedRevision={detailState.revision}
             onCancel={() => setRenameOpen(false)}
             onRenamed={handleRenamed}
-            onConflict={() => {
+            onConflict={(failure) => {
+              if (isPermissionPriorityFailure(failure)) {
+                handlePermissionPriority(failure, 'action')
+                return
+              }
               void detailQuery.refetch()
             }}
             onAfterClose={handleRenameAfterClose}
@@ -937,7 +1471,23 @@ export function DeliverableView({
             expectedRevision={detailState.revision}
             onCancel={() => setDeleteVersionTarget(null)}
             onDeleted={(deleted) => handleVersionDeleted(deleted.id)}
-            onConflict={refreshAfterAction}
+            onConflict={(failure) => {
+              if (isPermissionPriorityFailure(failure)) {
+                handlePermissionPriority(failure, 'action')
+                return
+              }
+              if (failure.status === 404) {
+                setDeleteVersionTarget(null)
+                setActionError(
+                  isVersionTargetMissingFailure(failure)
+                    ? (failure.message ?? '目标版本不存在或已被删除')
+                    : (failure.message ?? failureText(failure)),
+                )
+                refreshAfterAction()
+                return
+              }
+              refreshAfterAction()
+            }}
             onAfterClose={handleDeleteVersionAfterClose}
           />
           <DeleteDeliverableModal
@@ -947,8 +1497,33 @@ export function DeliverableView({
             expectedRevision={detailState.revision}
             onCancel={() => setDeleteDeliverableOpen(false)}
             onDeleted={handleDeliverableDeleted}
-            onConflict={refreshAfterAction}
+            onConflict={(failure) => {
+              if (isPermissionPriorityFailure(failure)) {
+                handlePermissionPriority(failure, 'action')
+                return
+              }
+              if (failure.status === 404) {
+                setDeleteDeliverableOpen(false)
+                setActionError(failure.message ?? '成果不存在或已被删除')
+                invalidateDeliverableAccessCaches(dispatch, workspaceId)
+                refreshAfterAction()
+                onDeliverableDeleted?.(deliverableId)
+                return
+              }
+              refreshAfterAction()
+            }}
             onAfterClose={handleDeleteDeliverableAfterClose}
+          />
+          <VersionConflictModal
+            open={versionConflict !== null}
+            baseVersionNumber={versionConflict?.baseVersionNumber ?? 0}
+            latestVersionNumber={conflictLatestVersionNumber}
+            limitReached={limitReached}
+            saving={conflictBusy}
+            error={conflictError}
+            onKeepMineAsNew={() => void handleConflictKeepMine()}
+            onDiscardAndLoadLatest={() => void handleConflictDiscard()}
+            onCancel={handleConflictCancel}
           />
         </>
       ) : null}

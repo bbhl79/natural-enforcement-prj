@@ -27,6 +27,7 @@ import {
   readDeliverableDraft,
   readWorkspaceDeliverableDrafts,
 } from '../deliverable-drafts.js'
+import { subscribeWorkbenchStorageChanges } from '../multi-tab-sync.js'
 import {
   formatBotDraftCoexistenceNotice,
   type BotDeliverableLinkageEvent,
@@ -50,6 +51,7 @@ export interface WorkspaceDeliverablesPanelProps {
   readonly onDeliverableCreated: (deliverable: Deliverable) => void
   readonly onSummaryUpdated: (summary: DeliverableSummary) => void
   readonly onDeliverableDeleted?: (deliverableId: string) => void
+  readonly onPermissionRejected?: (message: string) => void
   readonly onClose: () => void
 }
 
@@ -70,6 +72,7 @@ export function WorkspaceDeliverablesPanel({
   onDeliverableCreated,
   onSummaryUpdated,
   onDeliverableDeleted,
+  onPermissionRejected,
   onClose,
 }: WorkspaceDeliverablesPanelProps) {
   const switcherListId = useId()
@@ -113,6 +116,19 @@ export function WorkspaceDeliverablesPanel({
     botLinkage?.deliverableId,
     botLinkage?.versionId,
   ])
+
+  // 多标签同步（#215）：其他标签更新当前用户草稿时刷新未保存标记；只读不读取/展示遗留草稿。
+  useEffect(() => {
+    return subscribeWorkbenchStorageChanges((change) => {
+      if (!editable) return
+      const descriptor = change.descriptor
+      const matches =
+        (descriptor.kind === 'user-drafts' && descriptor.userId === userId) ||
+        descriptor.kind === 'meta'
+      if (!matches) return
+      setDrafts(readWorkspaceDeliverableDrafts(userId, workspaceId))
+    })
+  }, [editable, userId, workspaceId])
 
   // 新的 Bot 联动版本到达时恢复提示可见性（用户曾对旧版本选择继续编辑）。
   useEffect(() => {
@@ -432,6 +448,7 @@ export function WorkspaceDeliverablesPanel({
               onDraftPresenceChange={handleDraftPresenceChange}
               onSummaryUpdated={onSummaryUpdated}
               onDeliverableDeleted={onDeliverableDeleted}
+              onPermissionRejected={onPermissionRejected}
             />
           ) : null}
         </>
