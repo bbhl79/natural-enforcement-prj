@@ -24,6 +24,7 @@ import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { handleClueApiRequest } from './api/clues.js'
 import { handleConversationApiRequest } from './api/conversations.js'
+import { handleConvertToCaseApiRequest } from './api/convert-to-case.js'
 import { handleDeliverableApiRequest } from './api/deliverables.js'
 import { handleReassignSupervisionApiRequest } from './api/reassign-supervision.js'
 import { handleWorkspaceApiRequest } from './api/workspaces.js'
@@ -194,6 +195,12 @@ function latestSupervisionAt(
   return latest
 }
 
+function laterTimestamp(a: string | null, b: string | null): string | null {
+  if (a === null) return b
+  if (b === null) return a
+  return Date.parse(b) > Date.parse(a) ? b : a
+}
+
 function displaySourceLabel(illegalType: string | null, source: ClueRecord['source']): string {
   return illegalType !== null && illegalType.trim().length > 0 ? illegalType : CLUE_SOURCE_LABELS[source]
 }
@@ -247,7 +254,11 @@ function buildRows(data: WorkbenchRecordsData): WorkbenchRow[] {
         sourceLabel,
         illegalType,
         assignee: assignee ? { id: assignee.id, displayName: assignee.displayName } : null,
-        latestSupervisionAt: latestSupervisionAt(data.supervisions, 'case', item.id),
+        // 转案沿用来源线索的督办记录：最新督办时间取案件与来源线索督办中较晚者。
+        latestSupervisionAt: laterTimestamp(
+          latestSupervisionAt(data.supervisions, 'case', item.id),
+          latestSupervisionAt(data.supervisions, 'clue', item.sourceClueId),
+        ),
         workspaceId: item.workspaceId,
         // 案件行由同一工作区的来源线索行切换而来，接收时间沿用来源线索；缺失时回退案件创建时间
         receivedAt: sourceClue?.receivedAt ?? item.createdAt,
@@ -429,6 +440,9 @@ function createWorkbenchDemoHandler(
 
     const reassignSupervisionResponse = await handleReassignSupervisionApiRequest(apiContext)
     if (reassignSupervisionResponse !== null) return reassignSupervisionResponse
+
+    const convertToCaseResponse = await handleConvertToCaseApiRequest(apiContext)
+    if (convertToCaseResponse !== null) return convertToCaseResponse
 
     const workspaceResponse = await handleWorkspaceApiRequest(apiContext)
     if (workspaceResponse !== null) return workspaceResponse

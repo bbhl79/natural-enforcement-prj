@@ -19,6 +19,7 @@ import {
 import {
   useAppendWorkbenchSupervisionMutation,
   useAssignWorkbenchClueMutation,
+  useConvertWorkbenchClueToCaseMutation,
   useCreateWorkbenchClueMutation,
   useGetWorkbenchAssignableUsersQuery,
   useGetWorkbenchSupervisionsQuery,
@@ -515,6 +516,122 @@ export function ReturnToUnassignedModal({
         </div>
       ) : null}
     </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 确认转案（仅主管、仅 verifying） ----------
+
+/** 已锁定的确认转案说明：转案 ≠ 正式立案，不表示立案审批已通过。 */
+export const CONVERT_TO_CASE_NOTICE =
+  '转案不等于正式立案，不表示立案审批已通过；将在当前工作区创建案件，默认沿用原承办人'
+
+export interface ConvertClueToCaseModalTarget {
+  readonly id: string
+  readonly clueNo: string
+  readonly title: string
+  readonly revision: number
+}
+
+export interface ConvertClueToCaseModalProps {
+  open: boolean
+  clue: ConvertClueToCaseModalTarget | null
+  onCancel: () => void
+  onSuccess: (caseRecord: CaseRecord) => void
+  /** 409 状态冲突；记录已转案时携带既有案件标识，未转案为 null */
+  onConflict: (caseId: string | null) => void
+  onAfterClose?: () => void
+}
+
+function conflictCaseIdOf(caught: unknown): string | null {
+  if (typeof caught !== 'object' || caught === null) return null
+  const data = (caught as { data?: unknown }).data
+  if (typeof data !== 'object' || data === null) return null
+  const caseId = (data as { caseId?: unknown }).caseId
+  return typeof caseId === 'string' && caseId.length > 0 ? caseId : null
+}
+
+export function ConvertToCaseModal({
+  open,
+  clue,
+  onCancel,
+  onSuccess,
+  onConflict,
+  onAfterClose,
+}: ConvertClueToCaseModalProps) {
+  const [convertToCase, { isLoading }] = useConvertWorkbenchClueToCaseMutation()
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+
+  const handleSubmit = async (): Promise<void> => {
+    if (submittingRef.current || !clue) return
+    submittingRef.current = true
+    setSubmitError(null)
+    try {
+      const created = await convertToCase({
+        clueId: clue.id,
+        body: { expectedRevision: clue.revision },
+      }).unwrap()
+      submittingRef.current = false
+      onSuccess(created)
+    } catch (caught) {
+      submittingRef.current = false
+      const failure = failureOfError(caught)
+      if (isStateConflict(failure)) {
+        onConflict(conflictCaseIdOf(caught))
+        return
+      }
+      setSubmitError(modalErrorText(failure))
+    }
+  }
+
+  const handleCancel = (): void => {
+    if (submittingRef.current) return
+    onCancel()
+  }
+
+  useModalOpenLifecycle(
+    open,
+    () => {
+      setSubmitError(null)
+      submittingRef.current = false
+    },
+    handleCancel,
+    onAfterClose,
+  )
+
+  if (!open || !clue) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="确认转案"
+        okText="确认转案"
+        cancelText="取消"
+        confirmLoading={isLoading}
+        onOk={() => void handleSubmit()}
+        onCancel={handleCancel}
+        okButtonProps={{ autoInsertSpace: false }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        width={520}
+      >
+        <p className="ne-workbench__modal-target">
+          {clue.clueNo} {clue.title}
+        </p>
+        <p className="ne-workbench__modal-confirm-text">
+          确认将线索 {clue.clueNo}「{clue.title}」转为案件？
+        </p>
+        <p className="ne-workbench__modal-confirm-text">{CONVERT_TO_CASE_NOTICE}</p>
+        <p className="ne-workbench__hint">
+          工作区编号、全部对话、成果与历史版本将原样沿用，不复制、不换 ID。
+        </p>
+        {submitError ? (
+          <div className="ne-workbench__modal-error" role="alert">
+            {submitError}
+          </div>
+        ) : null}
+      </Modal>
     </ConfigProvider>
   )
 }
