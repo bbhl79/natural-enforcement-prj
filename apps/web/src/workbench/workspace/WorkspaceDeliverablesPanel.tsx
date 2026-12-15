@@ -285,6 +285,7 @@ export function WorkspaceDeliverablesPanel({
               deliverableId={selected.id}
               editable={editable}
               initialEdit={autoEditId === selected.id}
+              forceTableCards
               onDraftPresenceChange={handleDraftPresenceChange}
               onSummaryUpdated={onSummaryUpdated}
             />

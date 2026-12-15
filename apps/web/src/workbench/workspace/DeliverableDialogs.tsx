@@ -1,5 +1,6 @@
-// 成果弹窗（#206 / SPEC §9.2、§10.4）：
-// - 新建成果：仅当前承办人可编辑态使用，类型 Markdown、标题去空白 1–50 字；创建 0 版空白成果；
+// 成果弹窗（#206、#207 / SPEC §9.2、§10.4）：
+// - 新建成果：仅当前承办人可编辑态使用，可选 Markdown 文档或固定列核查要点表（table）、
+//   标题去空白 1–50 字；创建 0 版空白成果并直接进入编辑态；
 // - 重命名当前成果标题：仅改元数据，不生成版本；携带 expectedRevision。
 // 沿用 AntD Modal + Form；标题作为可访问名称；Esc 关闭不提交；校验/失败原因可见。
 import { useEffect, useId, useRef, useState } from 'react'
@@ -155,7 +156,10 @@ export function NewDeliverableModal({
             rules={[{ required: true, message: '请选择成果类型' }]}
           >
             <Select
-              options={[{ value: 'markdown', label: 'Markdown 文档' }]}
+              options={[
+                { value: 'markdown', label: 'Markdown 文档' },
+                { value: 'table', label: '核查要点表（表格）' },
+              ]}
               aria-label="成果类型"
             />
           </Form.Item>

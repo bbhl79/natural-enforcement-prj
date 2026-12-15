@@ -3122,7 +3122,45 @@ h6.ne-md-heading {
   border-top: 1px solid var(--ne-color-border);
 }
 
-/* 核查要点表只读卡片（完整表格编辑见后续票） */
+/* 核查要点表：宽容器四列表格（容器内横向滚动兜底）、窄容器/右栏逐行卡片与编辑字段组 */
+
+.ne-deliverable-table-container {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ne-deliverable-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ne-deliverable-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ne-deliverable-table th,
+.ne-deliverable-table td {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--ne-color-border);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-table th {
+  font-weight: 600;
+  background: var(--ne-color-surface);
+}
+
+.ne-deliverable-table td[data-label='序号'] {
+  width: 48px;
+  text-align: center;
+  color: var(--ne-color-text-secondary);
+}
 
 .ne-deliverable-table-cards {
   margin: 0;
@@ -3155,4 +3193,99 @@ h6.ne-md-heading {
   width: 64px;
   font-size: 12px;
   color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-table-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ne-deliverable-table-editor__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ne-deliverable-table-editor__row {
+  min-width: 0;
+}
+
+.ne-deliverable-table-editor__fieldset {
+  margin: 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-deliverable-table-editor__legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-table-editor__seq {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ne-deliverable-table-editor__label,
+.ne-deliverable-table-editor__field label {
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-table-editor__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ne-deliverable-table-editor__input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  font-size: 14px;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-md);
+}
+
+.ne-deliverable-table-editor__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ne-deliverable-table-editor__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ne-deliverable-editor-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+}
+
+@media (max-width: 760px) {
+  .ne-deliverable-table-editor__input {
+    font-size: 16px;
+  }
 }

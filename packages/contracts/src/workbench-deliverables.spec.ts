@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DELIVERABLE_KIND_LABELS,
+  DELIVERABLE_TABLE_CELL_MAX,
+  DELIVERABLE_TABLE_ROW_MAX,
   DELIVERABLE_TITLE_MAX,
   DELIVERABLE_VERSION_LIMIT,
   DELIVERABLE_VERSION_NOTE_MAX,
@@ -219,6 +221,88 @@ describe('成果请求契约', () => {
       validateDeliverableContent({ kind: 'table', template: 'verification_points', rows: [] }),
     ).toMatch(/至少/)
     expect(validateDeliverableContent(validTable)).toBeNull()
+  })
+
+  it('核查要点表单元格 ≤500 字、单表 ≤100 行：超限给出可读原因，边界值允许', () => {
+    const rows = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `r${index + 1}`,
+        item: '核查事项',
+        finding: '',
+        remark: '',
+      }))
+    expect(
+      validateDeliverableContent({
+        kind: 'table',
+        template: 'verification_points',
+        rows: rows(DELIVERABLE_TABLE_ROW_MAX),
+      }),
+    ).toBeNull()
+    expect(
+      validateDeliverableContent({
+        kind: 'table',
+        template: 'verification_points',
+        rows: rows(DELIVERABLE_TABLE_ROW_MAX + 1),
+      }),
+    ).toMatch(/100/)
+    expect(
+      validateDeliverableContent({
+        kind: 'table',
+        template: 'verification_points',
+        rows: [
+          {
+            id: 'r1',
+            item: 'x'.repeat(DELIVERABLE_TABLE_CELL_MAX),
+            finding: '',
+            remark: '',
+          },
+        ],
+      }),
+    ).toBeNull()
+    expect(
+      validateDeliverableContent({
+        kind: 'table',
+        template: 'verification_points',
+        rows: [
+          {
+            id: 'r1',
+            item: '',
+            finding: 'x'.repeat(DELIVERABLE_TABLE_CELL_MAX + 1),
+            remark: '',
+          },
+        ],
+      }),
+    ).toMatch(/500/)
+    // 保存请求 schema 同样拒绝超限内容
+    expect(
+      SaveDeliverableVersionRequestSchema.safeParse({
+        baseVersionId: null,
+        content: {
+          kind: 'table',
+          template: 'verification_points',
+          rows: rows(DELIVERABLE_TABLE_ROW_MAX + 1),
+        },
+        expectedRevision: 1,
+      }).success,
+    ).toBe(false)
+    expect(
+      SaveDeliverableVersionRequestSchema.safeParse({
+        baseVersionId: null,
+        content: {
+          kind: 'table',
+          template: 'verification_points',
+          rows: [
+            {
+              id: 'r1',
+              item: 'x'.repeat(DELIVERABLE_TABLE_CELL_MAX + 1),
+              finding: '',
+              remark: '',
+            },
+          ],
+        },
+        expectedRevision: 1,
+      }).success,
+    ).toBe(false)
   })
 })
 
