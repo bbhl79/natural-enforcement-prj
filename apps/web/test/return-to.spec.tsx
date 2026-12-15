@@ -170,7 +170,8 @@ describe('深链登录回跳', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/workbench/workspaces/ws-1/bots/bot-2'))
     expect(window.location.search).toBe('?run=9')
     expect(window.sessionStorage.getItem(BUSINESS_RETURN_TO_KEY)).toBeNull()
-    expect(screen.getByTestId('workbench-bot')).toBeInTheDocument()
+    // 办案工作页已由 #203 接管：非演示 fetch 下按无权/不存在渲染工作区页，深链原地址保留。
+    expect(screen.getByTestId('workbench-workspace')).toBeInTheDocument()
     expect(
       replaceSpy.mock.calls.some((call) => call[2] === '/workbench/workspaces/ws-1/bots/bot-2?run=9'),
     ).toBe(true)
