@@ -3,6 +3,7 @@ import { Button } from 'antd'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveDemoActor } from '../workbench/actor.js'
 import { resolveWorkbenchBackPath } from '../workbench/list-context.js'
+import { WorkbenchClueDetail } from '../workbench/WorkbenchClueDetail.js'
 import { WorkbenchList } from '../workbench/WorkbenchList.js'
 import { matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
 
@@ -66,7 +67,8 @@ function WorkbenchListRoute() {
 export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   const route = matchWorkbenchRoute(pathname)
   const isList = route?.kind === 'list'
-  const view = isList ? null : viewOf(route)
+  const isClue = route?.kind === 'clue'
+  const view = isList || isClue ? null : viewOf(route)
   const title = view?.title
   const headingRef = useRef<HTMLHeadingElement>(null)
 
@@ -77,6 +79,10 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   }, [pathname, title])
 
   if (isList) return <WorkbenchListRoute />
+  if (route?.kind === 'clue') {
+    // key=clueId：切换线索时重建详情页并重新聚焦新页 h1
+    return <WorkbenchClueDetail key={route.clueId} clueId={route.clueId} />
+  }
   if (view === null) return null
 
   return (

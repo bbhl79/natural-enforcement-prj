@@ -10,9 +10,12 @@ import {
 } from '@reduxjs/toolkit/query/react'
 import {
   ADMIN_ROLE_ROUTES,
+  AssignableUsersSchema,
   AssignMarkResultSchema,
   AUTH_ROUTES,
   CallerScopesSchema,
+  ClueDetailSchema,
+  ClueRecordSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
   DemoActorSchema,
@@ -27,9 +30,17 @@ import {
   RoleListSchema,
   WORKBENCH_API_ROUTES,
   WorkbenchRecordSummaryPageSchema,
+  workbenchClueApiPath,
+  workbenchClueAssignApiPath,
+  workbenchClueReturnToUnassignedApiPath,
+  type AssignableUsers,
+  type AssignClueRequest,
   type AssignMarkDto,
   type AssignMarkResult,
   type CallerScopes,
+  type ClueDetail,
+  type ClueRecord,
+  type CreateClueRequest,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
   type CreateRoleRequest,
@@ -39,6 +50,7 @@ import {
   type HealthResult,
   type NearbyQueryDto,
   type NearbyResult,
+  type ReturnToUnassignedRequest,
   type RoleDefinition,
   type RoleList,
   type UpdateRoleRequest,
@@ -243,6 +255,49 @@ export const neApi = createApi({
       transformResponse: validated(WorkbenchRecordSummaryPageSchema),
       providesTags: ['WorkbenchRecords'],
     }),
+
+    // 工作台（#202）：线索详情、承办人目录、模拟接收、分派、退回未分派。
+    // 复用已有 WorkbenchRecords / WorkbenchActor 标签，保证演示身份切换与动作后仅失效工作台缓存。
+    getWorkbenchAssignableUsers: b.query<AssignableUsers, void>({
+      query: () => WORKBENCH_API_ROUTES.assignableUsers,
+      transformResponse: validated(AssignableUsersSchema),
+      providesTags: ['WorkbenchActor'],
+    }),
+
+    getWorkbenchClue: b.query<ClueDetail, string>({
+      query: (clueId) => workbenchClueApiPath(clueId),
+      transformResponse: validated(ClueDetailSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    createWorkbenchClue: b.mutation<ClueRecord, CreateClueRequest>({
+      query: (body) => ({ url: WORKBENCH_API_ROUTES.clues, method: 'POST', body }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    assignWorkbenchClue: b.mutation<ClueRecord, { clueId: string; body: AssignClueRequest }>({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueAssignApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
+
+    returnWorkbenchClueToUnassigned: b.mutation<
+      ClueRecord,
+      { clueId: string; body: ReturnToUnassignedRequest }
+    >({
+      query: ({ clueId, body }) => ({
+        url: workbenchClueReturnToUnassignedApiPath(clueId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(ClueRecordSchema),
+      invalidatesTags: ['WorkbenchRecords'],
+    }),
   }),
 })
 
@@ -263,4 +318,10 @@ export const {
   useAssignEvidenceMarkMutation,
   useGetWorkbenchActorQuery,
   useGetWorkbenchRecordsQuery,
+  useGetWorkbenchAssignableUsersQuery,
+  useGetWorkbenchClueQuery,
+  useLazyGetWorkbenchClueQuery,
+  useCreateWorkbenchClueMutation,
+  useAssignWorkbenchClueMutation,
+  useReturnWorkbenchClueToUnassignedMutation,
 } = neApi

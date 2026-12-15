@@ -13,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -32,7 +33,11 @@ import {
   type WorkbenchStatusFilter,
   type WorkbenchView,
 } from '@ne/contracts'
-import { useGetWorkbenchActorQuery, useGetWorkbenchRecordsQuery } from '../api.js'
+import {
+  useGetWorkbenchActorQuery,
+  useGetWorkbenchRecordsQuery,
+  useLazyGetWorkbenchClueQuery,
+} from '../api.js'
 import { formatLocalTime } from '../lib/format.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -50,6 +55,7 @@ import {
   type WorkbenchListQueryState,
 } from './list-query.js'
 import { resolveDemoActor } from './actor.js'
+import { resolveWorkbenchSummaryAccess } from './access.js'
 import {
   readRecentViewedRecord,
   writeRecentViewedRecord,
@@ -57,6 +63,12 @@ import {
   type RecentViewedRecord,
 } from './list-context.js'
 import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
+import { failureOfError, failureText } from '../session/failure.js'
+import {
+  AssignClueModal,
+  SimulateReceiveClueModal,
+  type AssignClueModalTarget,
+} from './WorkbenchDialogs.js'
 
 const COLUMNS = [
   { key: 'recordNo', label: '编号' },
@@ -72,6 +84,7 @@ const COLUMNS = [
 const SUPERVISOR_EMPTY_TEXT = '暂无线索，可点击右上角『模拟接收线索』开始演示'
 const HANDLER_EMPTY_TEXT = '暂无分配给您的线索或案件'
 const FILTERED_EMPTY_TEXT = '未找到符合条件的记录'
+const STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
 const ASSIGNEE_OPTIONS = WORKBENCH_SEED_ACTOR_LIST.map((actor) => ({
   value: actor.id,
@@ -89,8 +102,8 @@ export interface WorkbenchListProps {
   headingRef?: Ref<HTMLHeadingElement>
   /** 导航切换：父级可传入路由跳转；缺省 pushState + popstate */
   onNavigate?: (path: string) => void
-  /** 主管「模拟接收线索」入口（#202 接入弹窗） */
-  onSimulateReceive?: () => void
+  /** 主管「模拟接收线索」入口（传入时覆盖内置弹窗；缺省打开内置弹窗） */
+  onSimulateReceive?: (trigger?: HTMLElement | null) => void
   /** 筛选空态「清除筛选」回调（内部同时清除 URL 筛选） */
   onClearFilters?: () => void
   /** 行内操作区（#202 扩展分派/转派/督办/结案；缺省只提供「查看」） */
@@ -260,15 +273,17 @@ function WorkbenchListShell({
   onSimulateReceive,
   footer,
   busy = false,
+  feedback,
   children,
 }: {
   actor: DemoActor | null
   toolbarSlot?: ReactNode
   headerExtra?: ReactNode
   headingRef?: Ref<HTMLHeadingElement>
-  onSimulateReceive?: () => void
+  onSimulateReceive?: (trigger?: HTMLElement | null) => void
   footer?: ReactNode
   busy?: boolean
+  feedback?: ReactNode
   children: ReactNode
 }) {
   const showSimulateReceive = actor?.demoRole === 'supervisor'
@@ -284,13 +299,17 @@ function WorkbenchListShell({
           <>
             {headerExtra}
             {showSimulateReceive ? (
-              <Button type="primary" onClick={() => onSimulateReceive?.()}>
+              <Button
+                type="primary"
+                onClick={(event) => onSimulateReceive?.(event.currentTarget)}
+              >
                 模拟接收线索
               </Button>
             ) : null}
           </>
         }
       />
+      {feedback}
       <section className="ne-card ne-workbench__card">
         <div className="ne-card__body ne-workbench__body">
           <div className="ne-toolbar ne-workbench__toolbar" data-testid="workbench-toolbar">
@@ -464,6 +483,13 @@ function WorkbenchListForActor({
   const [recentViewed, setRecentViewed] = useState<RecentViewedRecord | null>(() =>
     readRecentViewedRecord(actor.id),
   )
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(
+    null,
+  )
+  const [simulateOpen, setSimulateOpen] = useState(false)
+  const [assignTarget, setAssignTarget] = useState<AssignClueModalTarget | null>(null)
+  const modalTriggerRef = useRef<HTMLElement | null>(null)
+  const [triggerClueDetail] = useLazyGetWorkbenchClueQuery()
 
   const canonicalPath = useMemo(() => workbenchListPath(queryState), [queryState])
   const apiParams = useMemo(() => toRecordsApiParams(queryState), [queryState])
@@ -601,6 +627,93 @@ function WorkbenchListForActor({
     }
   }, [pendingPageFallback, data, queryState, commitQuery, actor.demoRole])
 
+  const returnFocusToTrigger = () => {
+    const trigger = modalTriggerRef.current
+    if (trigger && trigger.isConnected) trigger.focus()
+  }
+
+  const handleSimulateClick = (trigger?: HTMLElement | null) => {
+    if (onSimulateReceive) {
+      onSimulateReceive()
+      return
+    }
+    modalTriggerRef.current =
+      trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setFeedback(null)
+    setSimulateOpen(true)
+  }
+
+  const openAssignForRecord = async (
+    record: WorkbenchRecordSummary,
+    trigger: HTMLElement | null,
+  ): Promise<void> => {
+    modalTriggerRef.current = trigger
+    setFeedback(null)
+    try {
+      const detail = await triggerClueDetail(record.id).unwrap()
+      if (detail.status !== 'unassigned') {
+        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        void recordsQuery.refetch()
+        return
+      }
+      setAssignTarget({
+        id: detail.id,
+        clueNo: detail.clueNo,
+        title: detail.title,
+        revision: detail.revision,
+        currentAssigneeId: detail.assigneeId,
+      })
+    } catch (caught) {
+      const failure = failureOfError(caught)
+      if (failure.status === 404 || failure.status === 409) {
+        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        void recordsQuery.refetch()
+      } else {
+        setFeedback({ tone: 'error', text: failureText(failure) })
+      }
+    }
+  }
+
+  const renderDefaultRowActions = (record: WorkbenchRecordSummary): ReactNode => {
+    const target = workbenchRecordTargetPath(record)
+    const openRecord = () => {
+      handleRecordOpened(record)
+      navigateTo(target, onNavigate)
+    }
+    const access = resolveWorkbenchSummaryAccess(actor, record)
+    return (
+      <>
+        <Button
+          size="small"
+          autoInsertSpace={false}
+          className="ne-workbench__action"
+          aria-label={`查看 ${record.recordNo} ${record.title}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            openRecord()
+          }}
+        >
+          查看
+        </Button>
+        {access.listActions.assign ? (
+          <Button
+            size="small"
+            autoInsertSpace={false}
+            className="ne-workbench__action"
+            aria-label={`分派 ${record.recordNo} ${record.title}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              const trigger = event.currentTarget
+              void openAssignForRecord(record, trigger)
+            }}
+          >
+            分派
+          </Button>
+        ) : null}
+      </>
+    )
+  }
+
   const busy = recordsQuery.isFetching || pendingPageFallback
   let body: ReactNode
   if (busy) {
@@ -646,7 +759,7 @@ function WorkbenchListForActor({
           isCurrent={isRecentViewedRow(record, recentViewed)}
           onNavigate={onNavigate}
           onRecordOpened={handleRecordOpened}
-          rowActions={rowActions}
+          rowActions={rowActions ?? renderDefaultRowActions}
         />
       ))
     }
@@ -680,18 +793,74 @@ function WorkbenchListForActor({
     />
   )
 
-  return (
-    <WorkbenchListShell
-      actor={actor}
-      toolbarSlot={toolbar}
-      headerExtra={headerExtra}
-      headingRef={headingRef}
-      onSimulateReceive={onSimulateReceive}
-      footer={pagination}
-      busy={busy}
+  const feedbackNode = feedback ? (
+    <div
+      className={
+        feedback.tone === 'error'
+          ? 'ne-workbench__feedback ne-workbench__feedback--error'
+          : 'ne-workbench__feedback'
+      }
+      role={feedback.tone === 'error' ? 'alert' : 'status'}
+      data-testid="workbench-feedback"
     >
-      {body}
-    </WorkbenchListShell>
+      {feedback.text}
+    </div>
+  ) : null
+
+  return (
+    <>
+      <WorkbenchListShell
+        actor={actor}
+        toolbarSlot={toolbar}
+        headerExtra={headerExtra}
+        headingRef={headingRef}
+        onSimulateReceive={handleSimulateClick}
+        footer={pagination}
+        busy={busy}
+        feedback={feedbackNode}
+      >
+        {body}
+      </WorkbenchListShell>
+      <SimulateReceiveClueModal
+        open={simulateOpen}
+        onCancel={() => {
+          setSimulateOpen(false)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={() => {
+          setSimulateOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: '已模拟接收线索，待分派' })
+        }}
+        onConflict={() => {
+          setSimulateOpen(false)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+        }}
+      />
+      <AssignClueModal
+        open={assignTarget !== null}
+        clue={assignTarget}
+        onCancel={() => {
+          setAssignTarget(null)
+          returnFocusToTrigger()
+        }}
+        onAfterClose={returnFocusToTrigger}
+        onSuccess={(_clue, assignee) => {
+          setAssignTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'success', text: `已分派给 ${assignee.displayName}` })
+        }}
+        onConflict={() => {
+          setAssignTarget(null)
+          returnFocusToTrigger()
+          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          void recordsQuery.refetch()
+        }}
+      />
+    </>
   )
 }
 
