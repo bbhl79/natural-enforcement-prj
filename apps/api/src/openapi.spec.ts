@@ -14,6 +14,7 @@ import {
   HEALTH_ROUTES,
   ORIGINAL_NAME_HEADER,
   POINT_ID_HEADER,
+  WORKBENCH_API_ROUTES,
 } from '@ne/contracts'
 import { createApp } from './bootstrap.js'
 import { ApiContractResponse } from './common/api-contract.decorator.js'
@@ -136,6 +137,23 @@ describe('OpenAPI 契约派生（zod 唯一事实源）', () => {
       required: ['status', 'uptime'],
       additionalProperties: false,
     })
+  })
+
+  it('工作台未来契约无后端控制器时仍按 zod 契约补齐 OpenAPI 文档与 query 参数', () => {
+    const records = ctx.doc!.paths[openApiPath(WORKBENCH_API_ROUTES.records)]?.get
+    expect(records).toBeDefined()
+    expect(records!.requestBody).toBeUndefined()
+    const queryNames = ((records!.parameters ?? []) as Array<{ name?: string; in?: string }>)
+      .filter((param) => param.in === 'query')
+      .map((param) => param.name)
+    expect(queryNames).toEqual(
+      expect.arrayContaining(['view', 'quick', 'status', 'assignee', 'q', 'page', 'pageSize']),
+    )
+    const security = (records!.security ?? []) as Array<Record<string, unknown>>
+    expect(security.some((item) => Object.keys(item).includes('bearer'))).toBe(true)
+    expect(jsonSchemaOf(records!.responses?.['200'])).toMatchObject({ type: 'object' })
+    expect(ctx.doc!.paths[openApiPath(WORKBENCH_API_ROUTES.actor)]?.get).toBeDefined()
+    expect(ctx.doc!.paths[openApiPath(WORKBENCH_API_ROUTES.bots)]?.get).toBeDefined()
   })
 })
 
