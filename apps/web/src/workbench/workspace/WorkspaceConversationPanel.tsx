@@ -434,7 +434,8 @@ export function WorkspaceConversationPanel({
   )
 
   // 切换用户/Bot/工作区：复位个人阅读态，注册新的阅读状态；离开时保存滚动位置并注销阅读状态。
-  useEffect(() => {
+  // 使用 useLayoutEffect 且声明在初始定位之前：保证首次挂载/切换时先复位再定位，避免被动 effect 覆盖定位结果。
+  useLayoutEffect(() => {
     const key = `${userId}:${workspaceId}:${bot.id}`
     restoreDoneKeyRef.current = null
     scrollReadyKeyRef.current = null
