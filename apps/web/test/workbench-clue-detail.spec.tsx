@@ -338,7 +338,7 @@ describe('线索详情页：未受理线索（unassigned / assigned）', () => {
 })
 
 describe('线索详情页：只读骨架（verifying / closed / converted）与无权空态', () => {
-  it('verifying 线索显示只读详情与「进入工作区」入口，不渲染三栏/右栏', async () => {
+  it('verifying 线索显示只读详情与「进入工作区」入口及主管转派/督办入口，不渲染三栏/右栏', async () => {
     renderDemo({ path: cluePath(WORKBENCH_CLUE_IDS.c) })
     await waitForDetailTitle(
       WORKBENCH_RECORD_NUMBERS.clues.c,
@@ -349,12 +349,12 @@ describe('线索详情页：只读骨架（verifying / closed / converted）与�
     expect(document.querySelector('.ne-workbench__workspace')).toBeNull()
     expect(screen.queryByText('成果已就绪')).toBeNull()
     expect(screen.getByRole('button', { name: '进入工作区' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '转派' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '督办' })).toBeInTheDocument()
     for (const name of [
       '分派',
       '退回未分派',
       '受理',
-      '转派',
-      '督办',
       '结案',
       '确认转案',
       '查看工作区',

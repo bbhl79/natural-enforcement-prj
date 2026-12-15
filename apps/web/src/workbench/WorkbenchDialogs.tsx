@@ -9,17 +9,25 @@ import {
   CLUE_SOURCE_LABELS,
   CLUE_SOURCES,
   DEMO_ROLE_LABELS,
+  type CaseRecord,
   type ClueRecord,
   type CreateClueRequest,
   type DemoActor,
+  type SupervisionRecord,
+  type SupervisionTargetType,
 } from '@ne/contracts'
 import {
+  useAppendWorkbenchSupervisionMutation,
   useAssignWorkbenchClueMutation,
   useCreateWorkbenchClueMutation,
   useGetWorkbenchAssignableUsersQuery,
+  useGetWorkbenchSupervisionsQuery,
+  useReassignWorkbenchCaseMutation,
+  useReassignWorkbenchClueMutation,
   useReturnWorkbenchClueToUnassignedMutation,
 } from '../api.js'
 import { failureOfError, failureText, type Failure } from '../session/failure.js'
+import { SupervisionHistoryList } from './SupervisionHistory.js'
 
 function modalErrorText(failure: Failure): string {
   if (
@@ -230,6 +238,8 @@ export interface AssignClueModalTarget {
   readonly title: string
   readonly revision: number
   readonly currentAssigneeId?: string | null
+  /** 转派目标类型：默认线索；案件转派走案件端点 */
+  readonly targetType?: 'clue' | 'case'
 }
 
 export interface AssignClueModalProps {
@@ -238,7 +248,7 @@ export interface AssignClueModalProps {
   /** 转派模式展示转派说明；分派/转派共用同一承办人目录与单选控件 */
   mode?: 'assign' | 'reassign'
   onCancel: () => void
-  onSuccess: (clue: ClueRecord, assignee: DemoActor) => void
+  onSuccess: (clue: ClueRecord | CaseRecord, assignee: DemoActor) => void
   onConflict: () => void
   onAfterClose?: () => void
 }
@@ -258,13 +268,18 @@ export function AssignClueModal({
 }: AssignClueModalProps) {
   const formId = useId()
   const [form] = Form.useForm<AssignFormValues>()
-  const [assignClue, { isLoading }] = useAssignWorkbenchClueMutation()
+  const [assignClue, { isLoading: assigning }] = useAssignWorkbenchClueMutation()
+  const [reassignClue, { isLoading: reassigningClue }] = useReassignWorkbenchClueMutation()
+  const [reassignCase, { isLoading: reassigningCase }] = useReassignWorkbenchCaseMutation()
   const usersQuery = useGetWorkbenchAssignableUsersQuery(undefined, { skip: !open })
   const [submitError, setSubmitError] = useState<string | null>(null)
   const submittingRef = useRef(false)
 
   const users = usersQuery.data ?? []
-  const title = mode === 'reassign' ? '转派线索' : '分派线索'
+  const targetType = clue?.targetType ?? 'clue'
+  const title =
+    mode === 'reassign' ? (targetType === 'case' ? '转派案件' : '转派线索') : '分派线索'
+  const isLoading = assigning || reassigningClue || reassigningCase
 
   const handleSubmit = async (values: AssignFormValues): Promise<void> => {
     if (submittingRef.current || !clue) return
@@ -276,11 +291,17 @@ export function AssignClueModal({
       setSubmitError('请选择有效承办人')
       return
     }
+    const body = { assigneeId: values.assigneeId, expectedRevision: clue.revision }
     try {
-      const updated = await assignClue({
-        clueId: clue.id,
-        body: { assigneeId: values.assigneeId, expectedRevision: clue.revision },
-      }).unwrap()
+      let updated: ClueRecord | CaseRecord
+      if (mode === 'reassign') {
+        updated =
+          targetType === 'case'
+            ? await reassignCase({ caseId: clue.id, body }).unwrap()
+            : await reassignClue({ clueId: clue.id, body }).unwrap()
+      } else {
+        updated = await assignClue({ clueId: clue.id, body }).unwrap()
+      }
       submittingRef.current = false
       onSuccess(updated, selected)
     } catch (caught) {
@@ -494,6 +515,155 @@ export function ReturnToUnassignedModal({
         </div>
       ) : null}
     </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 督办（历史只读 + 追加要求） ----------
+
+export interface SupervisionModalTarget {
+  readonly targetType: SupervisionTargetType
+  readonly targetId: string
+  readonly recordNo: string
+  readonly title: string
+  readonly revision: number
+}
+
+export interface SupervisionModalProps {
+  open: boolean
+  target: SupervisionModalTarget | null
+  onCancel: () => void
+  onSuccess: (supervision: SupervisionRecord) => void
+  onConflict: () => void
+  onAfterClose?: () => void
+}
+
+interface SupervisionFormValues {
+  requirement: string
+}
+
+export function SupervisionModal({
+  open,
+  target,
+  onCancel,
+  onSuccess,
+  onConflict,
+  onAfterClose,
+}: SupervisionModalProps) {
+  const formId = useId()
+  const [form] = Form.useForm<SupervisionFormValues>()
+  const [appendSupervision, { isLoading }] = useAppendWorkbenchSupervisionMutation()
+  const historyQuery = useGetWorkbenchSupervisionsQuery(
+    {
+      targetType: target?.targetType ?? 'clue',
+      targetId: target?.targetId ?? '',
+    },
+    { skip: !open || !target },
+  )
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+  const targetType = target?.targetType ?? 'clue'
+  const title = targetType === 'case' ? '督办案件' : '督办线索'
+
+  const handleSubmit = async (values: SupervisionFormValues): Promise<void> => {
+    if (submittingRef.current || !target) return
+    const requirement = values.requirement.trim()
+    if (requirement.length === 0 || requirement.length > 500) return
+    submittingRef.current = true
+    setSubmitError(null)
+    try {
+      const created = await appendSupervision({
+        targetType: target.targetType,
+        targetId: target.targetId,
+        body: { requirement, expectedRevision: target.revision },
+      }).unwrap()
+      submittingRef.current = false
+      onSuccess(created)
+    } catch (caught) {
+      submittingRef.current = false
+      const failure = failureOfError(caught)
+      if (isStateConflict(failure)) {
+        onConflict()
+        return
+      }
+      setSubmitError(modalErrorText(failure))
+    }
+  }
+
+  const handleCancel = (): void => {
+    if (submittingRef.current) return
+    onCancel()
+  }
+
+  useModalOpenLifecycle(
+    open,
+    () => {
+      setSubmitError(null)
+      submittingRef.current = false
+      form.resetFields()
+    },
+    handleCancel,
+    onAfterClose,
+  )
+
+  if (!open || !target) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title={title}
+        okText="确认督办"
+        cancelText="取消"
+        confirmLoading={isLoading}
+        onOk={() => form.submit()}
+        onCancel={handleCancel}
+        okButtonProps={{ autoInsertSpace: false }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        width={560}
+      >
+        <p className="ne-workbench__modal-target">
+          {target.recordNo} {target.title}
+        </p>
+        <section className="ne-workbench__supervision-history" aria-label="历史督办记录">
+          <h3 className="ne-workbench__supervision-heading">历史督办记录</h3>
+          <SupervisionHistoryList
+            records={historyQuery.data ?? []}
+            loading={historyQuery.isFetching && historyQuery.data === undefined}
+            error={historyQuery.isError}
+            onRetry={() => void historyQuery.refetch()}
+          />
+        </section>
+        <Form
+          form={form}
+          name={formId}
+          layout="vertical"
+          onFinish={(values) => void handleSubmit(values)}
+          data-testid="workbench-supervision-form"
+        >
+          <Form.Item
+            name="requirement"
+            label="督办要求"
+            required
+            rules={[
+              {
+                validator: async (_rule, value: unknown) => {
+                  const trimmed = typeof value === 'string' ? value.trim() : ''
+                  if (trimmed.length === 0) throw new Error('请输入督办要求')
+                  if (trimmed.length > 500) throw new Error('督办要求不能超过 500 字')
+                },
+              },
+            ]}
+          >
+            <Input.TextArea rows={4} placeholder="请输入督办要求（1–500 字）" />
+          </Form.Item>
+        </Form>
+        {submitError ? (
+          <div className="ne-workbench__modal-error" role="alert">
+            {submitError}
+          </div>
+        ) : null}
+      </Modal>
     </ConfigProvider>
   )
 }

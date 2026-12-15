@@ -25,6 +25,7 @@ import { resolveDemoActor } from './actor.js'
 import { handleClueApiRequest } from './api/clues.js'
 import { handleConversationApiRequest } from './api/conversations.js'
 import { handleDeliverableApiRequest } from './api/deliverables.js'
+import { handleReassignSupervisionApiRequest } from './api/reassign-supervision.js'
 import { handleWorkspaceApiRequest } from './api/workspaces.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
 import {
@@ -425,6 +426,9 @@ function createWorkbenchDemoHandler(
     }
     const conversationResponse = await handleConversationApiRequest(apiContext, runtime)
     if (conversationResponse !== null) return conversationResponse
+
+    const reassignSupervisionResponse = await handleReassignSupervisionApiRequest(apiContext)
+    if (reassignSupervisionResponse !== null) return reassignSupervisionResponse
 
     const workspaceResponse = await handleWorkspaceApiRequest(apiContext)
     if (workspaceResponse !== null) return workspaceResponse
