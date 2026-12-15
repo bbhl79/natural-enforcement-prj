@@ -27,6 +27,7 @@ const variables: Readonly<Record<string, string>> = {
   '--ne-color-danger-tint': tint.dangerTint,
   '--ne-color-danger-line': tint.dangerLine,
   '--ne-color-danger-ring': tint.dangerRing,
+  '--ne-color-backdrop': tint.backdrop,
   '--ne-color-on-brand': color.onBrand,
   '--ne-color-brand-line': color.brandLine,
   '--ne-color-brand-muted': color.brandMuted,

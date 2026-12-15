@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveDemoActor } from '../workbench/actor.js'
@@ -73,6 +73,8 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   const view = isList || isClue || isWorkspace ? null : viewOf(route)
   const title = view?.title
   const headingRef = useRef<HTMLHeadingElement>(null)
+  // 左栏折叠是瞬态界面状态：由路由层持有，SPA 内切换页面保持，刷新（重新挂载）恢复展开。
+  const [railCollapsed, setRailCollapsed] = useState(false)
 
   useEffect(() => {
     if (title === undefined) return
@@ -91,6 +93,8 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
       <WorkbenchWorkspace
         workspaceId={route.workspaceId}
         botId={route.kind === 'bot' ? route.botId : null}
+        railCollapsed={railCollapsed}
+        onToggleRailCollapsed={() => setRailCollapsed((current) => !current)}
       />
     )
   }

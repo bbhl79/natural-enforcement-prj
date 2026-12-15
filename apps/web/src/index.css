@@ -1724,15 +1724,35 @@ select.ne-input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
   *,
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 
-  .ne-workbench__streaming-dot {
-    animation: none;
+  .ne-workbench__streaming-dot,
+  .ne-workbench__messages,
+  .ant-spin-dot,
+  .ant-spin-dot-item,
+  .ant-motion-collapse,
+  .ant-modal,
+  .ant-drawer {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  .ne-workbench__drawer-layer,
+  .ne-workbench__drawer-layer * {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -2334,6 +2354,75 @@ select.ne-input {
   border-right: 1px solid var(--ne-color-border);
 }
 
+.ne-workbench__rail--collapsed {
+  width: 64px;
+  padding: 16px 8px;
+}
+
+.ne-workbench__rail-head {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ne-workbench__rail--collapsed .ne-workbench__rail-head {
+  justify-content: center;
+}
+
+.ne-workbench__rail-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-md);
+  cursor: pointer;
+}
+
+.ne-workbench__rail-collapse:hover {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-workbench__rail-collapse-label {
+  font-size: 12px;
+}
+
+.ne-workbench__rail-glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: var(--ne-radius-sm);
+}
+
+.ne-workbench__rail--collapsed .ne-workbench__rail-heading,
+.ne-workbench__rail--collapsed .ne-workbench__rail-bot-name,
+.ne-workbench__rail--collapsed .ne-workbench__rail-workspace-no,
+.ne-workbench__rail--collapsed .ne-workbench__rail-workspace-title,
+.ne-workbench__rail--collapsed .ne-workbench__rail-bot-status,
+.ne-workbench__rail--collapsed .ne-workbench__rail-unread {
+  display: none;
+}
+
+.ne-workbench__rail--collapsed .ne-workbench__rail-button {
+  justify-content: center;
+  gap: 0;
+  padding: 6px;
+}
+
 .ne-workbench__rail-section {
   display: flex;
   flex-direction: column;
@@ -2356,6 +2445,7 @@ select.ne-input {
 }
 
 .ne-workbench__rail-button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2386,6 +2476,7 @@ select.ne-input {
 }
 
 .ne-workbench__rail-bot-name {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2430,9 +2521,45 @@ select.ne-input {
 }
 
 .ne-workbench__rail-workspace-title {
+  display: -webkit-box;
   flex: 1 1 120px;
   min-width: 0;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* 截断文本全文浮层：悬停走 title，聚焦/点击由组件渲染此浮层，绝对定位不改变截断高度。 */
+.ne-truncated__full {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  max-width: min(420px, 80vw);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-md);
+  box-shadow: var(--ne-shadow-card);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.ne-workbench__rail-full {
+  right: 8px;
+  left: 8px;
+  max-width: none;
+}
+
+.ne-workbench__ws-title-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ne-workbench__rail-unread {
@@ -2875,52 +3002,135 @@ select.ne-input {
   color: var(--ne-color-text-muted);
 }
 
+/* ---------- 办案工作页：窄屏抽屉（<1200px）与移动端叠加（≤760px） ---------- */
+
+.ne-workbench__workspace {
+  position: relative;
+}
+
+.ne-workbench__drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+}
+
+.ne-workbench__drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--ne-color-backdrop);
+}
+
+.ne-workbench__drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ne-color-surface);
+  box-shadow: var(--ne-shadow-float);
+}
+
+.ne-workbench__drawer--left {
+  left: 0;
+  width: min(86vw, 300px);
+  border-right: 1px solid var(--ne-color-border);
+}
+
+.ne-workbench__drawer--right {
+  right: 0;
+  width: min(94vw, 420px);
+  border-left: 1px solid var(--ne-color-border);
+}
+
+.ne-workbench__drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 14px 8px;
+}
+
+.ne-workbench__drawer-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__drawer-close {
+  flex: none;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ne-color-text-secondary);
+  background: var(--ne-color-surface);
+  border: 1px solid var(--ne-color-border-strong);
+  border-radius: var(--ne-radius-md);
+  cursor: pointer;
+}
+
+.ne-workbench__drawer-close:hover {
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-tint);
+}
+
+.ne-workbench__drawer--left .ne-workbench__rail {
+  flex: 1;
+  width: 100%;
+  overflow: visible;
+  border-right: 0;
+}
+
+.ne-workbench__drawer--right .ne-workbench__deliverables {
+  flex: 1;
+  width: 100%;
+  overflow: visible;
+  border-left: 0;
+}
+
 @media (max-width: 1199px) {
   .ne-workbench__workspace {
     flex-direction: column;
-    overflow-y: auto;
-  }
-
-  .ne-workbench__rail {
-    width: 100%;
-    overflow: visible;
-    border-right: 0;
-    border-bottom: 1px solid var(--ne-color-border);
-  }
-
-  .ne-workbench__rail-list {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .ne-workbench__rail-button {
-    width: auto;
-    max-width: 100%;
+    overflow: hidden;
   }
 
   .ne-workbench__center {
-    flex: none;
-    min-height: 60vh;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .ne-workbench__ws-header {
+    padding: 12px 16px 10px;
+  }
+
+  .ne-workbench__ws-actions {
+    max-width: 100%;
+  }
+
+  .ne-workbench__ws-actions .ant-btn {
+    max-width: 100%;
   }
 
   .ne-workbench__conversation {
-    overflow: visible;
+    overflow: hidden;
   }
 
   .ne-workbench__messages {
-    overflow: visible;
+    overflow-y: auto;
     max-height: none;
   }
 
   .ne-workbench__composer-input {
     font-size: 16px;
-  }
-
-  .ne-workbench__deliverables {
-    width: 100%;
-    overflow: visible;
-    border-left: 0;
-    border-top: 1px solid var(--ne-color-border);
   }
 }
 
@@ -2942,8 +3152,53 @@ select.ne-input {
     padding: 12px;
   }
 
-  .ne-workbench__ws-actions .ant-btn {
+  .ne-workbench__rail-list,
+  .ne-workbench__rail-section,
+  .ne-workbench__history-top,
+  .ne-workbench__deliverables-list,
+  .ne-workbench__suggestions,
+  .ne-workbench__ws-actions,
+  .ne-workbench__composer,
+  .ne-workbench__dialog-actions,
+  .ne-workbench__deliverable-linkage-actions,
+  .ne-workbench__action-row,
+  .ne-deliverable-switcher__list,
+  .ne-deliverable-versions__list,
+  .ne-deliverable-version__actions,
+  .ne-deliverable-meta,
+  .ne-workbench__ws-meta {
+    gap: 8px;
+  }
+
+  .ne-workbench button,
+  .ne-workbench .ant-btn,
+  .ne-workbench .ne-workbench__rail-button,
+  .ne-workbench .ne-workbench__scroll-bottom,
+  .ne-workbench .ne-workbench__load-earlier,
+  .ne-workbench .ne-workbench__suggestion,
+  .ne-workbench .ne-workbench__deliverable-card,
+  .ne-workbench .ne-deliverable-switcher__option,
+  .ne-workbench .ne-deliverable-version__select,
+  .ne-workbench .ne-deliverable-note__input,
+  .ne-workbench .ne-workbench__search-input,
+  .ant-modal .ant-btn {
     min-height: 40px;
+    min-width: 40px;
+  }
+
+  .ne-workbench .ant-input,
+  .ne-workbench .ant-select-selector,
+  .ne-workbench .ant-input-affix-wrapper,
+  .ant-modal .ant-input,
+  .ant-modal .ant-select-selector {
+    min-height: 40px;
+  }
+
+  .ne-workbench :where(input, textarea, select),
+  .ne-workbench .ant-select-selection-search-input,
+  .ant-modal :where(input, textarea, select),
+  .ant-modal .ant-select-selection-search-input {
+    font-size: 16px;
   }
 }
 
@@ -2954,6 +3209,10 @@ select.ne-input {
     overflow: visible;
   }
 
+  .ne-shell--workbench .ne-shell__body {
+    overflow: visible;
+  }
+
   .ne-shell--workbench .ne-shell__content {
     overflow: visible;
   }
@@ -2961,6 +3220,22 @@ select.ne-input {
   .ne-workbench__workspace-root,
   .ne-workbench__workspace {
     min-height: 0;
+    overflow: visible;
+  }
+
+  .ne-workbench__center,
+  .ne-workbench__conversation {
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .ne-workbench__messages {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .ne-workbench__rail,
+  .ne-workbench__deliverables {
     overflow: visible;
   }
 }

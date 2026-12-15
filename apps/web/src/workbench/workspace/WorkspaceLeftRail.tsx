@@ -2,6 +2,7 @@
 // 上段固定目录顺序 3 个 Bot；下段可访问工作区列表（当前工作区选中 + 未读合计聚合）。
 // 同一 Bot 项多个标识并存按「生成中 > 失败警示 > 未读条数（99+）> 草稿」只显示一个主标识；
 // 原生按钮、自然 Tab 顺序，当前项用 aria-current="true"；桌面切换后焦点留在所点按钮。
+import { useState } from 'react'
 import type { BotDefinition, BotId, ConversationGenerationStatus } from '@ne/contracts'
 import {
   formatUnreadAriaLabel,
@@ -31,6 +32,10 @@ export interface WorkspaceLeftRailProps {
   readonly draftBots?: Readonly<Partial<Record<BotId, boolean>>>
   /** 各工作区未读合计（按 workspaceId 索引；用于左栏工作区项聚合显示） */
   readonly unreadTotalsByWorkspace?: Readonly<Record<string, number>>
+  /** 桌面左栏折叠态（瞬态界面状态，默认展开）；抽屉中始终按展开显示 */
+  readonly collapsed?: boolean
+  /** 提供时渲染折叠/展开开关；抽屉中不传，不渲染折叠开关 */
+  readonly onToggleCollapsed?: () => void
   readonly onSelectBot: (botId: BotId) => void
   readonly onSelectWorkspace: (workspaceId: string, trigger?: HTMLElement | null) => void
 }
@@ -50,11 +55,38 @@ export function WorkspaceLeftRail({
   unreadByBot,
   draftBots,
   unreadTotalsByWorkspace,
+  collapsed = false,
+  onToggleCollapsed,
   onSelectBot,
   onSelectWorkspace,
 }: WorkspaceLeftRailProps) {
+  const [revealedKey, setRevealedKey] = useState<string | null>(null)
   return (
-    <aside className="ne-workbench__rail" aria-label="Bot 与工作区" data-testid="workbench-rail">
+    <aside
+      className={
+        collapsed ? 'ne-workbench__rail ne-workbench__rail--collapsed' : 'ne-workbench__rail'
+      }
+      aria-label="Bot 与工作区"
+      data-testid="workbench-rail"
+      data-collapsed={collapsed ? 'true' : 'false'}
+    >
+      {onToggleCollapsed ? (
+        <div className="ne-workbench__rail-head">
+          <button
+            type="button"
+            className="ne-workbench__rail-collapse"
+            data-testid="workbench-rail-collapse"
+            aria-label={collapsed ? '展开左栏' : '折叠左栏'}
+            aria-expanded={!collapsed}
+            onClick={onToggleCollapsed}
+          >
+            <span aria-hidden="true">{collapsed ? '»' : '«'}</span>
+            {collapsed ? null : (
+              <span className="ne-workbench__rail-collapse-label">收起</span>
+            )}
+          </button>
+        </div>
+      ) : null}
       <nav className="ne-workbench__rail-section" aria-label="Bot 目录">
         <div className="ne-workbench__rail-heading">Bot</div>
         <div className="ne-workbench__rail-list">
@@ -63,6 +95,16 @@ export function WorkspaceLeftRail({
             const status = hasSelectedWorkspace ? botStatuses?.[bot.id] : undefined
             const unreadCount = hasSelectedWorkspace ? (unreadByBot?.[bot.id] ?? 0) : 0
             const hasDraft = hasSelectedWorkspace && draftBots?.[bot.id] === true
+            const badgeLabel =
+              status === 'streaming'
+                ? '生成中'
+                : status === 'failed'
+                  ? `${bot.name}：回复生成失败`
+                  : unreadCount > 0
+                    ? formatUnreadAriaLabel(unreadCount)
+                    : hasDraft
+                      ? '草稿'
+                      : null
             const badge =
               status === 'streaming' ? (
                 <span
@@ -104,19 +146,44 @@ export function WorkspaceLeftRail({
                   草稿
                 </span>
               ) : null
+            const botKey = `bot:${bot.id}`
             return (
               <button
                 key={bot.id}
                 type="button"
                 className="ne-workbench__rail-button ne-workbench__rail-bot"
                 aria-current={active ? 'true' : undefined}
+                aria-label={
+                  badgeLabel === null ? bot.name : `${bot.name}，${badgeLabel}`
+                }
                 data-testid={`workbench-rail-bot-${bot.id}`}
                 data-generation-status={status}
                 title={bot.name}
-                onClick={() => onSelectBot(bot.id)}
+                onFocus={() => setRevealedKey(botKey)}
+                onBlur={() =>
+                  setRevealedKey((current) => (current === botKey ? null : current))
+                }
+                onClick={() => {
+                  setRevealedKey(botKey)
+                  onSelectBot(bot.id)
+                }}
               >
+                {collapsed ? (
+                  <span className="ne-workbench__rail-glyph" aria-hidden="true">
+                    {Array.from(bot.name)[0] ?? ''}
+                  </span>
+                ) : null}
                 <span className="ne-workbench__rail-bot-name">{bot.name}</span>
                 {badge}
+                {revealedKey === botKey ? (
+                  <span
+                    className="ne-truncated__full ne-workbench__rail-full"
+                    role="tooltip"
+                    data-testid={`workbench-rail-bot-full-${bot.id}`}
+                  >
+                    {bot.name}
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -131,17 +198,33 @@ export function WorkspaceLeftRail({
               unreadTotalsByWorkspace?.[item.workspaceId] ??
               (current ? (unreadTotal ?? 0) : 0)
             const showUnread = current || total > 0
+            const workspaceKey = `ws:${item.workspaceId}`
+            const fullLabel = `${item.recordNo} ${item.title}`
             return (
               <button
                 key={item.workspaceId}
                 type="button"
                 className="ne-workbench__rail-button ne-workbench__rail-workspace"
                 aria-current={current ? 'true' : undefined}
-                aria-label={`${item.recordNo} ${item.title}`}
+                aria-label={fullLabel}
                 data-testid={`workbench-rail-workspace-${item.workspaceId}`}
-                title={`${item.recordNo} ${item.title}`}
-                onClick={(event) => onSelectWorkspace(item.workspaceId, event.currentTarget)}
+                title={fullLabel}
+                onFocus={() => setRevealedKey(workspaceKey)}
+                onBlur={() =>
+                  setRevealedKey((currentKey) =>
+                    currentKey === workspaceKey ? null : currentKey,
+                  )
+                }
+                onClick={(event) => {
+                  setRevealedKey(workspaceKey)
+                  onSelectWorkspace(item.workspaceId, event.currentTarget)
+                }}
               >
+                {collapsed ? (
+                  <span className="ne-workbench__rail-glyph" aria-hidden="true">
+                    {Array.from(item.title)[0] ?? ''}
+                  </span>
+                ) : null}
                 <span className="ne-workbench__rail-workspace-no">{item.recordNo}</span>
                 <span className="ne-workbench__rail-workspace-title">{item.title}</span>
                 {showUnread ? (
@@ -156,6 +239,15 @@ export function WorkspaceLeftRail({
                     data-unread-count={total}
                   >
                     未读 {formatUnreadCount(total)}
+                  </span>
+                ) : null}
+                {revealedKey === workspaceKey ? (
+                  <span
+                    className="ne-truncated__full ne-workbench__rail-full"
+                    role="tooltip"
+                    data-testid={`workbench-rail-workspace-full-${item.workspaceId}`}
+                  >
+                    {fullLabel}
                   </span>
                 ) : null}
               </button>
