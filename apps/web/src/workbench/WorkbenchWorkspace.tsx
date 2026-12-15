@@ -58,8 +58,10 @@ import {
 } from './workspace/WorkspaceLeftRail.js'
 import {
   AssignClueModal,
+  CloseClueModal,
   SupervisionModal,
   type AssignClueModalTarget,
+  type CloseClueModalTarget,
   type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
 import { SupervisionHistoryList } from './SupervisionHistory.js'
@@ -115,6 +117,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const [deletedDeliverableIds, setDeletedDeliverableIds] = useState<readonly string[]>([])
   const [reassignOpen, setReassignOpen] = useState(false)
   const [superviseOpen, setSuperviseOpen] = useState(false)
+  const [closeOpen, setCloseOpen] = useState(false)
   const [workspaceFeedback, setWorkspaceFeedback] = useState<{
     tone: 'success' | 'error'
     text: string
@@ -171,6 +174,11 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const showWorkspaceSupervise = Boolean(
     accessDecision?.actions.supervise.visible && accessDecision.actions.supervise.enabled,
   )
+  const showWorkspaceCloseClue = Boolean(
+    accessDecision?.actions.closeClue.visible &&
+      accessDecision.actions.closeClue.enabled &&
+      detail?.record.recordType === 'clue',
+  )
   const supervisionsQuery = useGetWorkbenchSupervisionsQuery(
     {
       targetType: detail?.record.recordType ?? 'clue',
@@ -183,6 +191,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   useEffect(() => {
     setReassignOpen(false)
     setSuperviseOpen(false)
+    setCloseOpen(false)
     setWorkspaceFeedback(null)
   }, [workspaceId, actorIdValue])
 
@@ -633,9 +642,20 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
         revision: detail.record.revision,
       }
     : null
+  const workspaceCloseTarget: CloseClueModalTarget | null =
+    detail && detail.record.recordType === 'clue'
+      ? {
+          id: detail.record.id,
+          clueNo: detail.record.recordNo,
+          title: detail.record.title,
+          revision: detail.record.revision,
+          hasWorkspace: detail.record.workspaceId !== null,
+        }
+      : null
 
   const moreMenuItems: Array<{ key: string; label: string }> = []
   if (showWorkspaceReassign) moreMenuItems.push({ key: 'reassign', label: '转派' })
+  if (showWorkspaceCloseClue) moreMenuItems.push({ key: 'close', label: '结案' })
   if (showWorkspaceSupervise) moreMenuItems.push({ key: 'supervise', label: '督办' })
 
   const returnWorkspaceFocus = (): void => {
@@ -656,6 +676,13 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     if (info.key === 'supervise') {
       setWorkspaceFeedback(null)
       setSuperviseOpen(true)
+      return
+    }
+    if (info.key === 'close') {
+      setWorkspaceFeedback(null)
+      draftsGuard.requestLeave(() => setCloseOpen(true), {
+        returnFocusTo: moreButtonRef.current,
+      })
     }
   }
 
@@ -855,6 +882,27 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
         }}
         onConflict={() => {
           setSuperviseOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          refreshWorkspaceAfterConflict()
+        }}
+      />
+      <CloseClueModal
+        open={closeOpen && workspaceCloseTarget !== null}
+        clue={workspaceCloseTarget}
+        onCancel={() => {
+          setCloseOpen(false)
+          returnWorkspaceFocus()
+        }}
+        onAfterClose={returnWorkspaceFocus}
+        onSuccess={() => {
+          setCloseOpen(false)
+          returnWorkspaceFocus()
+          setWorkspaceFeedback({ tone: 'success', text: '线索已结案' })
+          refreshWorkspaceAfterConflict()
+        }}
+        onConflict={() => {
+          setCloseOpen(false)
           returnWorkspaceFocus()
           setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
           refreshWorkspaceAfterConflict()

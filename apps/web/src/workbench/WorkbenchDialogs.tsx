@@ -6,10 +6,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, ConfigProvider, Form, Input, Modal, Radio, Select } from 'antd'
 import {
+  CLUE_CLOSE_DISPOSITION_LABELS,
+  CLUE_CLOSE_REASON_LABELS,
   CLUE_SOURCE_LABELS,
   CLUE_SOURCES,
   DEMO_ROLE_LABELS,
   type CaseRecord,
+  type ClueCloseDisposition,
+  type ClueCloseReason,
   type ClueRecord,
   type CreateClueRequest,
   type DemoActor,
@@ -19,6 +23,7 @@ import {
 import {
   useAppendWorkbenchSupervisionMutation,
   useAssignWorkbenchClueMutation,
+  useCloseWorkbenchClueMutation,
   useCreateWorkbenchClueMutation,
   useGetWorkbenchAssignableUsersQuery,
   useGetWorkbenchSupervisionsQuery,
@@ -515,6 +520,243 @@ export function ReturnToUnassignedModal({
         </div>
       ) : null}
     </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 线索结案（理由 + 去向联动校验） ----------
+
+export const CLUE_CLOSE_CONFIRM_TEXT_WITH_WORKSPACE =
+  '结案后工作区、对话与成果转为只读，不可再督办、转派或转案'
+export const CLUE_CLOSE_CONFIRM_TEXT_WITHOUT_WORKSPACE =
+  '结案后详情只读，不可再分派、转派或督办'
+
+export interface CloseClueModalTarget {
+  readonly id: string
+  readonly clueNo: string
+  readonly title: string
+  readonly revision: number
+  readonly hasWorkspace: boolean
+}
+
+export interface CloseClueModalProps {
+  open: boolean
+  clue: CloseClueModalTarget | null
+  onCancel: () => void
+  onSuccess: (clue: ClueRecord) => void
+  onConflict: () => void
+  onAfterClose?: () => void
+}
+
+interface CloseClueFormValues {
+  reasonKind: ClueCloseReason['kind']
+  reasonNote?: string
+  dispositionKind: ClueCloseDisposition['kind']
+  transferredDetail?: string
+  mergedDetail?: string
+}
+
+export function CloseClueModal({
+  open,
+  clue,
+  onCancel,
+  onSuccess,
+  onConflict,
+  onAfterClose,
+}: CloseClueModalProps) {
+  const formId = useId()
+  const [form] = Form.useForm<CloseClueFormValues>()
+  const reasonKind = Form.useWatch('reasonKind', form)
+  const dispositionKind = Form.useWatch('dispositionKind', form)
+  const [closeClue, { isLoading }] = useCloseWorkbenchClueMutation()
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+
+  const handleSubmit = async (values: CloseClueFormValues): Promise<void> => {
+    if (submittingRef.current || !clue) return
+    const reason: ClueCloseReason =
+      values.reasonKind === 'other'
+        ? { kind: 'other', note: (values.reasonNote ?? '').trim() }
+        : { kind: values.reasonKind, note: null }
+    let disposition: ClueCloseDisposition
+    if (values.dispositionKind === 'transferred') {
+      disposition = {
+        kind: 'transferred',
+        detail: (values.transferredDetail ?? '').trim(),
+      }
+    } else if (values.dispositionKind === 'merged') {
+      const detail = (values.mergedDetail ?? '').trim()
+      disposition = { kind: 'merged', detail: detail.length > 0 ? detail : null }
+    } else {
+      disposition = { kind: values.dispositionKind, detail: null }
+    }
+    if (reason.kind === 'other' && (reason.note === null || reason.note.length === 0)) return
+    if (
+      disposition.kind === 'transferred' &&
+      (disposition.detail === null || disposition.detail.length === 0)
+    ) {
+      return
+    }
+    submittingRef.current = true
+    setSubmitError(null)
+    try {
+      const updated = await closeClue({
+        clueId: clue.id,
+        body: { reason, disposition, expectedRevision: clue.revision },
+      }).unwrap()
+      submittingRef.current = false
+      onSuccess(updated)
+    } catch (caught) {
+      submittingRef.current = false
+      const failure = failureOfError(caught)
+      if (isStateConflict(failure)) {
+        onConflict()
+        return
+      }
+      setSubmitError(modalErrorText(failure))
+    }
+  }
+
+  const handleCancel = (): void => {
+    if (submittingRef.current) return
+    onCancel()
+  }
+
+  useModalOpenLifecycle(
+    open,
+    () => {
+      setSubmitError(null)
+      submittingRef.current = false
+      form.resetFields()
+    },
+    handleCancel,
+    onAfterClose,
+  )
+
+  if (!open || !clue) return null
+
+  const confirmText = clue.hasWorkspace
+    ? CLUE_CLOSE_CONFIRM_TEXT_WITH_WORKSPACE
+    : CLUE_CLOSE_CONFIRM_TEXT_WITHOUT_WORKSPACE
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="线索结案"
+        okText="确认结案"
+        cancelText="取消"
+        confirmLoading={isLoading}
+        onOk={() => form.submit()}
+        onCancel={handleCancel}
+        okButtonProps={{ autoInsertSpace: false, danger: true }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        width={560}
+      >
+        <p className="ne-workbench__modal-target">
+          {clue.clueNo} {clue.title}
+        </p>
+        <p
+          className="ne-workbench__modal-confirm-text"
+          data-testid="clue-close-confirm-text"
+        >
+          {confirmText}
+        </p>
+        <Form
+          form={form}
+          name={formId}
+          layout="vertical"
+          onFinish={(values) => void handleSubmit(values)}
+          data-testid="workbench-clue-close-form"
+        >
+          <Form.Item
+            name="reasonKind"
+            label="结案理由"
+            rules={[{ required: true, message: '请选择结案理由' }]}
+          >
+            <Radio.Group className="ne-workbench__assignee-options">
+              {(['invalid', 'duplicate', 'other'] as const).map((kind) => (
+                <Radio key={kind} value={kind}>
+                  {CLUE_CLOSE_REASON_LABELS[kind]}
+                </Radio>
+              ))}
+            </Radio.Group>
+          </Form.Item>
+          {reasonKind === 'other' ? (
+            <Form.Item
+              name="reasonNote"
+              label="补充说明"
+              required
+              rules={[
+                {
+                  validator: async (_rule, value: unknown) => {
+                    const trimmed = typeof value === 'string' ? value.trim() : ''
+                    if (trimmed.length === 0) throw new Error('请输入补充说明')
+                    if (trimmed.length > 500) throw new Error('补充说明不能超过 500 字')
+                  },
+                },
+              ]}
+            >
+              <Input.TextArea rows={3} placeholder="请输入补充说明（1–500 字）" />
+            </Form.Item>
+          ) : null}
+          <Form.Item
+            name="dispositionKind"
+            label="结案去向"
+            rules={[{ required: true, message: '请选择结案去向' }]}
+          >
+            <Radio.Group className="ne-workbench__assignee-options">
+              {(['transferred', 'archived', 'merged', 'none'] as const).map((kind) => (
+                <Radio key={kind} value={kind}>
+                  {CLUE_CLOSE_DISPOSITION_LABELS[kind]}
+                </Radio>
+              ))}
+            </Radio.Group>
+          </Form.Item>
+          {dispositionKind === 'transferred' ? (
+            <Form.Item
+              name="transferredDetail"
+              label="渠道说明"
+              required
+              rules={[
+                {
+                  validator: async (_rule, value: unknown) => {
+                    const trimmed = typeof value === 'string' ? value.trim() : ''
+                    if (trimmed.length === 0) throw new Error('请输入渠道说明')
+                    if (trimmed.length > 500) throw new Error('渠道说明不能超过 500 字')
+                  },
+                },
+              ]}
+            >
+              <Input.TextArea rows={3} placeholder="请输入渠道说明（1–500 字）" />
+            </Form.Item>
+          ) : null}
+          {dispositionKind === 'merged' ? (
+            <>
+              <Form.Item
+                name="mergedDetail"
+                label="目标编号或说明"
+                rules={[
+                  {
+                    validator: async (_rule, value: unknown) => {
+                      const trimmed = typeof value === 'string' ? value.trim() : ''
+                      if (trimmed.length > 500) throw new Error('目标编号或说明不能超过 500 字')
+                    },
+                  },
+                ]}
+              >
+                <Input.TextArea rows={3} placeholder="选填，请输入目标编号或说明（不超过 500 字）" />
+              </Form.Item>
+              <p className="ne-workbench__hint">并入其他线索或案件时不合并双方工作区、对话与成果。</p>
+            </>
+          ) : null}
+        </Form>
+        {submitError ? (
+          <div className="ne-workbench__modal-error" role="alert">
+            {submitError}
+          </div>
+        ) : null}
+      </Modal>
     </ConfigProvider>
   )
 }
