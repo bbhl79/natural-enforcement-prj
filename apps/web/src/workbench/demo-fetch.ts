@@ -19,9 +19,11 @@ import {
   type WorkbenchStatusFilter,
   type WorkbenchView,
 } from '@ne/contracts'
+import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { bootstrapWorkbenchDemoStorage } from './bootstrap.js'
 import { readRecordsStore, type WorkbenchRecordsData } from './records-store.js'
+import { createWorkbenchSessionGuard } from './session-guard.js'
 import {
   DemoStorageError,
   resolveLocalStorage,
@@ -29,12 +31,16 @@ import {
 } from './storage.js'
 
 export interface WorkbenchDemoFetchOptions {
-  /** 非 /api/workbench/* 请求的底层真实 fetch（测试注入 spy；缺省全局 fetch） */
+  /** 非 /api/workbench/* 请求与真实认证边界的底层真实 fetch（测试注入 spy；缺省全局 fetch） */
   realFetch?: typeof fetch
   localStorage?: Storage
   sessionStorage?: Storage
   /** 备份时间戳/种子时间覆盖；测试可注入固定值 */
   now?: () => string
+  /** 会话守卫的访问令牌来源覆盖（缺省读页内存 accessToken()） */
+  getAccessToken?: () => string | null
+  /** 会话守卫的静默刷新实现覆盖（缺省 browser-refresh refreshAccess） */
+  refreshAccess?: (fetchImpl: typeof fetch) => Promise<RefreshOutcome>
 }
 
 const WORKBENCH_PATH_PREFIX = '/api/workbench'
@@ -312,6 +318,7 @@ function recordsResponse(
 
 /**
  * 创建演示 fetch：只拦截 `/api/workbench/*`，其余请求原样交给 realFetch。
+ * 外层再经会话守卫（#201）：真实 `/auth/me` 确认、401 刷新失败回登录兜底。
  * 显式装配于 main.tsx（setApiFetch），不做任何环境/开关自动探测。
  */
 export function createWorkbenchDemoFetch(options: WorkbenchDemoFetchOptions = {}): typeof fetch {
@@ -324,6 +331,19 @@ export function createWorkbenchDemoFetch(options: WorkbenchDemoFetchOptions = {}
       return globalThis.fetch(input, init)
     })
 
+  const demoFetch = createWorkbenchDemoHandler(options, realFetch)
+  return createWorkbenchSessionGuard({
+    demoFetch,
+    realFetch,
+    getAccessToken: options.getAccessToken,
+    refreshAccess: options.refreshAccess,
+  })
+}
+
+function createWorkbenchDemoHandler(
+  options: WorkbenchDemoFetchOptions,
+  realFetch: typeof fetch,
+): typeof fetch {
   return async function workbenchDemoFetch(
     input: RequestInfo | URL,
     init?: RequestInit,

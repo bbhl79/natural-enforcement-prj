@@ -10,6 +10,7 @@ import {
   WORKBENCH_ERROR_CODES,
 } from '@ne/contracts'
 import { createWorkbenchDemoFetch } from '../src/workbench/demo-fetch.js'
+import { forgetAccessToken, rememberAccessToken } from '../src/session/memory.js'
 import { DEMO_ACTOR_KEY, DEMO_STORAGE_KEYS } from '../src/workbench/storage.js'
 import {
   WORKBENCH_ACTOR_IDS,
@@ -49,10 +50,20 @@ const TOKEN = 'demo-access-token'
 const H = { authorization: `Bearer ${TOKEN}` }
 
 afterEach(() => {
+  forgetAccessToken()
   vi.restoreAllMocks()
 })
 
-function makeFetch(overrides: { realFetch?: ReturnType<typeof vi.fn>; session?: Storage; local?: Storage } = {}) {
+function makeFetch(
+  overrides: {
+    realFetch?: ReturnType<typeof vi.fn>
+    session?: Storage
+    local?: Storage
+    token?: string | null
+  } = {},
+) {
+  if (overrides.token === null) forgetAccessToken()
+  else rememberAccessToken(overrides.token ?? TOKEN)
   const local = overrides.local ?? new MemoryStorage()
   const session = overrides.session ?? new MemoryStorage()
   const spy =
@@ -119,12 +130,12 @@ describe('只接管 /api/workbench/*，其余原样透传真实 fetch', () => {
 })
 
 describe('访问令牌为空返回 401，不返回演示数据', () => {
-  it('缺少 Authorization / 空 Bearer 令牌 → 401（HttpErrorSchema 包裹），不触碰真实 fetch', async () => {
-    const { fetch: demoFetch, spy, local } = makeFetch()
+  it('accessToken() 为空 → 401（HttpErrorSchema 包裹），即使带请求头也不放行、不触碰真实 fetch', async () => {
+    const { fetch: demoFetch, spy, local } = makeFetch({ token: null })
     const headerCases: Array<Record<string, string>> = [
       {},
+      { authorization: `Bearer ${TOKEN}` },
       { authorization: 'Bearer ' },
-      { authorization: 'Bearer' },
       { authorization: 'Basic abc' },
     ]
     for (const headers of headerCases) {
@@ -142,10 +153,13 @@ describe('访问令牌为空返回 401，不返回演示数据', () => {
   })
 
   it('携带非空 Bearer 令牌放行', async () => {
-    const { fetch: demoFetch } = makeFetch()
+    const { fetch: demoFetch, spy } = makeFetch()
     const { res, body } = await getJson(demoFetch, '/api/workbench/actor')
     expect(res.status).toBe(200)
     expect(DemoActorSchema.parse(body)).toEqual(WORKBENCH_SEED_ACTORS.supervisor)
+    // 会话守卫先做一次真实 /auth/me 确认
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(String(spy.mock.calls[0]?.[0])).toContain('/auth/me')
   })
 })
 
@@ -507,7 +521,10 @@ describe('未知工作台端点与损坏数据降级', () => {
       expect(body.statusCode).toBe(404)
       expect(body.message.length).toBeGreaterThan(0)
     }
-    expect(spy).not.toHaveBeenCalled()
+    // 真实 fetch 只被用于 /auth/me 会话确认，工作台端点绝不落到真实 fetch
+    const called = spy.mock.calls.map((call) => String(call[0]))
+    expect(called.length).toBeGreaterThan(0)
+    expect(called.every((url) => !url.includes('/api/workbench'))).toBe(true)
   })
 
   it('单条线索损坏时跳过该条，其余健康记录正常返回（不 500）', async () => {

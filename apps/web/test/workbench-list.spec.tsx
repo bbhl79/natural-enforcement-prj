@@ -87,13 +87,19 @@ function setup(options: SetupOptions = {}) {
     )
   }
   rememberAccessToken(TOKEN)
-  const realFetch = vi.fn(
-    async () =>
-      new Response(JSON.stringify({ statusCode: 404, message: '不应触达真实 fetch' }), {
-        status: 404,
+  const realFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(new Request(input, init).url).pathname
+    if (path === '/auth/me') {
+      return new Response(JSON.stringify({ message: 'session ok' }), {
+        status: 200,
         headers: { 'content-type': 'application/json' },
-      }),
-  )
+      })
+    }
+    return new Response(JSON.stringify({ statusCode: 404, message: '不应触达真实 fetch' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    })
+  })
   const base = createWorkbenchDemoFetch({
     realFetch: realFetch as unknown as typeof fetch,
     localStorage: local,
