@@ -14,6 +14,7 @@ import {
   type BotId,
   type CaseStatus,
   type ClueStatus,
+  type ConversationGenerationStatus,
   type DemoActor,
 } from '@ne/contracts'
 import {
@@ -104,6 +105,14 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           accessMode: detail.accessMode,
         })
   }, [actor, detail, workspaceId])
+
+  const botStatuses = useMemo(() => {
+    const statuses: Partial<Record<BotId, ConversationGenerationStatus>> = {}
+    for (const conversation of detail?.conversations ?? []) {
+      statuses[conversation.botId] = conversation.generationStatus
+    }
+    return statuses
+  }, [detail])
 
   const effectiveNoAccess = Boolean(
     noAccess ||
@@ -296,6 +305,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
           currentWorkspaceId={detail ? workspaceId : null}
           workspaces={railWorkspaces}
           unreadTotal={0}
+          botStatuses={botStatuses}
           onSelectBot={handleSelectBot}
           onSelectWorkspace={handleSelectWorkspace}
         />
@@ -352,7 +362,11 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             </div>
           </header>
           {detail ? (
-            <WorkspaceConversationPanel bot={activeBot} readonlyText={readonlyText} />
+            <WorkspaceConversationPanel
+              workspaceId={workspaceId}
+              bot={activeBot}
+              readonlyText={readonlyText}
+            />
           ) : (
             <div className="ne-workbench__conversation" data-testid="workbench-conversation">
               <h2 className="ne-workbench__conversation-title">{activeBot.name}</h2>

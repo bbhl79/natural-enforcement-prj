@@ -1,7 +1,7 @@
-// 办案工作页左栏（#203 / SPEC §7.4）：
+// 办案工作页左栏（#203 / SPEC §7.4；#204 补充对话生成状态占位）：
 // 上段固定目录顺序 3 个 Bot；下段可访问工作区列表（当前工作区选中 + 未读合计占位）。
 // 原生按钮、自然 Tab 顺序，当前项用 aria-current="true"；桌面切换后焦点留在所点按钮。
-import type { BotDefinition, BotId } from '@ne/contracts'
+import type { BotDefinition, BotId, ConversationGenerationStatus } from '@ne/contracts'
 
 export interface WorkspaceRailEntry {
   readonly workspaceId: string
@@ -17,6 +17,8 @@ export interface WorkspaceLeftRailProps {
   readonly currentWorkspaceId: string | null
   readonly workspaces: readonly WorkspaceRailEntry[]
   readonly unreadTotal: number
+  /** 当前选中工作区下各 Bot 的对话级生成状态（#204 占位：生成中/失败警示；后续票补未读/草稿） */
+  readonly botStatuses?: Readonly<Partial<Record<BotId, ConversationGenerationStatus>>>
   readonly onSelectBot: (botId: BotId) => void
   readonly onSelectWorkspace: (workspaceId: string) => void
 }
@@ -28,6 +30,7 @@ export function WorkspaceLeftRail({
   currentWorkspaceId,
   workspaces,
   unreadTotal,
+  botStatuses,
   onSelectBot,
   onSelectWorkspace,
 }: WorkspaceLeftRailProps) {
@@ -38,6 +41,7 @@ export function WorkspaceLeftRail({
         <div className="ne-workbench__rail-list">
           {bots.map((bot) => {
             const active = hasSelectedWorkspace && activeBotId === bot.id
+            const status = hasSelectedWorkspace ? botStatuses?.[bot.id] : undefined
             return (
               <button
                 key={bot.id}
@@ -45,10 +49,29 @@ export function WorkspaceLeftRail({
                 className="ne-workbench__rail-button ne-workbench__rail-bot"
                 aria-current={active ? 'true' : undefined}
                 data-testid={`workbench-rail-bot-${bot.id}`}
+                data-generation-status={status}
                 title={bot.name}
                 onClick={() => onSelectBot(bot.id)}
               >
                 <span className="ne-workbench__rail-bot-name">{bot.name}</span>
+                {status === 'streaming' ? (
+                  <span
+                    className="ne-workbench__rail-bot-status"
+                    data-status="streaming"
+                    data-testid={`workbench-rail-bot-status-${bot.id}`}
+                  >
+                    生成中
+                  </span>
+                ) : status === 'failed' ? (
+                  <span
+                    className="ne-workbench__rail-bot-status ne-workbench__rail-bot-status--failed"
+                    data-status="failed"
+                    data-testid={`workbench-rail-bot-status-${bot.id}`}
+                    aria-label={`${bot.name}：回复生成失败`}
+                  >
+                    失败
+                  </span>
+                ) : null}
               </button>
             )
           })}

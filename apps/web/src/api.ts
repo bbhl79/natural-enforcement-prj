@@ -17,6 +17,8 @@ import {
   CaseDetailSchema,
   ClueDetailSchema,
   ClueRecordSchema,
+  ConversationMessagePageSchema,
+  ConversationMessageSchema,
   CreateEnforcementPointResultSchema,
   CurrentUserSchema,
   DemoActorSchema,
@@ -29,6 +31,7 @@ import {
   NearbyResultSchema,
   RoleDefinitionSchema,
   RoleListSchema,
+  SendConversationMessageResponseSchema,
   WORKBENCH_API_ROUTES,
   WorkbenchRecordSummaryPageSchema,
   WorkspaceDetailSchema,
@@ -37,16 +40,22 @@ import {
   workbenchClueApiPath,
   workbenchClueAssignApiPath,
   workbenchClueReturnToUnassignedApiPath,
+  workbenchMessageRetryApiPath,
+  workbenchMessageStopApiPath,
   workbenchWorkspaceApiPath,
+  workbenchWorkspaceMessagesApiPath,
   type AcceptClueRequest,
   type AssignableUsers,
   type AssignClueRequest,
   type AssignMarkDto,
   type AssignMarkResult,
+  type BotId,
   type CallerScopes,
   type CaseDetail,
   type ClueDetail,
   type ClueRecord,
+  type ConversationMessage,
+  type ConversationMessagePage,
   type CreateClueRequest,
   type CreateEnforcementPointDto,
   type CreateEnforcementPointResult,
@@ -60,6 +69,8 @@ import {
   type ReturnToUnassignedRequest,
   type RoleDefinition,
   type RoleList,
+  type SendConversationMessageRequest,
+  type SendConversationMessageResponse,
   type UpdateRoleRequest,
   type WorkbenchRecordSummaryPage,
   type WorkbenchRecordsQueryParams,
@@ -329,6 +340,50 @@ export const neApi = createApi({
       transformResponse: validated(WorkspaceDetailSchema),
       providesTags: ['WorkbenchRecords'],
     }),
+
+    // 工作台（#204）：独立对话消息收发/分页/停止/重试。流式切片经订阅事件同步缓存。
+    getWorkbenchMessages: b.query<
+      ConversationMessagePage,
+      { workspaceId: string; botId: BotId; before?: string; limit?: number }
+    >({
+      query: ({ workspaceId, botId, before, limit }) => ({
+        url: workbenchWorkspaceMessagesApiPath(workspaceId, botId),
+        params: {
+          ...(before !== undefined ? { before } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+      }),
+      transformResponse: validated(ConversationMessagePageSchema),
+      providesTags: ['WorkbenchRecords'],
+    }),
+
+    sendWorkbenchMessage: b.mutation<
+      SendConversationMessageResponse,
+      { workspaceId: string; botId: BotId; body: SendConversationMessageRequest }
+    >({
+      query: ({ workspaceId, botId, body }) => ({
+        url: workbenchWorkspaceMessagesApiPath(workspaceId, botId),
+        method: 'POST',
+        body,
+      }),
+      transformResponse: validated(SendConversationMessageResponseSchema),
+    }),
+
+    stopWorkbenchMessage: b.mutation<ConversationMessage, string>({
+      query: (messageId) => ({
+        url: workbenchMessageStopApiPath(messageId),
+        method: 'POST',
+      }),
+      transformResponse: validated(ConversationMessageSchema),
+    }),
+
+    retryWorkbenchMessage: b.mutation<ConversationMessage, string>({
+      query: (messageId) => ({
+        url: workbenchMessageRetryApiPath(messageId),
+        method: 'POST',
+      }),
+      transformResponse: validated(ConversationMessageSchema),
+    }),
   }),
 })
 
@@ -359,4 +414,8 @@ export const {
   useGetWorkbenchCaseQuery,
   useLazyGetWorkbenchCaseQuery,
   useGetWorkbenchWorkspaceQuery,
+  useGetWorkbenchMessagesQuery,
+  useSendWorkbenchMessageMutation,
+  useStopWorkbenchMessageMutation,
+  useRetryWorkbenchMessageMutation,
 } = neApi

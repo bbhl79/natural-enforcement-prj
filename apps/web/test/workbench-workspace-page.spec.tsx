@@ -213,10 +213,10 @@ describe('受理线索并进入三栏办案工作页', () => {
     expect(currentWorkspace).toHaveAttribute('aria-current', 'true')
     expect(within(rail).getByTestId('workbench-rail-unread')).toBeInTheDocument()
 
-    // 中栏 h2 分区为当前 Bot，只显示只读/可编辑提示；无写操作入口
+    // 中栏 h2 分区为当前 Bot；#204 起当前承办人可编辑对话，输入框存在且无只读提示
     expect(within(conversation).getByRole('heading', { level: 2, name: '线索核查辅助' })).toBeInTheDocument()
     expect(within(conversation).queryByText('仅当前承办人可对话，当前为只读模式')).toBeNull()
-    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(within(conversation).getByRole('textbox', { name: '输入消息' })).toBeInTheDocument()
 
     // 工作区请求已发生
     expect(requests.some((item) => item.url.pathname === `/api/workbench/workspaces/${workspaceId}`)).toBe(true)
