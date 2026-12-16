@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { CallerScopesSchema } from '@ne/contracts'
 import { signInField } from '@ne/auth-testkit'
 import { setApiBaseUrlOverride, setApiFetch } from '../src/api.js'
 import EvidencePanel from '../src/components/EvidencePanel.js'
@@ -47,12 +48,29 @@ describeLive('真实 UI 同源证据往返（浏览器路径）', () => {
       return fetch(request)
     })
 
+    // #165 起证据上传必须点名作用域与所属组织；从真实 /auth/scopes 取回并显式传给面板。
+    const scopesResponse = await fetch(new URL('/auth/scopes', BASE_URL!), {
+      headers: { authorization: `Bearer ${session.accessToken}` },
+    })
+    expect(scopesResponse.status).toBe(200)
+    const { scopes } = CallerScopesSchema.parse(await scopesResponse.json())
+
     const store = createAppStore()
     const { container } = render(
       <WebProviders store={store}>
-        <EvidencePanel />
+        <EvidencePanel scopes={scopes} />
       </WebProviders>,
     )
+    const scopeSelect = screen.getByTestId('evidence-scope') as HTMLSelectElement
+    await waitFor(() => expect(scopeSelect.value).not.toBe(''))
+    const orgSelect = screen.getByTestId('evidence-org') as HTMLSelectElement
+    const rootOrg =
+      Array.from(orgSelect.options).find((option) =>
+        option.textContent?.includes('广州市规划和自然资源局'),
+      ) ?? orgSelect.options[1]
+    expect(rootOrg).toBeDefined()
+    fireEvent.change(orgSelect, { target: { value: rootOrg!.value } })
+    expect(orgSelect.value).toBe(rootOrg!.value)
 
     const payload = new TextEncoder().encode(`ui-evidence-${Date.now()}`)
     const expectedSha = createHash('sha256').update(payload).digest('hex')
@@ -74,8 +92,11 @@ describeLive('真实 UI 同源证据往返（浏览器路径）', () => {
       { timeout: 20_000 },
     )
 
+    // 下载现在是带访问令牌取字节的按钮（#165），不挂内容地址 href，也不渲染内部存储地址。
     const control = screen.getByTestId('evidence-download')
-    expect(control.getAttribute('href')).not.toMatch(/\/evidence\/[^/]+\/content/)
+    expect(control.tagName).toBe('BUTTON')
+    expect(control).not.toHaveAttribute('href')
+    expect(container.innerHTML).not.toMatch(/\/evidence\/[^/]+\/content/)
     expect(container.innerHTML).not.toContain('rustfs')
     expect(container.innerHTML).not.toContain('9000')
     expect(container.innerHTML).not.toContain(session.accessToken)
