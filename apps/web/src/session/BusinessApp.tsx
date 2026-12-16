@@ -108,7 +108,16 @@ function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: bo
       setLeaving(false)
     }
   }
-  const online = health.data?.status === 'ok'
+  const healthState: 'pending' | 'online' | 'offline' =
+    health.data?.status === 'ok' ? 'online' : health.isError ? 'offline' : health.data !== undefined ? 'offline' : 'pending'
+  const healthText =
+    healthState === 'online' ? '服务正常' : healthState === 'offline' ? '服务不可用' : '服务检查中'
+  const healthDotClass =
+    healthState === 'online'
+      ? 'ne-shell__dot'
+      : healthState === 'offline'
+        ? 'ne-shell__dot ne-shell__dot--off'
+        : 'ne-shell__dot ne-shell__dot--pending'
   const route = matchWorkbenchRoute(pathname)
   const fullBleed = route?.kind === 'workspace' || route?.kind === 'bot'
 
@@ -127,9 +136,14 @@ function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: bo
           : { name: '正在载入', loginName: '', meta: '业务端', testId: 'current-user' }
       }
       status={
-        <span className="ne-shell__status" data-testid="api-status" data-online={online ? 'true' : 'false'}>
-          <span className={online ? 'ne-shell__dot' : 'ne-shell__dot ne-shell__dot--off'} />
-          {online ? 'api 在线' : 'api 不可达'}
+        <span
+          className="ne-shell__status"
+          data-testid="api-status"
+          data-online={healthState === 'online' ? 'true' : 'false'}
+          data-state={healthState}
+        >
+          <span className={healthDotClass} />
+          {healthText}
         </span>
       }
       headerExtra={

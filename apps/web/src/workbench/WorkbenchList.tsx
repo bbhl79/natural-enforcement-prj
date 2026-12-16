@@ -97,7 +97,7 @@ function rowActionKey(record: WorkbenchRecordSummary, action: RowActionKind): st
   return `${record.recordType}:${record.id}:${action}`
 }
 
-const SUPERVISOR_EMPTY_TEXT = '暂无线索，可点击右上角『模拟接收线索』开始演示'
+const SUPERVISOR_EMPTY_TEXT = '暂无线索，可点击『模拟接收线索』开始演示'
 const HANDLER_EMPTY_TEXT = '暂无分配给您的线索或案件'
 const FILTERED_EMPTY_TEXT = '未找到符合条件的记录'
 
@@ -119,7 +119,7 @@ export interface WorkbenchListProps {
   onNavigate?: (path: string) => void
   /** 主管「模拟接收线索」入口（传入时覆盖内置弹窗；缺省打开内置弹窗） */
   onSimulateReceive?: (trigger?: HTMLElement | null) => void
-  /** 筛选空态「清除筛选」回调（内部同时清除 URL 筛选） */
+  /** 「清除筛选」回调（工具栏与筛选空态共用；内部同时清除 URL 筛选） */
   onClearFilters?: () => void
   /** 行内操作区（#202 扩展分派/转派/督办/结案；缺省只提供「查看」） */
   rowActions?: (record: WorkbenchRecordSummary) => ReactNode
@@ -351,6 +351,8 @@ interface WorkbenchListToolbarProps {
   onUpdateFilters: (
     patch: Partial<Pick<WorkbenchListQueryState, 'view' | 'quick' | 'status' | 'assignee' | 'q'>>,
   ) => void
+  showClearFilters: boolean
+  onClearFilters: () => void
   extra?: ReactNode
 }
 
@@ -363,6 +365,8 @@ function WorkbenchListToolbar({
   onSearchSubmit,
   onClearSearch,
   onUpdateFilters,
+  showClearFilters,
+  onClearFilters,
   extra,
 }: WorkbenchListToolbarProps) {
   const quickOptions = workbenchQuickFilterOptions(actor.demoRole)
@@ -466,6 +470,17 @@ function WorkbenchListToolbar({
             </Button>
           ) : null}
         </form>
+        {showClearFilters ? (
+          <Button
+            className="ne-workbench__clear-filters"
+            htmlType="button"
+            autoInsertSpace={false}
+            data-testid="workbench-clear-filters"
+            onClick={onClearFilters}
+          >
+            清除筛选
+          </Button>
+        ) : null}
         {searchError !== null ? (
           <p
             id={searchErrorId}
@@ -1069,6 +1084,8 @@ function WorkbenchListForActor({
       onSearchSubmit={applySearch}
       onClearSearch={clearSearch}
       onUpdateFilters={updateFilters}
+      showClearFilters={hasActiveListFilters(queryState)}
+      onClearFilters={clearFilters}
       extra={toolbarSlot}
     />
   )

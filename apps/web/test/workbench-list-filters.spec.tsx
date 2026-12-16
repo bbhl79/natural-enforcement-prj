@@ -257,11 +257,77 @@ describe('视图 Tab 与快捷筛选', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('quick')).toBe('mine'))
     await findByText('未找到符合条件的记录')
     expect(rowNos()).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+    fireEvent.click(
+      within(screen.getByTestId('workbench-list-empty')).getByRole('button', {
+        name: '清除筛选',
+      }),
+    )
     await findByRow('AJ-2026-0001')
     expect(new URLSearchParams(window.location.search).get('quick')).toBeNull()
     expect(new URLSearchParams(window.location.search).get('view')).toBe('all')
     expect(rowNos()).toHaveLength(7)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('有生效筛选且有结果时工具栏显示「清除筛选」；点击一次清除全部筛选并同步 URL、搜索框与旧反馈', async () => {
+    renderDemo({
+      path: `/workbench?view=all&quick=verifying&status=verifying&assignee=${WORKBENCH_ACTOR_IDS.handler1}&q=%E6%9E%97%E5%9C%B0`,
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        const method = (
+          init?.method ??
+          (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET')
+        ).toUpperCase()
+        if (
+          method === 'GET' &&
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.d}`
+        ) {
+          return json({ statusCode: 500, error: 'Error', message: 'backend boom' }, 500)
+        }
+        return base(input, init)
+      },
+    })
+    await findByRow('XS-2026-0004')
+    const toolbar = screen.getByTestId('workbench-toolbar')
+    const clearButton = within(toolbar).getByRole('button', { name: '清除筛选' })
+    const searchbox = screen.getByRole('searchbox', {
+      name: '搜索关键字',
+    }) as HTMLInputElement
+    expect(searchbox.value).toBe('林地')
+
+    // 先产生旧反馈（行操作失败），并保留未提交的搜索草稿
+    fireEvent.click(screen.getByRole('button', { name: /^督办 XS-2026-0004/ }))
+    const staleFeedback = await screen.findByTestId(
+      'workbench-feedback',
+      undefined,
+      { timeout: SLOW_QEMU_TIMEOUT_MS },
+    )
+    expect(staleFeedback).toHaveAttribute('role', 'alert')
+    fireEvent.change(searchbox, { target: { value: '未提交草稿' } })
+
+    fireEvent.click(clearButton)
+    await findByRow('AJ-2026-0001')
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('view')).toBe('all')
+    expect(params.get('quick')).toBeNull()
+    expect(params.get('status')).toBeNull()
+    expect(params.get('assignee')).toBeNull()
+    expect(params.get('q')).toBeNull()
+    expect(searchbox.value).toBe('')
+    expect(screen.queryByTestId('workbench-feedback')).toBeNull()
+    expect(rowNos()).toHaveLength(7)
+    expect(within(toolbar).queryByRole('button', { name: '清除筛选' })).toBeNull()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('无生效筛选时工具栏不显示「清除筛选」', async () => {
+    renderDemo({ path: '/workbench?view=all' })
+    await findByRow('AJ-2026-0001')
+    expect(
+      within(screen.getByTestId('workbench-toolbar')).queryByRole('button', {
+        name: '清除筛选',
+      }),
+    ).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 
   it('状态下拉仅提供未分派/已分派/核查中/办理中/结案，不含已转案；可按状态筛选', async () => {
@@ -519,7 +585,7 @@ describe('排序、分页与页码重置', () => {
     onlyClosed.clues = onlyClosed.clues.filter((clue) => clue.status === 'closed')
     onlyClosed.cases = []
     renderDemo({ path: '/workbench?page=2&pageSize=10', records: onlyClosed })
-    await findByText('暂无线索，可点击右上角『模拟接收线索』开始演示')
+    await findByText('暂无线索，可点击『模拟接收线索』开始演示')
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('page')).toBeNull())
     expect(new URLSearchParams(window.location.search).get('pageSize')).toBe('10')
   }, SLOW_QEMU_TIMEOUT_MS)

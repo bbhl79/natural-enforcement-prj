@@ -293,7 +293,7 @@ describe('办案人员可见范围与角色空态', () => {
   it('主管列表为空时显示引导空态与模拟接收线索入口', async () => {
     const onSimulateReceive = vi.fn()
     setup({ emptyRecords: true, props: { onSimulateReceive } })
-    await findText('暂无线索，可点击右上角『模拟接收线索』开始演示')
+    await findText('暂无线索，可点击『模拟接收线索』开始演示')
     expect(screen.getByTestId('workbench-list-empty')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '模拟接收线索' }))
     expect(onSimulateReceive).toHaveBeenCalledTimes(1)
@@ -316,7 +316,16 @@ describe('办案人员可见范围与角色空态', () => {
     })
     await findText('未找到符合条件的记录')
     expect(screen.getByTestId('workbench-toolbar')).toHaveTextContent('筛选占位')
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+    expect(
+      within(screen.getByTestId('workbench-list-empty')).getByRole('button', {
+        name: '清除筛选',
+      }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      within(screen.getByTestId('workbench-list-empty')).getByRole('button', {
+        name: '清除筛选',
+      }),
+    )
     expect(onClearFilters).toHaveBeenCalledTimes(1)
   })
 

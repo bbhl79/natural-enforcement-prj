@@ -1260,6 +1260,7 @@ export function DeliverableView({
   }
 
   const latestVersion = detailState.latestVersion
+  const downloadableVersion = snapshotVersion ?? latestVersion
   const versionLabel =
     detailState.latestVersionNumber > 0 ? `v${detailState.latestVersionNumber}` : '0 版'
   const markdownValue =
@@ -1377,14 +1378,16 @@ export function DeliverableView({
       ) : null}
 
       <div className="ne-deliverable-actions">
-        {latestVersion !== null ? (
+        {downloadableVersion !== null ? (
           <Button
             htmlType="button"
             autoInsertSpace={false}
             data-testid="deliverable-download-current"
-            onClick={() => handleDownload(latestVersion)}
+            onClick={() => handleDownload(downloadableVersion)}
           >
-            下载当前版本
+            {snapshotVersion !== null
+              ? `下载 v${snapshotVersion.versionNumber}`
+              : '下载当前版本'}
           </Button>
         ) : null}
         {editable && snapshotVersion === null ? (

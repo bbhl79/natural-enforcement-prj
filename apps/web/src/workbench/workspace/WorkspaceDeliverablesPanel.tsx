@@ -89,6 +89,8 @@ export function WorkspaceDeliverablesPanel({
   const [drafts, setDrafts] = useState<Record<string, DeliverableDraft>>({})
   const [dismissedLinkageKeys, setDismissedLinkageKeys] = useState<readonly string[]>([])
   const [reloadTokens, setReloadTokens] = useState<Record<string, number>>({})
+  const [deletedFeedback, setDeletedFeedback] = useState<string | null>(null)
+  const [pendingDeletedId, setPendingDeletedId] = useState<string | null>(null)
   const newTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const createdThisOpenRef = useRef(false)
 
@@ -211,6 +213,8 @@ export function WorkspaceDeliverablesPanel({
   const openNew = (event: MouseEvent<HTMLElement>): void => {
     newTriggerRef.current = event.currentTarget as HTMLButtonElement | HTMLAnchorElement
     createdThisOpenRef.current = false
+    setDeletedFeedback(null)
+    setPendingDeletedId(null)
     setNewOpen(true)
   }
 
@@ -219,8 +223,30 @@ export function WorkspaceDeliverablesPanel({
     setNewOpen(false)
     setAutoEditId(created.id)
     setSwitcherOpen(false)
+    setDeletedFeedback(null)
+    setPendingDeletedId(null)
     onDeliverableCreated(created)
   }
+
+  const handleDeliverableDeleted = (deliverableId: string): void => {
+    setSwitcherOpen(false)
+    setDeletedFeedback('已删除成果')
+    setPendingDeletedId(deliverableId)
+    onDeliverableDeleted?.(deliverableId)
+  }
+
+  // 删除成功后待父级列表移除旧成果：回退到剩余成果后把焦点放到新选择入口/标题，避免焦点丢失。
+  useEffect(() => {
+    if (pendingDeletedId === null) return
+    if (deliverables.some((item) => item.id === pendingDeletedId)) return
+    setPendingDeletedId(null)
+    const target =
+      switcherTriggerRef.current ??
+      (newTriggerRef.current?.isConnected ? newTriggerRef.current : null) ??
+      headingRef?.current ??
+      null
+    if (target !== null && target.isConnected) target.focus()
+  }, [pendingDeletedId, deliverables, headingRef])
 
   const handleNewAfterClose = (): void => {
     if (createdThisOpenRef.current) {
@@ -253,6 +279,8 @@ export function WorkspaceDeliverablesPanel({
 
   const chooseDeliverable = (deliverableId: string): void => {
     setSwitcherOpen(false)
+    setDeletedFeedback(null)
+    setPendingDeletedId(null)
     if (deliverableId !== effectiveSelectedId) onSelectDeliverable(deliverableId)
     switcherTriggerRef.current?.focus()
   }
@@ -410,6 +438,16 @@ export function WorkspaceDeliverablesPanel({
       >
         {DELIVERABLE_DEMO_BOUNDARY_NOTE}
       </p>
+
+      {deletedFeedback !== null ? (
+        <p
+          className="ne-deliverable-saved"
+          role="status"
+          data-testid="deliverable-deleted-feedback"
+        >
+          {deletedFeedback}
+        </p>
+      ) : null}
 
       {visibleLinkage?.limitReached ? (
         <div
@@ -606,7 +644,7 @@ export function WorkspaceDeliverablesPanel({
               }
               onDraftPresenceChange={handleDraftPresenceChange}
               onSummaryUpdated={onSummaryUpdated}
-              onDeliverableDeleted={onDeliverableDeleted}
+              onDeliverableDeleted={handleDeliverableDeleted}
               onPermissionRejected={onPermissionRejected}
             />
           ) : null}

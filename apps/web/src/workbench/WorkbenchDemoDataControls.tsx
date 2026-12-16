@@ -31,7 +31,11 @@ export const WORKBENCH_DEMO_DATA_LABELS = {
   resetDone: '已重置演示数据',
   clearDone: '已清除我的草稿与界面偏好',
   resetNeeded: '本地演示数据已损坏或缺失，可重置演示数据。',
+  dismissFeedback: '关闭提示',
 } as const
+
+/** 成功/提示反馈默认自动消失时长；错误提示不自动消失，仅手动关闭。 */
+export const WORKBENCH_DEMO_DATA_FEEDBACK_AUTO_DISMISS_MS = 8000
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error && error.message.length > 0 ? error.message : '演示数据操作失败'
@@ -106,17 +110,35 @@ export interface WorkbenchDemoDataControlsProps {
   readonly actorId?: string
   /** 可选 dispatch：操作完成后仅失效工作台相关缓存 */
   readonly dispatch?: AppDispatch
+  /** 成功/提示反馈自动消失时长（毫秒）；传入 <= 0 可关闭自动消失；错误提示仅手动关闭 */
+  readonly feedbackAutoDismissMs?: number
 }
 
 export function WorkbenchDemoDataControls({
   actorId,
   dispatch,
+  feedbackAutoDismissMs = WORKBENCH_DEMO_DATA_FEEDBACK_AUTO_DISMISS_MS,
 }: WorkbenchDemoDataControlsProps) {
   const [open, setOpen] = useState(false)
   const [phase, setPhase] = useState<ManagePhase>('manage')
   const [feedback, setFeedback] = useState<{ tone: 'status' | 'alert'; text: string } | null>(null)
   const triggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+
+  useEffect(() => {
+    if (feedback === null || feedback.tone !== 'status') return
+    if (!(feedbackAutoDismissMs > 0)) return
+    const timer = window.setTimeout(() => {
+      setFeedback((current) => (current === feedback ? null : current))
+    }, feedbackAutoDismissMs)
+    return () => window.clearTimeout(timer)
+  }, [feedback, feedbackAutoDismissMs])
+
+  const dismissFeedback = (): void => {
+    setFeedback(null)
+    const trigger = triggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
+  }
 
   const openDialog = (): void => {
     setFeedback(null)
@@ -257,7 +279,7 @@ export function WorkbenchDemoDataControls({
         )}
       </DemoDialog>
       {feedback ? (
-        <p
+        <div
           className={
             feedback.tone === 'alert'
               ? 'ne-demo-data__feedback ne-demo-data__feedback--error'
@@ -266,8 +288,19 @@ export function WorkbenchDemoDataControls({
           role={feedback.tone === 'alert' ? 'alert' : 'status'}
           data-testid="workbench-demo-data-feedback"
         >
-          {feedback.text}
-        </p>
+          <span className="ne-demo-data__feedback-text">{feedback.text}</span>
+          <Button
+            className="ne-demo-data__feedback-close"
+            htmlType="button"
+            size="small"
+            autoInsertSpace={false}
+            aria-label={WORKBENCH_DEMO_DATA_LABELS.dismissFeedback}
+            data-testid="workbench-demo-data-feedback-close"
+            onClick={dismissFeedback}
+          >
+            {WORKBENCH_DEMO_DATA_LABELS.dismissFeedback}
+          </Button>
+        </div>
       ) : null}
     </div>
   )

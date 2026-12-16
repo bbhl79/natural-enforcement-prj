@@ -472,6 +472,11 @@ textarea {
   box-shadow: 0 0 0 3px var(--ne-color-danger-ring);
 }
 
+.ne-shell__dot--pending {
+  background: var(--ne-color-text-muted);
+  box-shadow: 0 0 0 3px var(--ne-color-surface-alt);
+}
+
 .ne-shell__user {
   display: flex;
   align-items: center;
@@ -1814,6 +1819,11 @@ select.ne-input {
   min-width: 0;
 }
 
+.ne-workbench__clear-filters {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
 .ne-workbench__pagination {
   display: flex;
   flex-wrap: wrap;
@@ -1962,6 +1972,9 @@ select.ne-input {
   top: calc(100% + 6px);
   right: 0;
   z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0;
   padding: 8px 10px;
   max-width: min(320px, 90vw);
@@ -1973,6 +1986,20 @@ select.ne-input {
   border-radius: var(--ne-radius-sm);
   box-shadow: var(--ne-shadow-float);
   overflow-wrap: anywhere;
+}
+
+.ne-demo-data__feedback-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ne-demo-data__feedback-close {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: inherit;
 }
 
 .ne-demo-data__feedback--error {

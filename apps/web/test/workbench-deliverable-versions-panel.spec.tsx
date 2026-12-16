@@ -558,6 +558,57 @@ describe('成果下载（WB-DELIV-05）', () => {
     }
   }, SLOW_QEMU_TIMEOUT_MS)
 
+  it('快照预览时顶部按钮按当前预览版本标注并下载该版本；普通预览仍下载最新版', async () => {
+    installCVersions(THREE_SPECS)
+    const capture = captureDownloads()
+    try {
+      renderDemo({ path: workspacePath(C.workspaceId), actorId: HANDLER2 })
+      await waitForWorkspace('XS-2026-0003', '白云区太和镇疑似非法开采砂石线索')
+      const { panel } = await openPanel()
+      await within(panel).findByTestId('deliverable-version-row-1')
+
+      // 普通预览：下载最新版本 v3
+      expect(within(panel).getByTestId('deliverable-download-current')).toHaveTextContent(
+        '下载当前版本',
+      )
+      fireEvent.click(within(panel).getByTestId('deliverable-download-current'))
+      await waitFor(() => expect(capture.downloads).toHaveLength(1))
+      expect(capture.downloads[0]!.fileName).toBe(
+        `核查材料_v3_${expectedStamp(DEFAULT_TIME(3))}.md`,
+      )
+      expect(await capture.downloads[0]!.blob!.text()).toBe(THREE_SPECS[2]!.markdown)
+
+      // 进入历史快照 v1：顶部按钮改为下载当前预览版本 v1
+      fireEvent.click(within(panel).getByTestId('deliverable-version-select-1'))
+      await within(panel).findByTestId('deliverable-snapshot-preview')
+      const snapshotDownload = within(panel).getByTestId('deliverable-download-current')
+      expect(snapshotDownload).toHaveTextContent('下载 v1')
+      fireEvent.click(snapshotDownload)
+      await waitFor(() => expect(capture.downloads).toHaveLength(2))
+      expect(capture.downloads[1]!.fileName).toBe(
+        `核查材料_v1_${expectedStamp(DEFAULT_TIME(1))}.md`,
+      )
+      expect(await capture.downloads[1]!.blob!.text()).toBe(THREE_SPECS[0]!.markdown)
+
+      // 返回最新版本后恢复「下载当前版本」并下载 v3
+      fireEvent.click(within(panel).getByRole('button', { name: '返回最新版本' }))
+      await waitFor(() =>
+        expect(within(panel).queryByTestId('deliverable-snapshot-preview')).toBeNull(),
+      )
+      expect(within(panel).getByTestId('deliverable-download-current')).toHaveTextContent(
+        '下载当前版本',
+      )
+      fireEvent.click(within(panel).getByTestId('deliverable-download-current'))
+      await waitFor(() => expect(capture.downloads).toHaveLength(3))
+      expect(capture.downloads[2]!.fileName).toBe(
+        `核查材料_v3_${expectedStamp(DEFAULT_TIME(3))}.md`,
+      )
+      expect(await capture.downloads[2]!.blob!.text()).toBe(THREE_SPECS[2]!.markdown)
+    } finally {
+      capture.restore()
+    }
+  }, SLOW_QEMU_TIMEOUT_MS)
+
   it('table 成果下载为 UTF-8 带 BOM 的 .csv：带列头并正确转义逗号/引号/换行', async () => {
     bootstrapWorkbenchDemoStorage({ storage: window.localStorage })
     const base = readWorkspaceData(C.workspaceId, { storage: window.localStorage }).data!
@@ -831,11 +882,21 @@ describe('删除历史版本与删除空成果（WB-DELIV-04）', () => {
     await waitFor(() =>
       expect(within(livePanel).getByTestId('deliverable-title').textContent).toBe('核查材料'),
     )
+    const deletedFeedback = await within(livePanel).findByTestId(
+      'deliverable-deleted-feedback',
+    )
+    expect(deletedFeedback).toHaveAttribute('role', 'status')
+    expect(deletedFeedback).toHaveTextContent('已删除成果')
+    expect(screen.queryByRole('dialog', { name: '删除成果' })).toBeNull()
+    await waitFor(() =>
+      expect(within(livePanel).getByTestId('deliverable-switcher-trigger')).toHaveFocus(),
+    )
     expect(readDeliverableDraft(HANDLER2, C.workspaceId, newId!)).toBeNull()
     expect(storedCWorkspace().deliverables.map((item) => item.id)).toEqual([C.deliverableId])
 
-    // 新建另一份手动成果并保存 v1：已保存过版本后不再提供整份删除入口
+    // 新建另一份手动成果并保存 v1：新操作清除旧反馈，已保存过版本后不再提供整份删除入口
     fireEvent.click(within(livePanel).getByRole('button', { name: '新建成果' }))
+    expect(within(livePanel).queryByTestId('deliverable-deleted-feedback')).toBeNull()
     const newDialog2 = await screen.findByRole('dialog', { name: '新建成果' })
     fireEvent.change(within(newDialog2).getByLabelText('标题'), {
       target: { value: '保存后不可整份删除' },
@@ -875,8 +936,13 @@ describe('删除历史版本与删除空成果（WB-DELIV-04）', () => {
       const snapshot = await within(panel).findByTestId('deliverable-snapshot-preview')
       expect(snapshot.textContent).toContain('旧版核查结论，仅供快照查看')
       expect(within(panel).queryByRole('button', { name: '返回最新版本' })).toBeInTheDocument()
-      fireEvent.click(within(panel).getByRole('button', { name: '下载 v1' }))
+      const snapshotDownload = within(panel).getByTestId('deliverable-download-current')
+      expect(snapshotDownload).toHaveTextContent('下载 v1')
+      fireEvent.click(snapshotDownload)
       await waitFor(() => expect(capture.downloads).toHaveLength(1))
+      expect(capture.downloads[0]!.fileName).toBe(
+        `核查材料_v1_${expectedStamp(DEFAULT_TIME(1))}.md`,
+      )
       expect(await capture.downloads[0]!.blob!.text()).toBe(THREE_SPECS[0]!.markdown)
 
       // 已结案工作区 F2：承办人只读，仅版本列表与下载
