@@ -1,4 +1,4 @@
-// 移动端 390 真实视口检查（#152 界面反馈）。
+// 移动端 390 真实视口检查（#152 界面反馈；#217 业务端段改到新工作台）。
 // 窄屏不是桌面版的裁切：菜单必须可达，列表每列必须带标签出现，页面不得横向溢出。
 // 管理端只登录种子安全管理员做只读浏览；业务端用本次 run 经公开接口建立的一线用户走完首次登录，
 // 不动四名种子用户的状态。
@@ -7,6 +7,7 @@ import { totp } from '@ne/auth-testkit'
 import { WEB_BASE } from '../common.js'
 import { provisionFieldUser } from './provision.js'
 import { seedAdminSession } from './seed-admin.js'
+import { SEED, cluePath, workspacePath } from './workbench-support.js'
 
 const NEXT_PASSWORD = 'Field-Pass2!'
 
@@ -18,7 +19,7 @@ async function expectNoOverflow(page: Page, where: string): Promise<void> {
   expect(overflow, `${where} 横向溢出 ${overflow}px`).toBeLessThanOrEqual(0)
 }
 
-/** 列表行里标签没有渲染出来的单元格数：管理端列表与业务端点位表都算。 */
+/** 列表行里标签没有渲染出来的单元格数：管理端列表与业务端工作台列表都算。 */
 const UNLABELED_CELLS =
   "[...document.querySelectorAll('.ne-table__row > [data-label], .ant-table-tbody td > [data-label]')].filter((cell) => getComputedStyle(cell, '::before').content === 'none').length"
 
@@ -71,13 +72,11 @@ test('管理端 390：登录表单走到二次验证页，页面不横向溢出'
   await expectNoOverflow(page, '管理端二次验证页')
 })
 
-test('业务端 390：首次登录各屏与工作台不横向溢出，地图不超出视口', async ({ page }) => {
+test('业务端 390：首次登录落工作台，列表/详情/办案页无横向溢出，标签与返回/抽屉入口可达', async ({
+  page,
+}) => {
   test.setTimeout(240_000)
-  // 归属建在根组织上并给全部数据范围，工作台才会带上种子点位，列表的窄屏形态才有的可查。
-  const person = await provisionFieldUser(page, 3, {
-    onRoot: true,
-    permissions: ['business:enter', 'point:create', 'point:read', 'evidence:create', 'evidence:read'],
-  })
+  const person = await provisionFieldUser(page, 3)
 
   await page.goto(`${WEB_BASE}/login`)
   await expect(page.getByTestId('login-form')).toBeVisible()
@@ -104,23 +103,74 @@ test('业务端 390：首次登录各屏与工作台不横向溢出，地图不�
 
   await page.getByTestId('recovery-codes-continue').click()
   await expect(page.getByTestId('business-shell')).toBeVisible()
-  await page.waitForTimeout(1500)
+  await expect(page).toHaveURL(`${WEB_BASE}/workbench`)
+  await expect(page.getByTestId('workbench-list')).toBeVisible()
+  await expect(page.getByTestId('workbench-list-loading')).toHaveCount(0)
+  await expect(page.getByTestId(`workbench-row-${SEED.clueNos.a}`)).toBeVisible()
   await expectNoOverflow(page, '业务端工作台')
 
-  const map = await page.locator('.leaflet-container').first().boundingBox()
-  expect(map?.width ?? 0, '地图宽度超出视口').toBeLessThanOrEqual(390)
-
-  await expect(page.locator('.ant-table-tbody > tr'), '工作台没有带上种子点位').not.toHaveCount(0)
   const unlabeled = await page.evaluate<number>(UNLABELED_CELLS)
   expect(unlabeled, `业务端工作台有 ${unlabeled} 个列表单元格没有标签`).toBe(0)
+  await expect(page.getByTestId('point-scope')).toHaveCount(0)
+  await expect(page.getByTestId('tab-evidence')).toHaveCount(0)
 
-  const scopeOptions = await page.getByTestId('point-scope').locator('option').allInnerTexts()
-  expect(scopeOptions.join(' '), '作用域选择器没有显示组织名').toContain('广州市规划和自然资源局')
+  // 线索详情：无横向溢出，返回工作台可见可达并恢复列表。
+  await page
+    .getByTestId(`workbench-row-${SEED.clueNos.a}`)
+    .getByRole('link', { name: SEED.titles.a, exact: true })
+    .click()
+  await expect(page).toHaveURL(new RegExp(`${cluePath(SEED.clueIds.a)}$`))
+  await expect(page.getByTestId('workbench-clue-detail')).toBeVisible()
+  await expect(page.getByTestId('workbench-title')).toHaveText(SEED.titles.a)
+  await expectNoOverflow(page, '线索详情页')
+  const detailBack = page.getByTestId('back-to-workbench')
+  await expect(detailBack).toBeVisible()
+  const detailBackBox = await detailBack.boundingBox()
+  expect(detailBackBox).not.toBeNull()
+  expect(detailBackBox!.x).toBeGreaterThanOrEqual(0)
+  expect(detailBackBox!.x + detailBackBox!.width).toBeLessThanOrEqual(390.5)
+  await detailBack.click()
+  await expect(page).toHaveURL(`${WEB_BASE}/workbench`)
+  await expect(page.getByTestId('workbench-list')).toBeVisible()
 
-  await page.getByTestId('tab-evidence').click()
-  await expect(page.getByTestId('evidence-create-form')).toBeVisible()
-  await page.waitForTimeout(800)
-  await expectNoOverflow(page, '业务端证据页')
+  // 办案页：无横向溢出，返回工作台与「工作区 / Bot」抽屉入口可见可达。
+  await page
+    .getByTestId(`workbench-row-${SEED.clueNos.d}`)
+    .getByRole('link', { name: SEED.titles.d, exact: true })
+    .click()
+  await expect(page).toHaveURL(
+    `${WEB_BASE}${workspacePath(SEED.workspaceIds.d, 'clue-verification')}`,
+  )
+  await expect(page.getByTestId('workbench-workspace')).toBeVisible()
+  await expect(page.getByTestId('workbench-title')).toHaveText(SEED.titles.d)
+  await expect(page.getByTestId('workbench-conversation')).toBeVisible()
+  await expectNoOverflow(page, '办案页')
+
+  const back = page.getByTestId('back-to-workbench')
+  const drawerTrigger = page.getByTestId('workbench-left-drawer-trigger')
+  const deliverablesToggle = page.getByTestId('workbench-deliverables-toggle')
+  for (const [name, locator] of [
+    ['返回工作台', back],
+    ['工作区 / Bot 抽屉入口', drawerTrigger],
+    ['成果入口', deliverablesToggle],
+  ] as const) {
+    await expect(locator, `${name}不可见`).toBeVisible()
+    const box = await locator.boundingBox()
+    expect(box, `${name}没有布局盒`).not.toBeNull()
+    expect(box!.x, `${name}左边界`).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width, `${name}右边界`).toBeLessThanOrEqual(390.5)
+  }
+  await drawerTrigger.click()
+  const leftDrawer = page.getByTestId('workbench-left-drawer')
+  await expect(leftDrawer).toBeVisible()
+  await expectNoOverflow(page, '办案页左抽屉')
+  await leftDrawer.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(leftDrawer).toHaveCount(0)
+
+  await back.click()
+  await expect(page).toHaveURL(`${WEB_BASE}/workbench`)
+  await expect(page.getByTestId('workbench-list')).toBeVisible()
+  await expectNoOverflow(page, '返回后的工作台')
 })
 
 /** 种子值只从环境变量读，不在测试里写死登录名、口令或动态口令密钥。 */

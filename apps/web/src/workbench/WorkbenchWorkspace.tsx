@@ -119,6 +119,7 @@ export function WorkbenchWorkspace({
   const convertTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const hydratedPanelKeyRef = useRef<string | null>(null)
+  const lastPersistedBotKeyRef = useRef<string | null>(null)
   const { isNarrow, isMobile } = useWorkbenchBreakpoint()
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false)
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
@@ -631,11 +632,16 @@ export function WorkbenchWorkspace({
   }, [workspaceId, botId, viewReady, effectiveNoAccess])
 
   // 缺省/非法 botId：补全为默认 Bot 并用 replaceState 修正 URL；同时记住用户+工作区选中 Bot。
+  // 同一「用户+工作区+Bot」只写一次偏好：清除个人偏好后的详情重取不把旧偏好写回。
   useEffect(() => {
     if (!actor || !detail || effectiveNoAccess) return
     const desired = workbenchWorkspaceBotPath(workspaceId, effectiveBotId)
     replaceCanonicalPath(desired)
-    writeLastSelectedBot(actor.id, workspaceId, effectiveBotId)
+    const botPrefKey = `${actor.id}:${workspaceId}:${effectiveBotId}`
+    if (lastPersistedBotKeyRef.current !== botPrefKey) {
+      lastPersistedBotKeyRef.current = botPrefKey
+      writeLastSelectedBot(actor.id, workspaceId, effectiveBotId)
+    }
     // 返回工作台时高亮当前工作区对应记录行。
     writeRecentViewedRecord(actor.id, {
       recordType: detail.record.recordType,
@@ -1127,7 +1133,7 @@ export function WorkbenchWorkspace({
 
   return (
     <div
-      className="ne-workbench__workspace-root"
+      className="ne-workbench ne-workbench__workspace-root"
       data-testid="workbench-workspace"
       data-access-mode={detail ? accessMode : undefined}
     >
