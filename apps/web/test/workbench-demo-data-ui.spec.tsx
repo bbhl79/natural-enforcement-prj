@@ -314,10 +314,19 @@ describe('演示数据产品入口：清除我的草稿与界面偏好', () => {
         name: WORKBENCH_DEMO_DATA_LABELS.confirmClear,
       }),
     )
-    expect(await screen.findByTestId('workbench-demo-data-feedback')).toHaveTextContent(
-      WORKBENCH_DEMO_DATA_LABELS.clearDone,
-    )
+    const feedback = await screen.findByTestId('workbench-demo-data-feedback')
+    expect(feedback).toHaveTextContent(WORKBENCH_DEMO_DATA_LABELS.clearDone)
+    expect(feedback).toHaveAttribute('role', 'status')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(trigger).toHaveFocus())
+
+    // 显式关闭按钮：提示消失且焦点归还触发按钮
+    fireEvent.click(
+      within(feedback).getByRole('button', {
+        name: WORKBENCH_DEMO_DATA_LABELS.dismissFeedback,
+      }),
+    )
+    expect(screen.queryByTestId('workbench-demo-data-feedback')).toBeNull()
     await waitFor(() => expect(trigger).toHaveFocus())
 
     expect(window.localStorage.getItem(userPrefsStorageKey(handler1))).toBeNull()
@@ -594,6 +603,54 @@ describe('WorkbenchDemoDataControls / WorkbenchDemoStorageAlert 组件可独立�
     window.localStorage.removeItem(workspaceStorageKey(C_WORKSPACE))
     render(<WorkbenchDemoStorageAlert pathname="/workbench" />)
     expect(screen.getByTestId('workbench-demo-storage-alert')).toBeInTheDocument()
+  })
+
+  it('成功提示超时后自动消失；关闭按钮可立即隐藏提示且卸载清理定时器', async () => {
+    bootstrapWorkbenchDemoStorage({ storage: window.localStorage, now: NOW })
+    const view = render(
+      <WorkbenchDemoDataControls
+        actorId={WORKBENCH_ACTOR_IDS.supervisor}
+        feedbackAutoDismissMs={200}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: WORKBENCH_DEMO_DATA_LABELS.trigger })
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('dialog', {
+      name: WORKBENCH_DEMO_DATA_LABELS.dialogTitle,
+    })
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: WORKBENCH_DEMO_DATA_LABELS.reset }),
+    )
+    const confirm = await screen.findByRole('dialog', {
+      name: WORKBENCH_DEMO_DATA_LABELS.resetConfirmTitle,
+    })
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: WORKBENCH_DEMO_DATA_LABELS.confirmReset }),
+    )
+    expect(await screen.findByTestId('workbench-demo-data-feedback')).toHaveTextContent(
+      WORKBENCH_DEMO_DATA_LABELS.resetDone,
+    )
+    await waitFor(
+      () => expect(screen.queryByTestId('workbench-demo-data-feedback')).toBeNull(),
+      { timeout: SLOW_QEMU_TIMEOUT_MS },
+    )
+
+    // 再次操作后立即卸载组件：定时器清理，不抛错
+    fireEvent.click(trigger)
+    const dialog2 = await screen.findByRole('dialog', {
+      name: WORKBENCH_DEMO_DATA_LABELS.dialogTitle,
+    })
+    fireEvent.click(
+      within(dialog2).getByRole('button', { name: WORKBENCH_DEMO_DATA_LABELS.reset }),
+    )
+    const confirm2 = await screen.findByRole('dialog', {
+      name: WORKBENCH_DEMO_DATA_LABELS.resetConfirmTitle,
+    })
+    fireEvent.click(
+      within(confirm2).getByRole('button', { name: WORKBENCH_DEMO_DATA_LABELS.confirmReset }),
+    )
+    expect(await screen.findByTestId('workbench-demo-data-feedback')).toBeInTheDocument()
+    view.unmount()
   })
 })
 

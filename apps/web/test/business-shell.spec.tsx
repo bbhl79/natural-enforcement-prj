@@ -265,3 +265,83 @@ describe('业务壳', () => {
     expect(await screen.findByTestId('recovery-codes')).toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 })
+
+describe('业务壳服务健康状态三态', () => {
+  const authFetch = (health: () => Promise<Response>): typeof fetch => {
+    return async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/health') return health()
+      if (path === '/auth/me') {
+        return new Response(
+          JSON.stringify({
+            loginName: 'from-session',
+            displayName: '一线',
+            portal: 'business',
+            mfaBound: false,
+            stepUpExpiresAt: null,
+            permissions: ['business:enter'],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (path === '/auth/scopes') {
+        return new Response(JSON.stringify({ scopes: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({}), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+  }
+
+  it('健康检查未返回时显示中性「服务检查中」，成功后显示「服务正常」', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    renderShell(
+      authFetch(async () => {
+        await gate
+        return new Response(JSON.stringify({ status: 'ok', uptime: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+    const status = await screen.findByTestId('api-status')
+    expect(status).toHaveTextContent('服务检查中')
+    expect(status).toHaveAttribute('data-online', 'false')
+    expect(status).toHaveAttribute('data-state', 'pending')
+    expect(status.textContent).not.toContain('api')
+    expect(status.textContent).not.toContain('不可达')
+    expect(status.querySelector('.ne-shell__dot--off')).toBeNull()
+    expect(status.querySelector('.ne-shell__dot--pending')).not.toBeNull()
+
+    release()
+    await waitFor(() => expect(status).toHaveTextContent('服务正常'))
+    expect(status).toHaveAttribute('data-online', 'true')
+    expect(status).toHaveAttribute('data-state', 'online')
+    expect(status.querySelector('.ne-shell__dot--off')).toBeNull()
+    expect(status.textContent).not.toContain('api')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('健康检查失败时显示「服务不可用」，不出现「api」技术术语', async () => {
+    renderShell(
+      authFetch(async () =>
+        new Response(JSON.stringify({ message: 'down' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    )
+    const status = await screen.findByTestId('api-status')
+    await waitFor(() => expect(status).toHaveTextContent('服务不可用'))
+    expect(status).toHaveAttribute('data-online', 'false')
+    expect(status).toHaveAttribute('data-state', 'offline')
+    expect(status.textContent).not.toContain('api')
+    expect(status.querySelector('.ne-shell__dot--off')).not.toBeNull()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
