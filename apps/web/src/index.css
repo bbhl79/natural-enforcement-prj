@@ -3129,6 +3129,31 @@ select.ne-input {
   gap: 8px;
 }
 
+.ne-deliverable-multitab-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ne-color-brand-strong);
+  background: var(--ne-color-brand-soft);
+  border: 1px solid var(--ne-color-brand-line);
+  border-radius: var(--ne-radius-md);
+  overflow-wrap: anywhere;
+}
+
+.ne-deliverable-multitab-notice__text {
+  margin: 0;
+}
+
+.ne-deliverable-multitab-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .ne-deliverable-save-reason {
   margin: 0;
   padding: 6px 8px;

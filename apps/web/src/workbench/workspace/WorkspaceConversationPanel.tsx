@@ -27,6 +27,7 @@ import {
 import { Button } from 'antd'
 import {
   DEFAULT_CURSOR_LIMIT,
+  WORKBENCH_ERROR_CODES,
   type BotDefinition,
   type BotId,
   type ConversationMessage,
@@ -41,6 +42,9 @@ import {
 } from '../../api.js'
 import { useAppDispatch, type AppDispatch } from '../../store.js'
 import { failureOfError, failureText } from '../../session/failure.js'
+import { PERMISSION_PRIORITY_MESSAGE } from '../deliverable-conflict.js'
+import { subscribeWorkbenchStorageChanges } from '../multi-tab-sync.js'
+import { invalidateDeliverableAccessCaches } from '../workbench-storage-sync.js'
 import {
   compareConversationMessages,
   findRetryableAssistantMessageId,
@@ -228,6 +232,8 @@ export function WorkspaceConversationPanel({
   const [retryMessage, retryState] = useRetryWorkbenchMessageMutation()
 
   const [draft, setDraft] = useState('')
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const [announcement, setAnnouncement] = useState<Announcement | null>(null)
   const [linkageNotice, setLinkageNotice] = useState<string | null>(null)
   const composingRef = useRef(false)
@@ -687,6 +693,47 @@ export function WorkspaceConversationPanel({
     setAnnouncement({ tone, text })
   }
 
+  // 多标签同步（#215）：其他标签更新对话草稿/未读时按规则刷新或提示，不静默覆盖本地输入。
+  useEffect(() => {
+    if (!editable) return
+    return subscribeWorkbenchStorageChanges((change) => {
+      const descriptor = change.descriptor
+      if (descriptor.kind === 'user-drafts' && descriptor.userId === userId) {
+        const stored = safeReadDraftContent(userId, workspaceId, bot.id)
+        const current = draftRef.current
+        if (stored === current) {
+          if (stored.trim().length > 0) {
+            onDraftPresenceChangeRef.current?.(bot.id, true)
+          }
+          return
+        }
+        if (current.trim().length === 0) {
+          draftRef.current = stored
+          setDraft(stored)
+          onDraftPresenceChangeRef.current?.(bot.id, stored.trim().length > 0)
+          return
+        }
+        setAnnouncement({
+          tone: 'status',
+          text: '对话草稿已在其他标签页更新，当前输入已保留',
+        })
+        return
+      }
+      if (
+        (descriptor.kind === 'user-unread' && descriptor.userId === userId) ||
+        descriptor.kind === 'meta'
+      ) {
+        const entry = safeReadUnreadEntry(userId, workspaceId, bot.id)
+        unreadRef.current = entry
+        setUnread(entry)
+        if (entry === null && dividerIdRef.current !== null && !keepDividerRef.current) {
+          dividerIdRef.current = null
+          setDividerId(null)
+        }
+      }
+    })
+  }, [editable, userId, workspaceId, bot.id])
+
   // 订阅无头运行时变更事件：同步 RTK Query cache（当前对话消息与工作区摘要），
   // 并且只在完成/停止/失败/操作结果时播报一次（切片不播报）。
   useLayoutEffect(() => {
@@ -784,11 +831,22 @@ export function WorkspaceConversationPanel({
         // 草稿清理失败不阻断发送结果
       }
       onDraftPresenceChangeRef.current?.(bot.id, false)
+      draftRef.current = ''
       setDraft('')
       scrollToBottom()
       clearUnreadIfPresent()
     } catch (error) {
-      announce('alert', failureText(failureOfError(error)))
+      const failure = failureOfError(error)
+      const permissionLost =
+        failure.status === 403 ||
+        (failure.status === 404 &&
+          failure.code === WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN)
+      if (permissionLost) {
+        announce('alert', PERMISSION_PRIORITY_MESSAGE)
+        invalidateDeliverableAccessCaches(dispatch, workspaceId)
+        return
+      }
+      announce('alert', failureText(failure))
     }
   }
 

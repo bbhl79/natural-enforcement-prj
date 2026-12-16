@@ -34,6 +34,11 @@ export interface Failure {
   issues: boolean
   /** 停用角色被挡住时接口列出的挡路授予。 */
   grants: readonly RoleGrantBlocker[]
+  /** 409 VERSION_CONFLICT 附带的最新版本信息（#215）。 */
+  latestVersionId?: string | null
+  latestVersionNumber?: number
+  /** 409 STATE_CONFLICT 附带的当前 revision。 */
+  revision?: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,6 +51,21 @@ function text(value: unknown): string | null {
 
 function failureOf(status: number, body: unknown): Failure {
   const record = isRecord(body) ? body : {}
+  const rawLatestId = record.latestVersionId
+  const latestVersionId =
+    rawLatestId === null || typeof rawLatestId === 'string' ? rawLatestId : undefined
+  const rawLatestNumber = record.latestVersionNumber
+  const latestVersionNumber =
+    typeof rawLatestNumber === 'number' &&
+    Number.isInteger(rawLatestNumber) &&
+    rawLatestNumber >= 0
+      ? rawLatestNumber
+      : undefined
+  const rawRevision = record.revision
+  const revision =
+    typeof rawRevision === 'number' && Number.isInteger(rawRevision) && rawRevision > 0
+      ? rawRevision
+      : undefined
   return {
     status,
     code: text(record.code),
@@ -53,6 +73,9 @@ function failureOf(status: number, body: unknown): Failure {
     issues: Array.isArray(record.issues),
     // 挡路项按契约逐条校验：缺标识的条目不能拿去发解除请求，宁可不列。
     grants: z.array(RoleGrantBlockerSchema).safeParse(record.grants).data ?? [],
+    ...(latestVersionId !== undefined ? { latestVersionId } : {}),
+    ...(latestVersionNumber !== undefined ? { latestVersionNumber } : {}),
+    ...(revision !== undefined ? { revision } : {}),
   }
 }
 

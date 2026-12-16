@@ -5,9 +5,10 @@
 // - 删除历史版本 / 删除空白成果：二次确认；失败保留弹窗并显示可见错误；Esc/取消不提交。
 // 沿用 AntD Modal + Form；标题作为可访问名称；Esc 关闭不提交；校验/失败原因可见。
 import { useEffect, useId, useRef, useState } from 'react'
-import { ConfigProvider, Form, Input, Modal, Select } from 'antd'
+import { Button, ConfigProvider, Form, Input, Modal, Select } from 'antd'
 import {
   DELIVERABLE_TITLE_MAX,
+  DELIVERABLE_VERSION_LIMIT_MESSAGE,
   type CreateDeliverableRequest,
   type Deliverable,
   type DeliverableVersion,
@@ -19,7 +20,7 @@ import {
   useDeleteWorkbenchDeliverableVersionMutation,
   useRenameWorkbenchDeliverableMutation,
 } from '../../api.js'
-import { failureOfError, failureText } from '../../session/failure.js'
+import { failureOfError, failureText, type Failure } from '../../session/failure.js'
 
 interface NewDeliverableFormValues {
   title: string
@@ -191,7 +192,7 @@ export interface RenameDeliverableModalProps {
   readonly expectedRevision: number
   readonly onCancel: () => void
   readonly onRenamed: (deliverable: Deliverable) => void
-  readonly onConflict?: () => void
+  readonly onConflict?: (failure: Failure) => void
   readonly onAfterClose?: () => void
 }
 
@@ -226,7 +227,7 @@ export function RenameDeliverableModal({
       submittingRef.current = false
       const failure = failureOfError(caught)
       setSubmitError(failure.message ?? failureText(failure))
-      if (failure.status === 409 && onConflict) onConflict()
+      if (failure.status === 409 && onConflict) onConflict(failure)
     }
   }
 
@@ -295,7 +296,7 @@ export interface DeleteDeliverableVersionModalProps {
   readonly expectedRevision: number
   readonly onCancel: () => void
   readonly onDeleted: (result: DeliverableVersionDeleted) => void
-  readonly onConflict?: () => void
+  readonly onConflict?: (failure: Failure) => void
   readonly onAfterClose?: () => void
 }
 
@@ -346,7 +347,7 @@ export function DeleteDeliverableVersionModal({
       const failure = failureOfError(caught)
       setSubmitError(failure.message ?? failureText(failure))
       if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
-        onConflict?.()
+        onConflict?.(failure)
       }
     }
   }
@@ -393,7 +394,7 @@ export interface DeleteDeliverableModalProps {
   readonly expectedRevision: number
   readonly onCancel: () => void
   readonly onDeleted: (deliverableId: string) => void
-  readonly onConflict?: () => void
+  readonly onConflict?: (failure: Failure) => void
   readonly onAfterClose?: () => void
 }
 
@@ -442,7 +443,7 @@ export function DeleteDeliverableModal({
       const failure = failureOfError(caught)
       setSubmitError(failure.message ?? failureText(failure))
       if (failure.status === 409 || failure.status === 404 || failure.status === 403) {
-        onConflict?.()
+        onConflict?.(failure)
       }
     }
   }
@@ -471,6 +472,210 @@ export function DeleteDeliverableModal({
             {submitError}
           </p>
         ) : null}
+      </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 版本冲突三选一（#215） ----------
+
+export interface VersionConflictModalProps {
+  readonly open: boolean
+  readonly baseVersionNumber: number
+  readonly latestVersionNumber: number
+  readonly limitReached: boolean
+  readonly saving?: boolean
+  readonly error: string | null
+  readonly onKeepMineAsNew: () => void
+  readonly onDiscardAndLoadLatest: () => void
+  readonly onCancel: () => void
+  readonly onAfterClose?: () => void
+}
+
+type ConflictPhase = 'choose' | 'confirm-discard'
+
+export function VersionConflictModal({
+  open,
+  baseVersionNumber,
+  latestVersionNumber,
+  limitReached,
+  saving = false,
+  error,
+  onKeepMineAsNew,
+  onDiscardAndLoadLatest,
+  onCancel,
+  onAfterClose,
+}: VersionConflictModalProps) {
+  const [phase, setPhase] = useState<ConflictPhase>('choose')
+  const contentRef = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+  const onAfterCloseRef = useRef(onAfterClose)
+  onAfterCloseRef.current = onAfterClose
+  const limitReasonId = useId()
+
+  useEffect(() => {
+    if (!open) return
+    setPhase('choose')
+    const fallbackTrigger =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null
+    cancelRef.current?.focus()
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onCancelRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const root = contentRef.current
+      if (root === null) return
+      const focusables = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]):not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+      if (focusables.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = focusables[0]!
+      const last = focusables[focusables.length - 1]!
+      const active = document.activeElement
+      if (!root.contains(active)) {
+        event.preventDefault()
+        first.focus()
+        return
+      }
+      if (event.shiftKey) {
+        if (active === first) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      onAfterCloseRef.current?.()
+      if (fallbackTrigger !== null && fallbackTrigger.isConnected) fallbackTrigger.focus()
+    }
+  }, [open])
+
+  if (!open) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="版本冲突"
+        footer={null}
+        keyboard={false}
+        maskClosable={false}
+        onCancel={() => onCancelRef.current()}
+        width={520}
+      >
+        <div ref={contentRef} data-testid="deliverable-conflict-dialog">
+          {phase === 'choose' ? (
+            <>
+              <p className="ne-deliverable-confirm-text">
+                该成果已在其他标签页更新至 v{latestVersionNumber}（你当前基于 v
+                {baseVersionNumber} 编辑）。请选择处理方式，不会自动合并或静默覆盖最新版本。
+              </p>
+              {limitReached ? (
+                <p
+                  id={limitReasonId}
+                  className="ne-deliverable-save-reason"
+                  role="note"
+                  data-testid="deliverable-conflict-limit-reason"
+                >
+                  {DELIVERABLE_VERSION_LIMIT_MESSAGE}
+                </p>
+              ) : null}
+              {error !== null ? (
+                <p
+                  className="ne-workbench__modal-error"
+                  role="alert"
+                  data-testid="deliverable-conflict-error"
+                >
+                  {error}
+                </p>
+              ) : null}
+              <div className="ne-workbench__dialog-actions">
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  type="primary"
+                  loading={saving}
+                  disabled={limitReached || saving}
+                  aria-describedby={limitReached ? limitReasonId : undefined}
+                  onClick={onKeepMineAsNew}
+                >
+                  保留我的修改并另存为新版本
+                </Button>
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  danger
+                  disabled={saving}
+                  onClick={() => setPhase('confirm-discard')}
+                >
+                  放弃我的修改并加载最新版本
+                </Button>
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  ref={cancelRef}
+                  disabled={saving}
+                  onClick={() => onCancelRef.current()}
+                >
+                  取消
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div data-testid="deliverable-conflict-discard-confirm">
+              <p className="ne-deliverable-confirm-text">
+                确认放弃我的修改并加载最新版本 v{latestVersionNumber}？未保存的修改与本地草稿将被丢弃，最新版本内容将被加载。
+              </p>
+              {error !== null ? (
+                <p
+                  className="ne-workbench__modal-error"
+                  role="alert"
+                  data-testid="deliverable-conflict-error"
+                >
+                  {error}
+                </p>
+              ) : null}
+              <div className="ne-workbench__dialog-actions">
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  danger
+                  autoFocus
+                  loading={saving}
+                  onClick={onDiscardAndLoadLatest}
+                >
+                  确认放弃并加载最新版本
+                </Button>
+                <Button
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  disabled={saving}
+                  onClick={() => setPhase('choose')}
+                >
+                  返回
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
       </Modal>
     </ConfigProvider>
   )

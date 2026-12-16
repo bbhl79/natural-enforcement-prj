@@ -40,6 +40,7 @@ import { DEFAULT_WORKBENCH_BOT_ID, WORKBENCH_BOT_CATALOG, findWorkbenchBot, isWo
 import { readWorkspaceConversationDrafts } from './conversation-drafts.js'
 import { readUserUnreadMap, subscribeUnreadChanges } from './conversation-unread.js'
 import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
+import { subscribeWorkbenchStorageChanges } from './multi-tab-sync.js'
 import {
   consumeLeftRailNavigation,
   navigatePush,
@@ -228,12 +229,24 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       setDraftBots({})
       return
     }
-    const drafts = readWorkspaceConversationDrafts(actorIdValue, workspaceId)
-    const next: Partial<Record<BotId, boolean>> = {}
-    for (const [draftBotId, draft] of Object.entries(drafts)) {
-      if (draft && draft.content.trim().length > 0) next[draftBotId as BotId] = true
+    const refresh = (): void => {
+      const drafts = readWorkspaceConversationDrafts(actorIdValue, workspaceId)
+      const next: Partial<Record<BotId, boolean>> = {}
+      for (const [draftBotId, draft] of Object.entries(drafts)) {
+        if (draft && draft.content.trim().length > 0) next[draftBotId as BotId] = true
+      }
+      setDraftBots(next)
     }
-    setDraftBots(next)
+    refresh()
+    return subscribeWorkbenchStorageChanges((change) => {
+      const descriptor = change.descriptor
+      if (
+        (descriptor.kind === 'user-drafts' && descriptor.userId === actorIdValue) ||
+        descriptor.kind === 'meta'
+      ) {
+        refresh()
+      }
+    })
   }, [actorIdValue, workspaceId, editableWorkspace, detailReady])
 
   const handleConversationDraftPresence = useCallback(
@@ -273,10 +286,22 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
       setUnreadByBot(botCounts)
     }
     refresh()
-    return subscribeUnreadChanges((event) => {
+    const unsubscribeUnread = subscribeUnreadChanges((event) => {
       if (event.userId !== actorIdValue) return
       refresh()
     })
+    const unsubscribeStorage = subscribeWorkbenchStorageChanges((change) => {
+      const descriptor = change.descriptor
+      if (descriptor.kind === 'meta') {
+        refresh()
+        return
+      }
+      if (descriptor.kind === 'user-unread' && descriptor.userId === actorIdValue) refresh()
+    })
+    return () => {
+      unsubscribeUnread()
+      unsubscribeStorage()
+    }
   }, [actorIdValue, workspaceId, detailReady, effectiveNoAccess])
 
   // 未保存成果草稿离开确认（#209）：仅在可编辑工作区且存在当前用户草稿时拦截
@@ -323,6 +348,26 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     setDeletedDeliverableIds([])
     setBotLinkage(null)
   }, [actor, detail, effectiveNoAccess, workspaceId])
+
+  // 多标签同步（#215）：其他标签更新当前用户界面偏好时刷新右栏开合/选中；重置时清理本地临时态。
+  useEffect(() => {
+    if (actorIdValue === null) return
+    return subscribeWorkbenchStorageChanges((change) => {
+      const descriptor = change.descriptor
+      if (descriptor.kind === 'user-prefs' && descriptor.userId === actorIdValue) {
+        if (hydratedPanelKeyRef.current !== `${actorIdValue}:${workspaceId}`) return
+        const stored = readDeliverablePanelState(actorIdValue, workspaceId)
+        setPanelState(stored ?? { isOpen: false, selectedDeliverableId: null })
+        return
+      }
+      if (descriptor.kind === 'meta') {
+        setSummaryOverrides({})
+        setDeletedDeliverableIds([])
+        setBotLinkage(null)
+        setWorkspaceFeedback(null)
+      }
+    })
+  }, [actorIdValue, workspaceId])
 
   const effectiveDeliverables = useMemo<DeliverableSummary[]>(() => {
     const source = detail?.deliverables ?? []
@@ -620,6 +665,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     openDeliverablePanel(deliverableId, { focusHeading: true })
   }
 
+  const handlePermissionRejected = useCallback((message: string): void => {
+    setWorkspaceFeedback({ tone: 'error', text: message })
+  }, [])
+
   if (effectiveNoAccess) {
     return (
       <section
@@ -643,6 +692,15 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             </Button>
           }
         />
+        {workspaceFeedback ? (
+          <p
+            className="ne-workbench__feedback ne-workbench__feedback--error"
+            role="alert"
+            data-testid="workbench-workspace-feedback"
+          >
+            {workspaceFeedback.text}
+          </p>
+        ) : null}
       </section>
     )
   }
@@ -941,6 +999,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             onDeliverableCreated={handleDeliverableCreated}
             onSummaryUpdated={handleSummaryUpdated}
             onDeliverableDeleted={handleDeliverableDeleted}
+            onPermissionRejected={handlePermissionRejected}
             onClose={closeDeliverablesPanel}
           />
         ) : null}
