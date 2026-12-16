@@ -740,6 +740,13 @@ describe('配额不足与存储不可用（WB-DELIV-09）', () => {
     expect(demoKeysBefore.length).toBeGreaterThan(0)
 
     fireEvent.click(within(panel).getByRole('button', { name: '清理本地演示成果缓存' }))
+    const clearDialog = await screen.findByRole('dialog', { name: '清理本地演示数据' })
+    // 二次确认前不清空演示数据
+    const keysBeforeConfirm = Array.from({ length: window.localStorage.length }, (_, index) =>
+      window.localStorage.key(index) ?? '',
+    )
+    expect(keysBeforeConfirm.filter((key) => key.startsWith(DEMO_STORAGE_PREFIX)).length).toBeGreaterThan(0)
+    fireEvent.click(within(clearDialog).getByRole('button', { name: '确认清理' }))
     const status = await within(panel).findByTestId('deliverable-recovery-status')
     expect(status.textContent).toContain('已清理本地演示成果缓存')
     const keysAfter = Array.from({ length: window.localStorage.length }, (_, index) =>

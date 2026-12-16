@@ -2,7 +2,8 @@
 // - 新建成果：仅当前承办人可编辑态使用，可选 Markdown 文档或固定列核查要点表（table）、
 //   标题去空白 1–50 字；创建 0 版空白成果并直接进入编辑态；
 // - 重命名当前成果标题：仅改元数据，不生成版本；携带 expectedRevision；
-// - 删除历史版本 / 删除空白成果：二次确认；失败保留弹窗并显示可见错误；Esc/取消不提交。
+// - 删除历史版本 / 删除空白成果 / 清理本地演示数据 / 恢复旧版本覆盖未保存草稿：二次确认；
+//   默认焦点安全项、失败保留弹窗并显示可见错误；Esc/取消不提交。
 // 沿用 AntD Modal + Form；标题作为可访问名称；Esc 关闭不提交；校验/失败原因可见。
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, ConfigProvider, Form, Input, Modal, Select } from 'antd'
@@ -478,6 +479,162 @@ export function DeleteDeliverableModal({
   )
 }
 
+// ---------- 清理本地演示数据（二次确认，H3） ----------
+
+export interface ClearDemoCacheConfirmModalProps {
+  readonly open: boolean
+  readonly onCancel: () => void
+  readonly onConfirm: () => void
+  readonly onAfterClose?: () => void
+}
+
+export function ClearDemoCacheConfirmModal({
+  open,
+  onCancel,
+  onConfirm,
+  onAfterClose,
+}: ClearDemoCacheConfirmModalProps) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+  const onConfirmRef = useRef(onConfirm)
+  onConfirmRef.current = onConfirm
+
+  useFocusTrap({
+    active: open,
+    rootRef: contentRef,
+    onEscape: () => onCancelRef.current(),
+    onAfterClose,
+  })
+
+  useEffect(() => {
+    if (!open) return
+    cancelRef.current?.focus()
+  }, [open])
+
+  if (!open) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="清理本地演示数据"
+        footer={null}
+        keyboard={false}
+        maskClosable={false}
+        onCancel={() => onCancelRef.current()}
+        width={500}
+      >
+        <div ref={contentRef} data-testid="deliverable-clear-cache-confirm-dialog">
+          <p className="ne-deliverable-confirm-text">
+            确认清理本地演示数据？将清除当前浏览器中全部本地演示数据：已保存成果与版本、线索/案件等演示记录、对话与草稿、未读与界面偏好等；清理后不可恢复。认证登录状态、备份数据与其他系统键不受影响。
+          </p>
+          <div className="ne-workbench__dialog-actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              danger
+              data-testid="deliverable-clear-cache-confirm"
+              onClick={() => onConfirmRef.current()}
+            >
+              确认清理
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              ref={cancelRef}
+              data-testid="deliverable-clear-cache-cancel"
+              onClick={() => onCancelRef.current()}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </ConfigProvider>
+  )
+}
+
+// ---------- 恢复旧版本覆盖未保存草稿（二次确认，M10） ----------
+
+export interface RestoreVersionConfirmModalProps {
+  readonly open: boolean
+  readonly versionNumber: number
+  readonly onCancel: () => void
+  readonly onConfirm: () => void
+  readonly onAfterClose?: () => void
+}
+
+export function RestoreVersionConfirmModal({
+  open,
+  versionNumber,
+  onCancel,
+  onConfirm,
+  onAfterClose,
+}: RestoreVersionConfirmModalProps) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+  const onConfirmRef = useRef(onConfirm)
+  onConfirmRef.current = onConfirm
+
+  useFocusTrap({
+    active: open,
+    rootRef: contentRef,
+    onEscape: () => onCancelRef.current(),
+    onAfterClose,
+  })
+
+  useEffect(() => {
+    if (!open) return
+    cancelRef.current?.focus()
+  }, [open])
+
+  if (!open) return null
+
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <Modal
+        open
+        title="恢复版本确认"
+        footer={null}
+        keyboard={false}
+        maskClosable={false}
+        onCancel={() => onCancelRef.current()}
+        width={480}
+      >
+        <div ref={contentRef} data-testid="deliverable-restore-confirm-dialog">
+          <p className="ne-deliverable-confirm-text">
+            确认恢复为 v{versionNumber}？当前未保存的草稿与编辑将被丢弃，且无法恢复；如需保留，请先取消并导出草稿备份。
+          </p>
+          <div className="ne-workbench__dialog-actions">
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              danger
+              data-testid="deliverable-restore-confirm-button"
+              onClick={() => onConfirmRef.current()}
+            >
+              确认恢复为 v{versionNumber}
+            </Button>
+            <Button
+              htmlType="button"
+              autoInsertSpace={false}
+              ref={cancelRef}
+              data-testid="deliverable-restore-cancel"
+              onClick={() => onCancelRef.current()}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </ConfigProvider>
+  )
+}
+
 // ---------- 版本冲突三选一（#215） ----------
 
 export interface VersionConflictModalProps {
@@ -510,6 +667,7 @@ export function VersionConflictModal({
   const [phase, setPhase] = useState<ConflictPhase>('choose')
   const contentRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const backRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const onCancelRef = useRef(onCancel)
   onCancelRef.current = onCancel
   const limitReasonId = useId()
@@ -524,8 +682,13 @@ export function VersionConflictModal({
   useEffect(() => {
     if (!open) return
     setPhase('choose')
-    cancelRef.current?.focus()
   }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    if (phase === 'confirm-discard') backRef.current?.focus()
+    else cancelRef.current?.focus()
+  }, [open, phase])
 
   if (!open) return null
 
@@ -600,8 +763,13 @@ export function VersionConflictModal({
             </>
           ) : (
             <div data-testid="deliverable-conflict-discard-confirm">
-              <p className="ne-deliverable-confirm-text">
-                确认放弃我的修改并加载最新版本 v{latestVersionNumber}？未保存的修改与本地草稿将被丢弃，最新版本内容将被加载。
+              <p
+                className="ne-deliverable-confirm-text"
+                role="status"
+                aria-live="polite"
+                data-testid="deliverable-conflict-discard-confirm-status"
+              >
+                已进入放弃修改确认步骤：确认放弃我的修改并加载最新版本 v{latestVersionNumber}？未保存的修改与本地草稿将被丢弃，最新版本内容将被加载。
               </p>
               {error !== null ? (
                 <p
@@ -617,7 +785,6 @@ export function VersionConflictModal({
                   htmlType="button"
                   autoInsertSpace={false}
                   danger
-                  autoFocus
                   loading={saving}
                   onClick={onDiscardAndLoadLatest}
                 >
@@ -626,6 +793,7 @@ export function VersionConflictModal({
                 <Button
                   htmlType="button"
                   autoInsertSpace={false}
+                  ref={backRef}
                   disabled={saving}
                   onClick={() => setPhase('choose')}
                 >

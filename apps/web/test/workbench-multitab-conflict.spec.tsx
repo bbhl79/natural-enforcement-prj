@@ -155,6 +155,13 @@ describe('编辑中他页更新提示与保存冲突三选一', () => {
     )
     const confirmDialog = await screen.findByTestId('deliverable-conflict-discard-confirm')
     expect(confirmDialog.textContent).toMatch(/确认放弃/)
+    expect(within(confirmDialog).getByRole('status').textContent).toMatch(/确认放弃/)
+    await waitFor(() =>
+      expect(within(confirmDialog).getByRole('button', { name: '返回' })).toHaveFocus(),
+    )
+    expect(
+      within(confirmDialog).getByRole('button', { name: '确认放弃并加载最新版本' }),
+    ).not.toHaveFocus()
     expect(readDeliverableDraft(HANDLER2, C.workspaceId, C.deliverableId)).not.toBeNull()
     fireEvent.click(
       within(confirmDialog).getByRole('button', { name: '确认放弃并加载最新版本' }),
