@@ -767,3 +767,71 @@ describe('列表上下文、历史恢复与最近查看高亮', () => {
     expect(window.location.search).toBe('?view=all&pageSize=10')
   }, SLOW_QEMU_TIMEOUT_MS)
 })
+
+describe('搜索草稿与筛选/视图一致、超长关键字防静默丢失（M5）', () => {
+  it('输入关键词后直接点快捷筛选：提交当前关键字并同步结果、URL 与请求', async () => {
+    const { requests } = renderDemo({ path: '/workbench?view=all' })
+    await findByRow('AJ-2026-0001')
+    const input = screen.getByRole('searchbox', { name: '搜索关键字' })
+    fireEvent.change(input, { target: { value: ' 违法 ' } })
+
+    fireEvent.click(quickButton('核查中'))
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get('quick')).toBe('verifying'),
+    )
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('违法'))
+    await findByRow('XS-2026-0004')
+    expect(rowNos()).toEqual(['XS-2026-0004'])
+    expect(input).toHaveValue('违法')
+    const last = recordsRequests(requests).at(-1)
+    expect(last?.searchParams.get('quick')).toBe('verifying')
+    expect(last?.searchParams.get('q')).toBe('违法')
+    expect(last?.searchParams.get('view')).toBe('all')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('输入关键词后直接切换视图 Tab：提交当前关键字并同步结果、URL 与请求', async () => {
+    const { requests } = renderDemo({ path: '/workbench' })
+    await findByRow('AJ-2026-0001')
+    const input = screen.getByRole('searchbox', { name: '搜索关键字' })
+    fireEvent.change(input, { target: { value: '违法' } })
+
+    fireEvent.click(screen.getByRole('tab', { name: '已结案' }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('view')).toBe('closed'))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('违法'))
+    await findByRow('XS-2026-0006')
+    expect(rowNos()).toEqual(['XS-2026-0006'])
+    expect(input).toHaveValue('违法')
+    const last = recordsRequests(requests).at(-1)
+    expect(last?.searchParams.get('view')).toBe('closed')
+    expect(last?.searchParams.get('q')).toBe('违法')
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('超长关键字有 maxLength 限制与可见 role=alert 提示，不静默清空输入或丢结果', async () => {
+    const { requests } = renderDemo({ path: '/workbench?view=all' })
+    await findByRow('AJ-2026-0001')
+    const input = screen.getByRole('searchbox', { name: '搜索关键字' })
+    expect(input).toHaveAttribute('maxLength', '200')
+
+    const tooLong = '法'.repeat(201)
+    fireEvent.change(input, { target: { value: tooLong } })
+    expect(input).toHaveValue(tooLong)
+    const alert = await screen.findByTestId('workbench-search-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert.textContent).toMatch(/200/)
+
+    const requestCountBefore = recordsRequests(requests).length
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    expect(input).toHaveValue(tooLong)
+    expect(new URLSearchParams(window.location.search).get('q')).toBeNull()
+    expect(recordsRequests(requests).length).toBe(requestCountBefore)
+    expect(screen.getByTestId('workbench-row-AJ-2026-0001')).toBeInTheDocument()
+
+    // 缩短到合法长度后提示消失，可正常提交
+    fireEvent.change(input, { target: { value: '违法' } })
+    expect(screen.queryByTestId('workbench-search-error')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('违法'))
+    await findByRow('XS-2026-0006')
+    expect(input).toHaveValue('违法')
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

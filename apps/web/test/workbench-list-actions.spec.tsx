@@ -1,7 +1,7 @@
 // 工作台列表模拟接收与分派弹窗（#202 / WB-LIST-06/07/08 模拟接收与分派部分、WB-ACTION-02/03/10）：
 // 渲染真实 BusinessApp + demo fetch + 真实 RTK Query/History/sessionStorage。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -467,3 +467,114 @@ describe('分派弹窗候选当前承办人置灰（共用转派能力）', () =
 
 // 引用 seeds 类型确保测试基线来自种子常量
 expect(WORKBENCH_SEED_ACTORS.supervisor.id).toBe(WORKBENCH_ACTOR_IDS.supervisor)
+
+describe('列表行内异步操作 pending/禁用、反馈就近可见与上下文清理（M6）', () => {
+  it('行内分派等待明细期间按钮 loading/禁用，重复点击只发一次明细请求；释放后打开弹窗', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let holdDetail = true
+    const { requests } = renderDemo({
+      path: '/workbench?view=all',
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          holdDetail &&
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}` &&
+          methodOf(input, init) === 'GET'
+        ) {
+          await gate
+        }
+        return base(input, init)
+      },
+    })
+    await findByRow('XS-2026-0001')
+    const assignButton = screen.getByRole('button', { name: /^分派 XS-2026-0001/ })
+    fireEvent.click(assignButton)
+    fireEvent.click(assignButton)
+    await waitFor(() => expect(assignButton).toBeDisabled())
+    expect(assignButton.className).toContain('ant-btn-loading')
+    fireEvent.click(assignButton)
+    expect(requestsTo(requests, `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}`, 'GET')).toHaveLength(1)
+
+    await act(async () => {
+      holdDetail = false
+      release()
+      await gate
+    })
+    const dialog = await screen.findByRole('dialog', { name: '分派线索' }, { timeout: 5000 })
+    expect(dialog).toBeInTheDocument()
+    expect(requestsTo(requests, `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}`, 'GET')).toHaveLength(1)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('线索行督办同样在明细响应前禁用按钮且不重复请求', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { requests } = renderDemo({
+      path: '/workbench?view=all',
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.b}` &&
+          methodOf(input, init) === 'GET'
+        ) {
+          await gate
+        }
+        return base(input, init)
+      },
+    })
+    await findByRow('XS-2026-0002')
+    const superviseButton = screen.getByRole('button', { name: /^督办 XS-2026-0002/ })
+    fireEvent.click(superviseButton)
+    fireEvent.click(superviseButton)
+    await waitFor(() => expect(superviseButton).toBeDisabled())
+    expect(superviseButton.className).toContain('ant-btn-loading')
+    expect(requestsTo(requests, `/api/workbench/clues/${WORKBENCH_CLUE_IDS.b}`, 'GET')).toHaveLength(1)
+    await act(async () => {
+      release()
+      await gate
+    })
+    expect(await screen.findByRole('dialog', { name: '督办线索' })).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('行内操作失败反馈显示在列表卡片内且带 sticky 类并保持可见；切换筛选后清除旧反馈', async () => {
+    const { requests } = renderDemo({
+      path: '/workbench?view=all',
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}` &&
+          methodOf(input, init) === 'GET'
+        ) {
+          return json({ statusCode: 500, error: 'Error', message: 'backend boom' }, 500)
+        }
+        return base(input, init)
+      },
+    })
+    await findByRow('XS-2026-0001')
+    const assignButton = screen.getByRole('button', { name: /^分派 XS-2026-0001/ })
+    fireEvent.click(assignButton)
+    const feedback = await screen.findByTestId('workbench-feedback', undefined, { timeout: 5000 })
+    expect(feedback).toHaveAttribute('role', 'alert')
+    expect(feedback.textContent).toContain('服务暂时不可用，请稍后重试。')
+    expect(feedback).toBeVisible()
+    expect(feedback.className).toContain('ne-workbench__feedback--sticky')
+    expect(feedback.closest('.ne-card')).not.toBeNull()
+    await waitFor(() => expect(assignButton).not.toBeDisabled())
+    expect(requestsTo(requests, `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}`, 'GET')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: '已结案' }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('view')).toBe('closed'))
+    await findByRow('XS-2026-0007')
+    expect(screen.queryByTestId('workbench-feedback')).toBeNull()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

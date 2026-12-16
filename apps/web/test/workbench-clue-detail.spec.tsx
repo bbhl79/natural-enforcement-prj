@@ -519,3 +519,140 @@ describe('线索详情页：返回工作台与列表上下文、标题焦点', (
     expect(window.location.pathname).toBe(cluePath(WORKBENCH_CLUE_IDS.b))
   }, SLOW_QEMU_TIMEOUT_MS)
 })
+
+describe('线索详情页：加载失败、错误分级与重试（H1）', () => {
+  it('线索详情 5xx 显示明确加载失败与重试，不泄露标题/状态，重试成功后恢复内容', async () => {
+    let failDetail = true
+    const title = '越秀区流花街道违法占用耕地建设厂房线索'
+    const { requests } = renderDemo({
+      path: cluePath(WORKBENCH_CLUE_IDS.a),
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          failDetail &&
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}` &&
+          methodOf(input, init) === 'GET'
+        ) {
+          failDetail = false
+          return json({ statusCode: 500, error: 'Error', message: 'backend boom' }, 500)
+        }
+        return base(input, init)
+      },
+    })
+
+    expect(await screen.findByTestId('workbench-clue-load-error', undefined, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('线索加载失败')).toBeInTheDocument()
+    expect(screen.getByText('服务暂时不可用，请稍后重试。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: '无权访问或记录不存在' })).toBeNull()
+    expect(screen.queryByText(title)).toBeNull()
+    expect(screen.queryByText('未分派')).toBeNull()
+    expect(document.title).toBe(`线索详情 · ${SYSTEM_NAME}`)
+    expect(screen.getByRole('button', { name: '返回工作台' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitForDetailTitle(WORKBENCH_RECORD_NUMBERS.clues.a, title)
+    expect(screen.queryByTestId('workbench-clue-load-error')).toBeNull()
+    expect(screen.getByText('未分派')).toBeInTheDocument()
+    expect(requestsTo(requests, `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}`, 'GET')).toHaveLength(2)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('线索详情断网（FETCH_ERROR）显示网络异常与重试，重试成功后恢复内容', async () => {
+    let offline = true
+    const title = '越秀区流花街道违法占用耕地建设厂房线索'
+    renderDemo({
+      path: cluePath(WORKBENCH_CLUE_IDS.a),
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          offline &&
+          url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}` &&
+          methodOf(input, init) === 'GET'
+        ) {
+          offline = false
+          throw new TypeError('Failed to fetch')
+        }
+        return base(input, init)
+      },
+    })
+
+    expect(await screen.findByTestId('workbench-clue-load-error', undefined, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('网络异常，请稍后重试。')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: '无权访问或记录不存在' })).toBeNull()
+    expect(screen.queryByText(title)).toBeNull()
+    expect(document.title).toBe(`线索详情 · ${SYSTEM_NAME}`)
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitForDetailTitle(WORKBENCH_RECORD_NUMBERS.clues.a, title)
+    expect(screen.getByText('未分派')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('真实 403 与 404 同走统一无权空态（无重试、不泄露存在性/标题/状态）', async () => {
+    for (const status of [403, 404]) {
+      cleanup()
+      forgetAccessToken()
+      setApiFetch(undefined)
+      window.history.replaceState(null, '', cluePath(WORKBENCH_CLUE_IDS.a))
+      renderDemo({
+        path: cluePath(WORKBENCH_CLUE_IDS.a),
+        wrapFetch: (base) => async (input, init) => {
+          const url = new URL(
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+          )
+          if (url.pathname === `/api/workbench/clues/${WORKBENCH_CLUE_IDS.a}`) {
+            return json(
+              {
+                statusCode: status,
+                error: status === 403 ? 'Forbidden' : 'Not Found',
+                code: status === 403 ? 'FORBIDDEN' : 'NOT_FOUND_OR_FORBIDDEN',
+                message: '无权访问或记录不存在',
+              },
+              status,
+            )
+          }
+          return base(input, init)
+        },
+      })
+      await waitForNoAccess()
+      expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+      expect(screen.queryByTestId('workbench-clue-load-error')).toBeNull()
+      expect(screen.getByRole('button', { name: '返回工作台' })).toBeInTheDocument()
+      const text = document.body.textContent ?? ''
+      expect(text).not.toContain('越秀区流花街道违法占用耕地建设厂房线索')
+      expect(text).not.toContain('未分派')
+      expect(text).toContain('无权访问或记录不存在')
+      expect(text).not.toContain('该记录存在')
+    }
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('线索详情页：切换演示身份后的无权空态说明（M7）', () => {
+  it('切换演示身份后提示当前演示身份且不泄露原记录标题/状态，可返回工作台', async () => {
+    const title = '越秀区流花街道违法占用耕地建设厂房线索'
+    renderDemo({ path: cluePath(WORKBENCH_CLUE_IDS.a) })
+    await waitForDetailTitle(WORKBENCH_RECORD_NUMBERS.clues.a, title)
+
+    const handlerRadio = await screen.findByRole('radio', { name: '吴磊（办案人员）' })
+    fireEvent.click(handlerRadio)
+    await waitForNoAccess()
+    await waitFor(() =>
+      expect(document.body.textContent ?? '').toContain(
+        '当前演示身份「吴磊（办案人员）」',
+      ),
+    )
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('可切换演示身份')
+    expect(text).not.toContain(title)
+    expect(text).not.toContain('未分派')
+    expect(screen.getByRole('button', { name: '返回工作台' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '返回工作台' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
+    expect(await screen.findByTestId('workbench-list')).toBeInTheDocument()
+  }, SLOW_QEMU_TIMEOUT_MS)
+})

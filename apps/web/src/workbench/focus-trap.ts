@@ -21,6 +21,60 @@ export function queryFirstFocusable(root: ParentNode | null): HTMLElement | null
   return root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
 }
 
+export const MODAL_LAYER_SELECTOR = [
+  '[role="dialog"][aria-modal="true"]',
+  '[role="alertdialog"][aria-modal="true"]',
+  '.ant-modal',
+  '.ant-modal-wrap',
+].join(', ')
+
+function isModalLayerVisible(layer: HTMLElement): boolean {
+  let node: HTMLElement | null = layer
+  while (node !== null) {
+    if (node.hidden) return false
+    if (node.getAttribute('aria-hidden') === 'true') return false
+    if (
+      node.style &&
+      (node.style.display === 'none' ||
+        node.style.visibility === 'hidden' ||
+        node.style.visibility === 'collapse')
+    ) {
+      return false
+    }
+    node = node.parentElement
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(layer)
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * 是否存在叠在 root 所属模态层之上的可见模态弹窗（如 AntD Modal / role=dialog aria-modal）。
+ * 只比较不同层的模态容器：自身及其祖先/后代容器不算更高层；按文档顺序判断绘制的先后。
+ */
+export function hasHigherModalLayer(root: HTMLElement | null): boolean {
+  if (root === null) return false
+  const ownLayer = root.closest(MODAL_LAYER_SELECTOR) ?? root
+  if (typeof document === 'undefined') return false
+  const layers = Array.from(document.querySelectorAll<HTMLElement>(MODAL_LAYER_SELECTOR))
+  for (const layer of layers) {
+    if (layer === ownLayer) continue
+    if (ownLayer.contains(layer) || layer.contains(ownLayer)) continue
+    if (!isModalLayerVisible(layer)) continue
+    const position = ownLayer.compareDocumentPosition(layer)
+    if ((position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) return true
+  }
+  return false
+}
+
 export interface FocusTrapTabOptions {
   /** 仅当 activeElement 或事件 target 在 root 内时处理（抽屉用）；缺省始终把焦点拉回 root。 */
   readonly requireInside?: boolean
@@ -104,6 +158,8 @@ export function useFocusTrap({
       : null
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
+        // Esc 只由最顶层可关闭层处理：更高层模态弹窗（如抽屉上的确认弹窗）存在时让位。
+        if (hasHigherModalLayer(rootRef.current)) return
         event.preventDefault()
         event.stopPropagation()
         onEscapeRef.current()

@@ -114,11 +114,11 @@ describe('工作台路由渲染', () => {
 
     go('/workbench/clues/c2')
     expect(await screen.findByTestId('workbench-clue-detail')).toBeInTheDocument()
-    // 线索详情已由 #202 接管：非演示 fetch 返回的无效记录统一走无权/不存在空态，不泄露标题
-    await waitFor(() =>
-      expect(document.title).toBe(`无权访问或记录不存在 · ${SYSTEM_NAME}`),
-    )
-    expect(screen.getByTestId('workbench-title')).toHaveTextContent('无权访问或记录不存在')
+    // 非演示 fetch 返回无法识别/非 403/404 的响应：按加载失败展示并可重试，不泄露记录信息
+    await waitFor(() => expect(document.title).toBe(`线索详情 · ${SYSTEM_NAME}`))
+    expect(await screen.findByTestId('workbench-clue-load-error')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-title')).toHaveTextContent('线索详情')
     await waitFor(() => expect(screen.getByTestId('workbench-title')).toHaveFocus())
 
     go('/points')
