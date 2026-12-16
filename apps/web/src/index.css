@@ -4072,3 +4072,31 @@ h6.ne-md-heading {
   justify-content: flex-end;
   margin-top: 16px;
 }
+
+/* ---------- 移动端输入字号统一不低于 16px（覆盖后置组件样式） ---------- */
+@media (max-width: 760px) {
+  .ne-workbench :where(input, textarea, select),
+  .ne-workbench .ant-input,
+  .ne-workbench .ant-select-selector,
+  .ne-workbench .ant-select-selection-search-input,
+  .ne-workbench .ne-deliverable-editor__textarea,
+  .ne-workbench .ne-deliverable-note__input,
+  .ne-workbench .ne-deliverable-version__select,
+  .ant-modal :where(input, textarea, select),
+  .ant-modal .ant-input,
+  .ant-modal .ant-select-selector,
+  .ant-modal .ant-select-selection-search-input {
+    font-size: 16px;
+  }
+}
+
+/* AntD 默认焦点外框为 3px/offset 1；按 WB-A11Y-03 统一保留全局 2px brand offset 2 焦点环。 */
+.ant-btn:focus-visible,
+.ant-btn:not(:disabled):focus-visible,
+.ant-input:focus-visible,
+.ant-input-affix-wrapper:focus-visible,
+.ant-select-selection-search-input:focus-visible,
+.ant-tabs-tab-btn:focus-visible {
+  outline: 2px solid var(--ne-color-brand) !important;
+  outline-offset: 2px !important;
+}
