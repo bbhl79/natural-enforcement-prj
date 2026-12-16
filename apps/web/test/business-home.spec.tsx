@@ -186,8 +186,9 @@ describe('业务落点与工作台路由', () => {
 
   it.each([
     ['/workbench', 'workbench-list', '线索与案件工作台'],
-    // 线索详情由 #202、办案工作页由 #203 接管：非演示数据装配下读取不到记录，统一显示无权/不存在且不泄露标题。
-    ['/workbench/clues/clue-1', 'workbench-clue-detail', '无权访问或记录不存在'],
+    // 线索详情由 #202、办案工作页由 #203 接管：非演示数据装配下读取失败不是 403/404，线索详情显示加载失败且不泄露标题；
+    // 办案工作页沿用无权/不存在空态。
+    ['/workbench/clues/clue-1', 'workbench-clue-detail', '线索详情'],
     ['/workbench/workspaces/ws-1', 'workbench-workspace', '无权访问或记录不存在'],
     ['/workbench/workspaces/ws-1/bots/bot-7', 'workbench-workspace', '无权访问或记录不存在'],
   ])('已登录访问 %s 渲染对应工作台页面并同步标题与焦点', async (path, testId, title) => {
