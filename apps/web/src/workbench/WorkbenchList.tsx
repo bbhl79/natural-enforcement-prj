@@ -12,6 +12,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -86,6 +87,15 @@ const COLUMNS = [
   { key: 'updatedAt', label: '更新时间' },
   { key: 'actions', label: '操作' },
 ] as const
+
+const SEARCH_MAX_LENGTH = 200
+const SEARCH_TOO_LONG_TEXT = '搜索关键字不能超过 200 字，请缩短后再搜索。'
+
+type RowActionKind = 'assign' | 'reassign' | 'supervise' | 'close'
+
+function rowActionKey(record: WorkbenchRecordSummary, action: RowActionKind): string {
+  return `${record.recordType}:${record.id}:${action}`
+}
 
 const SUPERVISOR_EMPTY_TEXT = '暂无线索，可点击右上角『模拟接收线索』开始演示'
 const HANDLER_EMPTY_TEXT = '暂无分配给您的线索或案件'
@@ -302,9 +312,9 @@ function WorkbenchListShell({
           </>
         }
       />
-      {feedback}
       <section className="ne-card ne-workbench__card">
         <div className="ne-card__body ne-workbench__body">
+          {feedback}
           <div className="ne-toolbar ne-workbench__toolbar" data-testid="workbench-toolbar">
             {toolbarSlot}
           </div>
@@ -334,6 +344,7 @@ interface WorkbenchListToolbarProps {
   actor: DemoActor
   queryState: WorkbenchListQueryState
   searchDraft: string
+  searchError: string | null
   onSearchDraftChange: (value: string) => void
   onSearchSubmit: () => void
   onClearSearch: () => void
@@ -347,6 +358,7 @@ function WorkbenchListToolbar({
   actor,
   queryState,
   searchDraft,
+  searchError,
   onSearchDraftChange,
   onSearchSubmit,
   onClearSearch,
@@ -355,6 +367,7 @@ function WorkbenchListToolbar({
 }: WorkbenchListToolbarProps) {
   const quickOptions = workbenchQuickFilterOptions(actor.demoRole)
   const isSupervisor = actor.demoRole === 'supervisor'
+  const searchErrorId = useId()
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -437,6 +450,9 @@ function WorkbenchListToolbar({
             type="search"
             aria-label="搜索关键字"
             placeholder="搜索编号、标题、线索来源或违法类型"
+            maxLength={SEARCH_MAX_LENGTH}
+            aria-invalid={searchError !== null ? true : undefined}
+            aria-describedby={searchError !== null ? searchErrorId : undefined}
             value={searchDraft}
             onChange={(event) => onSearchDraftChange(event.target.value)}
             onKeyDown={handleEnter}
@@ -450,6 +466,16 @@ function WorkbenchListToolbar({
             </Button>
           ) : null}
         </form>
+        {searchError !== null ? (
+          <p
+            id={searchErrorId}
+            className="ne-workbench__search-error"
+            role="alert"
+            data-testid="workbench-search-error"
+          >
+            {searchError}
+          </p>
+        ) : null}
       </div>
       {extra}
     </>
@@ -473,12 +499,15 @@ function WorkbenchListForActor({
       : parseWorkbenchListQuery(window.location.search, actor.demoRole),
   )
   const [searchDraft, setSearchDraft] = useState(() => queryState.q ?? '')
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [recentViewed, setRecentViewed] = useState<RecentViewedRecord | null>(() =>
     readRecentViewedRecord(actor.id),
   )
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
   )
+  const pendingRowActionsRef = useRef<Set<string>>(new Set())
+  const [pendingRowActions, setPendingRowActions] = useState<ReadonlySet<string>>(() => new Set())
   const [simulateOpen, setSimulateOpen] = useState(false)
   const [assignTarget, setAssignTarget] = useState<AssignClueModalTarget | null>(null)
   const [reassignTarget, setReassignTarget] = useState<AssignClueModalTarget | null>(null)
@@ -508,36 +537,65 @@ function WorkbenchListForActor({
     [actor.id, actor.demoRole],
   )
 
+  const resolveSearchDraft = useCallback(():
+    | { ok: true; q: string | null }
+    | { ok: false } => {
+    const trimmed = searchDraft.trim()
+    if (trimmed.length > SEARCH_MAX_LENGTH) {
+      setSearchError(SEARCH_TOO_LONG_TEXT)
+      return { ok: false }
+    }
+    setSearchError(null)
+    return { ok: true, q: trimmed.length > 0 ? trimmed : null }
+  }, [searchDraft])
+
+  const handleSearchDraftChange = useCallback((value: string) => {
+    setSearchDraft(value)
+    setSearchError(value.trim().length > SEARCH_MAX_LENGTH ? SEARCH_TOO_LONG_TEXT : null)
+  }, [])
+
   const updateFilters = useCallback(
     (
       patch: Partial<Pick<WorkbenchListQueryState, 'view' | 'quick' | 'status' | 'assignee' | 'q'>>,
     ) => {
-      setSearchDraft((current) => (patch.q !== undefined ? (patch.q ?? '') : current))
+      const resolved = resolveSearchDraft()
+      if (!resolved.ok) return
+      const nextQ = patch.q !== undefined ? patch.q : resolved.q
+      setSearchDraft(nextQ ?? '')
+      setFeedback(null)
       commitQuery(
-        normalizeWorkbenchListState({ ...queryState, ...patch, page: 1 }, actor.demoRole),
+        normalizeWorkbenchListState(
+          { ...queryState, ...patch, q: nextQ, page: 1 },
+          actor.demoRole,
+        ),
       )
     },
-    [commitQuery, queryState, actor.demoRole],
+    [resolveSearchDraft, commitQuery, queryState, actor.demoRole],
   )
 
   const applySearch = useCallback(() => {
-    const trimmed = searchDraft.trim()
-    const nextQ = trimmed.length > 0 && trimmed.length <= 200 ? trimmed : null
-    setSearchDraft(nextQ ?? '')
+    const resolved = resolveSearchDraft()
+    if (!resolved.ok) return
+    setSearchDraft(resolved.q ?? '')
+    setFeedback(null)
     commitQuery(
-      normalizeWorkbenchListState({ ...queryState, q: nextQ, page: 1 }, actor.demoRole),
+      normalizeWorkbenchListState({ ...queryState, q: resolved.q, page: 1 }, actor.demoRole),
     )
-  }, [searchDraft, queryState, commitQuery, actor.demoRole])
+  }, [resolveSearchDraft, queryState, commitQuery, actor.demoRole])
 
   const clearSearch = useCallback(() => {
+    setSearchError(null)
     setSearchDraft('')
+    setFeedback(null)
     commitQuery(
       normalizeWorkbenchListState({ ...queryState, q: null, page: 1 }, actor.demoRole),
     )
   }, [queryState, commitQuery, actor.demoRole])
 
   const clearFilters = useCallback(() => {
+    setSearchError(null)
     setSearchDraft('')
+    setFeedback(null)
     commitQuery(
       normalizeWorkbenchListState(
         { ...queryState, quick: null, status: null, assignee: null, q: null, page: 1 },
@@ -549,7 +607,20 @@ function WorkbenchListForActor({
 
   const handlePaginationChange = useCallback(
     (nextPage: number, nextPageSize?: number) => {
+      const resolved = resolveSearchDraft()
+      if (!resolved.ok) return
       const pageSize = (nextPageSize ?? queryState.pageSize) as PageSize
+      setSearchDraft(resolved.q ?? '')
+      setFeedback(null)
+      if (resolved.q !== queryState.q) {
+        commitQuery(
+          normalizeWorkbenchListState(
+            { ...queryState, q: resolved.q, page: 1, pageSize },
+            actor.demoRole,
+          ),
+        )
+        return
+      }
       if (pageSize !== queryState.pageSize) {
         commitQuery(
           normalizeWorkbenchListState({ ...queryState, page: 1, pageSize }, actor.demoRole),
@@ -560,7 +631,7 @@ function WorkbenchListForActor({
         )
       }
     },
-    [queryState, commitQuery, actor.demoRole],
+    [resolveSearchDraft, queryState, commitQuery, actor.demoRole],
   )
 
   const handleRecordOpened = useCallback(
@@ -594,7 +665,9 @@ function WorkbenchListForActor({
       if (window.location.pathname !== WORKBENCH_ROUTES.list) return
       const next = parseWorkbenchListQuery(window.location.search, actor.demoRole)
       setQueryState(next)
+      setSearchError(null)
       setSearchDraft(next.q ?? '')
+      setFeedback(null)
       setRecentViewed(readRecentViewedRecord(actor.id))
     }
     window.addEventListener('popstate', handlePopState)
@@ -624,6 +697,18 @@ function WorkbenchListForActor({
     }
   }, [pendingPageFallback, data, queryState, commitQuery, actor.demoRole])
 
+  const beginRowAction = useCallback((key: string): boolean => {
+    if (pendingRowActionsRef.current.has(key)) return false
+    pendingRowActionsRef.current.add(key)
+    setPendingRowActions(new Set(pendingRowActionsRef.current))
+    return true
+  }, [])
+
+  const endRowAction = useCallback((key: string): void => {
+    if (!pendingRowActionsRef.current.delete(key)) return
+    setPendingRowActions(new Set(pendingRowActionsRef.current))
+  }, [])
+
   const returnFocusToTrigger = () => {
     const trigger = modalTriggerRef.current
     if (trigger && trigger.isConnected) trigger.focus()
@@ -644,6 +729,8 @@ function WorkbenchListForActor({
     record: WorkbenchRecordSummary,
     trigger: HTMLElement | null,
   ): Promise<void> => {
+    const key = rowActionKey(record, 'assign')
+    if (!beginRowAction(key)) return
     modalTriggerRef.current = trigger
     setFeedback(null)
     try {
@@ -668,6 +755,8 @@ function WorkbenchListForActor({
       } else {
         setFeedback({ tone: 'error', text: failureText(failure) })
       }
+    } finally {
+      endRowAction(key)
     }
   }
 
@@ -685,6 +774,8 @@ function WorkbenchListForActor({
     record: WorkbenchRecordSummary,
     trigger: HTMLElement | null,
   ): Promise<void> => {
+    const key = rowActionKey(record, 'reassign')
+    if (!beginRowAction(key)) return
     modalTriggerRef.current = trigger
     setFeedback(null)
     try {
@@ -721,6 +812,8 @@ function WorkbenchListForActor({
       }
     } catch (caught) {
       handleDetailActionFailure(caught)
+    } finally {
+      endRowAction(key)
     }
   }
 
@@ -728,6 +821,8 @@ function WorkbenchListForActor({
     record: WorkbenchRecordSummary,
     trigger: HTMLElement | null,
   ): Promise<void> => {
+    const key = rowActionKey(record, 'supervise')
+    if (!beginRowAction(key)) return
     modalTriggerRef.current = trigger
     setFeedback(null)
     try {
@@ -762,6 +857,8 @@ function WorkbenchListForActor({
       }
     } catch (caught) {
       handleDetailActionFailure(caught)
+    } finally {
+      endRowAction(key)
     }
   }
 
@@ -769,6 +866,8 @@ function WorkbenchListForActor({
     record: WorkbenchRecordSummary,
     trigger: HTMLElement | null,
   ): Promise<void> => {
+    const key = rowActionKey(record, 'close')
+    if (!beginRowAction(key)) return
     modalTriggerRef.current = trigger
     setFeedback(null)
     try {
@@ -791,6 +890,8 @@ function WorkbenchListForActor({
       })
     } catch (caught) {
       handleDetailActionFailure(caught)
+    } finally {
+      endRowAction(key)
     }
   }
 
@@ -801,6 +902,10 @@ function WorkbenchListForActor({
       navigateTo(target, onNavigate)
     }
     const access = resolveWorkbenchSummaryAccess(actor, record)
+    const assignPending = pendingRowActions.has(rowActionKey(record, 'assign'))
+    const reassignPending = pendingRowActions.has(rowActionKey(record, 'reassign'))
+    const closePending = pendingRowActions.has(rowActionKey(record, 'close'))
+    const supervisePending = pendingRowActions.has(rowActionKey(record, 'supervise'))
     return (
       <>
         <Button
@@ -821,6 +926,8 @@ function WorkbenchListForActor({
             autoInsertSpace={false}
             className="ne-workbench__action"
             aria-label={`分派 ${record.recordNo} ${record.title}`}
+            loading={assignPending}
+            disabled={assignPending}
             onClick={(event) => {
               event.stopPropagation()
               const trigger = event.currentTarget
@@ -836,6 +943,8 @@ function WorkbenchListForActor({
             autoInsertSpace={false}
             className="ne-workbench__action"
             aria-label={`转派 ${record.recordNo} ${record.title}`}
+            loading={reassignPending}
+            disabled={reassignPending}
             onClick={(event) => {
               event.stopPropagation()
               const trigger = event.currentTarget
@@ -852,6 +961,8 @@ function WorkbenchListForActor({
             danger
             className="ne-workbench__action"
             aria-label={`结案 ${record.recordNo} ${record.title}`}
+            loading={closePending}
+            disabled={closePending}
             onClick={(event) => {
               event.stopPropagation()
               const trigger = event.currentTarget
@@ -867,6 +978,8 @@ function WorkbenchListForActor({
             autoInsertSpace={false}
             className="ne-workbench__action"
             aria-label={`督办 ${record.recordNo} ${record.title}`}
+            loading={supervisePending}
+            disabled={supervisePending}
             onClick={(event) => {
               event.stopPropagation()
               const trigger = event.currentTarget
@@ -951,7 +1064,8 @@ function WorkbenchListForActor({
       actor={actor}
       queryState={queryState}
       searchDraft={searchDraft}
-      onSearchDraftChange={setSearchDraft}
+      searchError={searchError}
+      onSearchDraftChange={handleSearchDraftChange}
       onSearchSubmit={applySearch}
       onClearSearch={clearSearch}
       onUpdateFilters={updateFilters}
@@ -963,8 +1077,8 @@ function WorkbenchListForActor({
     <div
       className={
         feedback.tone === 'error'
-          ? 'ne-workbench__feedback ne-workbench__feedback--error'
-          : 'ne-workbench__feedback'
+          ? 'ne-workbench__feedback ne-workbench__feedback--error ne-workbench__feedback--sticky'
+          : 'ne-workbench__feedback ne-workbench__feedback--sticky'
       }
       role={feedback.tone === 'error' ? 'alert' : 'status'}
       data-testid="workbench-feedback"

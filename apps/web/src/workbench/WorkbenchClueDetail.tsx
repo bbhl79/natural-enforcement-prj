@@ -10,6 +10,8 @@ import {
   CLUE_CLOSE_DISPOSITION_LABELS,
   CLUE_CLOSE_REASON_LABELS,
   CLUE_SOURCE_LABELS,
+  DEMO_ROLE_LABELS,
+  WORKBENCH_ERROR_CODES,
   workbenchStatusLabel,
   workbenchWorkspacePath,
   type ClueDetail,
@@ -21,8 +23,9 @@ import {
   useGetWorkbenchSupervisionsQuery,
   useLazyGetWorkbenchCaseQuery,
 } from '../api.js'
-import { failureOfError, failureText } from '../session/failure.js'
+import { failureOfError, failureText, type Failure } from '../session/failure.js'
 import { formatLocalTime } from '../lib/format.js'
+import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { PageHeader } from '../ui/PageHeader.js'
 import { StatusTag } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
@@ -45,6 +48,15 @@ import {
 import { SupervisionHistoryList } from './SupervisionHistory.js'
 
 
+
+function isNoAccessFailure(failure: Failure | null): boolean {
+  if (failure === null) return false
+  return (
+    failure.status === 403 ||
+    failure.status === 404 ||
+    failure.code === WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN
+  )
+}
 
 function assigneeNameOf(assigneeId: string | null): string | null {
   if (assigneeId === null) return null
@@ -123,23 +135,47 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     lastActorIdRef.current = actorQuery.data.id
   }, [actorQuery.data])
 
+  const actorFailure = actorQuery.isError ? failureOfError(actorQuery.error) : null
+  const clueFailure = clueQuery.isError ? failureOfError(clueQuery.error) : null
   const noAccess = Boolean(
-    actorQuery.isError ||
-      clueQuery.isError ||
+    isNoAccessFailure(clueFailure) ||
+      isNoAccessFailure(actorFailure) ||
       (actorQuery.data &&
         clueQuery.data &&
         !resolveClueAccess(actorQuery.data, clueQuery.data).canView),
   )
-  const loading = !noAccess && (!actorQuery.data || !clueQuery.data || actorQuery.isFetching || clueQuery.isFetching)
-  const clue = !noAccess && !loading ? (clueQuery.data ?? null) : null
+  const primaryFailure = clueFailure ?? actorFailure
+  // 非 403/404 的查询错误绝不并入无权空态；等待重试/重取完成后再决定展示失败还是内容。
+  const loadFailed = Boolean(
+    !noAccess &&
+      primaryFailure !== null &&
+      !actorQuery.isFetching &&
+      !clueQuery.isFetching,
+  )
+  const loading =
+    !noAccess &&
+    !loadFailed &&
+    (!actorQuery.data || !clueQuery.data || actorQuery.isFetching || clueQuery.isFetching)
+  const clue = !noAccess && !loadFailed && !loading ? (clueQuery.data ?? null) : null
   const actor = actorQuery.data ?? null
   const supervisionsQuery = useGetWorkbenchSupervisionsQuery(
     { targetType: 'clue', targetId: clue?.id ?? clueId },
-    { skip: noAccess || loading || clue === null },
+    { skip: noAccess || loadFailed || loading || clue === null },
   )
 
   const headingTitle = noAccess ? '无权访问或记录不存在' : clue ? clue.title : '线索详情'
   const headingDescription = clue && !noAccess ? `线索编号：${clue.clueNo}` : undefined
+  const demoActorForHint =
+    actorQuery.data !== undefined || actorQuery.isFetching ? resolveDemoActor() : null
+  const noAccessHint =
+    demoActorForHint !== null
+      ? `当前演示身份「${demoActorForHint.displayName}（${DEMO_ROLE_LABELS[demoActorForHint.demoRole]}）」无权访问或记录不存在，可切换演示身份或返回工作台。`
+      : '请确认记录编号是否正确，或联系主管确认访问权限后重试。'
+
+  const retryLoad = (): void => {
+    if (actorQuery.isError) void actorQuery.refetch()
+    if (clueQuery.isError) void clueQuery.refetch()
+  }
 
   useEffect(() => {
     if (noAccess) {
@@ -410,9 +446,25 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
         {noAccess ? (
           <div className="ne-card ne-workbench__detail-card">
             <div className="ne-card__body">
-              <p className="ne-workbench__forbidden-hint">
-                请确认记录编号是否正确，或联系主管确认访问权限后重试。
+              <p className="ne-workbench__forbidden-hint" data-testid="workbench-no-access-hint">
+                {noAccessHint}
               </p>
+            </div>
+          </div>
+        ) : loadFailed ? (
+          <div className="ne-card ne-workbench__detail-card">
+            <div className="ne-card__body ne-workbench__error-card">
+              <ErrorNotice testId="workbench-clue-load-error">线索加载失败</ErrorNotice>
+              <p
+                className="ne-workbench__forbidden-hint"
+                role="alert"
+                data-testid="workbench-clue-load-error-text"
+              >
+                {primaryFailure !== null ? failureText(primaryFailure) : '线索加载失败，请稍后重试。'}
+              </p>
+              <Button htmlType="button" autoInsertSpace={false} onClick={retryLoad}>
+                重试
+              </Button>
             </div>
           </div>
         ) : loading || clue === null ? (

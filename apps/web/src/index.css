@@ -2077,6 +2077,27 @@ select.ne-input {
   border-color: var(--ne-color-danger-line);
 }
 
+.ne-workbench__feedback--sticky {
+  position: sticky;
+  top: 72px;
+  z-index: 15;
+}
+
+.ne-workbench__search-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ne-color-danger);
+}
+
+.ne-workbench__error-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
 .ne-workbench__detail-page {
   min-width: 0;
 }
