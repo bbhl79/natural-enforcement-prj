@@ -18,11 +18,9 @@ import {
   WORKBENCH_ERROR_CODES,
   resolveWorkbenchConversationScript,
   type BotId,
-  type CaseRecord,
-  type ClueRecord,
   type Conversation,
 } from '@ne/contracts'
-import { resolveCaseAccess, resolveClueAccess } from '../access.js'
+import { canViewWorkspaceRecord, resolveCaseAccess, resolveClueAccess } from '../access.js'
 import {
   conversationMessages,
   conversationSummaryForBot,
@@ -39,7 +37,11 @@ import {
   publishConversationChange,
   type ConversationRuntime,
 } from '../conversation-runtime.js'
-import { readRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
+import {
+  findWorkspaceRecordContext,
+  readRecordsStore,
+  type WorkbenchRecordsData,
+} from '../records-store.js'
 import { readWorkspaceData, type WorkspaceData } from '../workspace-store.js'
 import {
   decodeSegment,
@@ -55,7 +57,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const WORKSPACES_PREFIX = '/api/workbench/workspaces/'
 const MESSAGES_PREFIX = '/api/workbench/messages/'
 
@@ -110,37 +111,16 @@ function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
   return readRecordsStore({ storage: ctx.storage, now: ctx.now }).data
 }
 
-function workspaceContext(
-  data: WorkbenchRecordsData,
-  workspaceId: string,
-): { clue: ClueRecord; caseRecord: CaseRecord | null } | null {
-  if (!UUID_PATTERN.test(workspaceId)) return null
-  const clue = data.clues.find((item) => item.workspaceId === workspaceId)
-  if (!clue) return null
-  const caseRecord =
-    (clue.caseId ? data.cases.find((item) => item.id === clue.caseId) : undefined) ??
-    data.cases.find((item) => item.workspaceId === workspaceId) ??
-    null
-  return { clue, caseRecord }
-}
-
-function canViewRecord(ctx: WorkbenchApiContext, assigneeId: string | null): boolean {
-  return (
-    ctx.actor.demoRole === 'supervisor' ||
-    (assigneeId !== null && assigneeId === ctx.actor.id)
-  )
-}
-
 function evaluateWorkspaceAccess(
   ctx: WorkbenchApiContext,
   workspaceId: string,
 ): AccessEvaluation {
   const data = readRecords(ctx)
-  const context = workspaceContext(data, workspaceId)
+  const context = findWorkspaceRecordContext(data, workspaceId)
   if (!context) return { kind: 'not_found' }
   const { clue, caseRecord } = context
   const recordAssigneeId = caseRecord ? caseRecord.assigneeId : clue.assigneeId
-  if (!canViewRecord(ctx, recordAssigneeId)) return { kind: 'not_found' }
+  if (!canViewWorkspaceRecord(ctx.actor, recordAssigneeId)) return { kind: 'not_found' }
   const decision = caseRecord
     ? resolveCaseAccess(ctx.actor, {
         status: caseRecord.status,

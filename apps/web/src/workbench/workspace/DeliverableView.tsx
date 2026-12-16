@@ -35,7 +35,12 @@ import {
 import { formatLocalTime } from '../../lib/format.js'
 import { useAppDispatch } from '../../store.js'
 import { failureOfError, failureText, type Failure } from '../../session/failure.js'
-import { clearWorkbenchDeliverableDemoCache } from '../demo-governance.js'
+import {
+  DEMO_DATA_RESET_EVENT,
+  DEMO_PERSONAL_DATA_CLEARED_EVENT,
+  clearWorkbenchDeliverableDemoCache,
+  type DemoPersonalDataClearedDetail,
+} from '../demo-governance.js'
 import {
   downloadDeliverableEditingContent,
   downloadDeliverableVersion,
@@ -209,6 +214,7 @@ export function DeliverableView({
   const [draftSaveFailed, setDraftSaveFailed] = useState(false)
   const [recoveryStatus, setRecoveryStatus] = useState<string | null>(null)
   const initializedRef = useRef(false)
+  const acceptResetDataRef = useRef(false)
   const draftActiveRef = useRef(false)
   const lastLatestVersionIdRef = useRef<string | null | undefined>(undefined)
   const refetchDetailRef = useRef(detailQuery.refetch)
@@ -238,9 +244,15 @@ export function DeliverableView({
       ? detailQuery.data
       : null
 
-  // 查询数据到达/刷新：保留本地更新的更高 revision，避免乐观更新被过期响应覆盖。
+  // 查询数据到达/刷新：保留本地更新的更高 revision，避免乐观更新被过期响应覆盖；
+  // 产品重置演示数据后 revision 会回到种子值，通过 acceptResetDataRef 接受重置后的数据。
   useEffect(() => {
     if (!queryDetail) return
+    if (acceptResetDataRef.current) {
+      acceptResetDataRef.current = false
+      setDetailState(queryDetail)
+      return
+    }
     setDetailState((previous) => {
       if (previous === null || previous.id !== queryDetail.id) return queryDetail
       if (queryDetail.revision >= previous.revision) return queryDetail
@@ -384,6 +396,11 @@ export function DeliverableView({
         try {
           const draftState = readDeliverableDraftState(userId, workspaceId, deliverableId)
           if (draftState.status === 'corrupted') {
+            try {
+              deleteDeliverableDraft(userId, workspaceId, deliverableId)
+            } catch {
+              // 丢弃损坏草稿失败不阻断回退到最新已保存版本
+            }
             draftActiveRef.current = false
             setDraftCorruptedNotice(true)
             onDraftPresenceChangeRef.current(deliverableId, false)
@@ -578,6 +595,66 @@ export function DeliverableView({
     setViewingLatestDraft(false)
     setExternalDraftNotice(null)
   }
+
+  // 产品「清除我的草稿与界面偏好」/「重置演示数据」派发同页事件：复位已挂载视图的
+  // 内存草稿与临时状态，避免继续编辑/重渲染把已清空草稿写回；重置后重新拉取种子数据。
+  useEffect(() => {
+    const resetDraftMemory = (): void => {
+      clearMultiTabState()
+      draftActiveRef.current = false
+      setDraftCorruptedNotice(false)
+      setDraftSaveFailed(false)
+      setNote('')
+      setSaveError(null)
+      setActionError(null)
+      setSavedStatus(null)
+      setPreviewVersionId(null)
+      setResetEditing(false)
+      const current = detailStateRef.current
+      if (!editableRef.current || current === null) {
+        onDraftPresenceChangeRef.current(deliverableId, false)
+        return
+      }
+      lastLatestVersionIdRef.current = current.latestVersionId
+      setEditBaseVersionId(current.latestVersionId)
+      setEditBaseVersionNumber(current.latestVersionNumber)
+      setWorking(savedDeliverableContent(current))
+      onDraftPresenceChangeRef.current(deliverableId, false)
+    }
+    const resetForDemoData = (): void => {
+      clearMultiTabState()
+      resetDraftMemory()
+      acceptResetDataRef.current = true
+      initializedRef.current = false
+      lastLatestVersionIdRef.current = undefined
+      setDetailState(null)
+      setWorking(null)
+      setEditBaseVersionId(null)
+      setEditBaseVersionNumber(0)
+      setMode('preview')
+      setRenameOpen(false)
+      setRestoringVersionId(null)
+      setDeleteVersionTarget(null)
+      setDeleteDeliverableOpen(false)
+      setRecoveryStatus(null)
+      void refetchDetailRef.current()
+      void refetchVersionsRef.current()
+    }
+    const handlePersonalCleared = (event: Event): void => {
+      const cleared = (event as CustomEvent<DemoPersonalDataClearedDetail | undefined>).detail
+      if (cleared?.userId !== userId) return
+      resetDraftMemory()
+    }
+    const handleReset = (): void => {
+      resetForDemoData()
+    }
+    window.addEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+    window.addEventListener(DEMO_DATA_RESET_EVENT, handleReset)
+    return () => {
+      window.removeEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+      window.removeEventListener(DEMO_DATA_RESET_EVENT, handleReset)
+    }
+  }, [userId, workspaceId, deliverableId])
 
   const handlePermissionPriority = (failure: Failure, context: 'save' | 'action'): void => {
     void failure

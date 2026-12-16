@@ -3,6 +3,7 @@
 // 经文档化 localStorage 键注入单条成果/版本/草稿损坏，经 Storage API 边界注入配额不足/不可用。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -538,6 +539,75 @@ describe('成果/正文损坏的单条降级（WB-DELIV-08）', () => {
     expect(preview.textContent).not.toContain('未保存的草稿')
     expect(readDeliverableDraft(HANDLER2, C.workspaceId, C.deliverableId)).toBeNull()
     expect(readDeliverableDraft(HANDLER2, D.workspaceId, D.material)).toEqual(otherDraft)
+  }, SLOW_QEMU_TIMEOUT_MS)
+
+  it('跨标签草稿损坏：丢弃损坏草稿、提示回退到最新已保存版本，并保留同键其他草稿', async () => {
+    bootstrapWorkbenchDemoStorage({ storage: window.localStorage })
+    writeDeliverableDraft(HANDLER2, {
+      workspaceId: C.workspaceId,
+      deliverableId: C.deliverableId,
+      baseVersionId: C.versionId,
+      baseVersionNumber: 1,
+      content: { kind: 'markdown', markdown: '# 他页即将损坏的草稿' },
+      updatedAt: '2026-03-11T02:00:00.000Z',
+    })
+    const otherDraft = {
+      workspaceId: D.workspaceId,
+      deliverableId: D.material,
+      baseVersionId: null,
+      baseVersionNumber: 0,
+      content: { kind: 'markdown' as const, markdown: '# 同键其他草稿' },
+      updatedAt: '2026-03-11T02:00:00.000Z',
+    }
+    writeDeliverableDraft(HANDLER2, otherDraft)
+
+    renderDemo({ path: workspacePath(C.workspaceId), actorId: HANDLER2 })
+    await waitForWorkspace(C.recordNo, C.title)
+    const { panel } = await openPanel()
+    await within(panel).findByTestId('deliverable-view')
+    expect(readDeliverableDraft(HANDLER2, C.workspaceId, C.deliverableId)).not.toBeNull()
+
+    const key = userDraftsStorageKey(HANDLER2)
+    const oldRaw = window.localStorage.getItem(key)!
+    const parsed = JSON.parse(oldRaw) as {
+      revision: number
+      data: { deliverableDrafts: Record<string, Record<string, unknown>> }
+    }
+    const corrupted = {
+      ...parsed,
+      revision: parsed.revision + 1,
+      data: {
+        deliverableDrafts: {
+          ...parsed.data.deliverableDrafts,
+          [`${C.workspaceId}:${C.deliverableId}`]: {
+            ...parsed.data.deliverableDrafts[`${C.workspaceId}:${C.deliverableId}`],
+            content: { kind: 'markdown', markdown: 123 },
+          },
+        },
+      },
+    }
+    const newRaw = JSON.stringify(corrupted)
+    window.localStorage.setItem(key, newRaw)
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key,
+          oldValue: oldRaw,
+          newValue: newRaw,
+          storageArea: window.localStorage,
+        }),
+      )
+    })
+
+    const notice = await within(panel).findByTestId('deliverable-draft-corrupted')
+    expect(notice.textContent).toContain('未保存草稿已损坏，已回退到最新已保存版本')
+    await waitFor(() =>
+      expect(readDeliverableDraft(HANDLER2, C.workspaceId, C.deliverableId)).toBeNull(),
+    )
+    expect(readDeliverableDraft(HANDLER2, D.workspaceId, D.material)).toEqual(otherDraft)
+    expect(within(panel).getByTestId('deliverable-preview').textContent).not.toContain(
+      '他页即将损坏的草稿',
+    )
   }, SLOW_QEMU_TIMEOUT_MS)
 })
 

@@ -30,7 +30,7 @@ import {
 } from '../api.js'
 import { failureOfError, failureText } from '../session/failure.js'
 import { PageHeader } from '../ui/PageHeader.js'
-import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
+import { StatusTag } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { resolveCaseAccess, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
@@ -38,6 +38,11 @@ import { subscribeConversationChanges } from './conversation-runtime.js'
 import type { BotDeliverableLinkageEvent } from './bot-deliverable-linkage.js'
 import { DEFAULT_WORKBENCH_BOT_ID, WORKBENCH_BOT_CATALOG, findWorkbenchBot, isWorkbenchBotId, resolveDefaultWorkbenchBotId } from './bot-catalog.js'
 import { readWorkspaceConversationDrafts } from './conversation-drafts.js'
+import {
+  DEMO_DATA_RESET_EVENT,
+  DEMO_PERSONAL_DATA_CLEARED_EVENT,
+  type DemoPersonalDataClearedDetail,
+} from './demo-governance.js'
 import { readUserUnreadMap, subscribeUnreadChanges } from './conversation-unread.js'
 import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
 import { subscribeWorkbenchStorageChanges } from './multi-tab-sync.js'
@@ -74,6 +79,7 @@ import {
   type SupervisionModalTarget,
 } from './WorkbenchDialogs.js'
 import { SupervisionHistoryList } from './SupervisionHistory.js'
+import { WORKBENCH_STATE_CONFLICT_TEXT, workbenchStatusTone } from './workbench-ui.js'
 
 export interface WorkbenchWorkspaceProps {
   readonly workspaceId: string
@@ -83,26 +89,14 @@ export interface WorkbenchWorkspaceProps {
   readonly onToggleRailCollapsed?: () => void
 }
 
-function statusTone(status: string): StatusTone {
-  switch (status) {
-    case 'closed':
-      return 'success'
-    case 'unassigned':
-      return 'warning'
-    case 'converted':
-      return 'neutral'
-    default:
-      return 'brand'
-  }
-}
-
-function readonlyHintOf(status: string, accessMode: 'editable' | 'readonly'): string | null {
+function readonlyHintOf(
+  status: ClueStatus | CaseStatus,
+  accessMode: 'editable' | 'readonly',
+): string | null {
   if (accessMode !== 'readonly') return null
   if (status === 'closed') return '已结案，对话内容只读'
   return '仅当前承办人可对话，当前为只读模式'
 }
-
-const WORKSPACE_STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
 export function WorkbenchWorkspace({
   workspaceId,
@@ -120,6 +114,7 @@ export function WorkbenchWorkspace({
   const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const hydratedPanelKeyRef = useRef<string | null>(null)
   const lastPersistedBotKeyRef = useRef<string | null>(null)
+  const actorSwitchingRef = useRef(false)
   const { isNarrow, isMobile } = useWorkbenchBreakpoint()
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false)
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
@@ -169,12 +164,34 @@ export function WorkbenchWorkspace({
   const carryFeedbackRef = useRef<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [botLinkage, setBotLinkage] = useState<BotDeliverableLinkageEvent | null>(null)
 
-  // 身份切换重取期间不渲染上一身份的工作区内容（新身份就绪后再按可见性重判）。
-  const actor: DemoActor | null = actorQuery.isFetching ? null : (actorQuery.data ?? null)
+  // 身份切换重取期间不渲染上一身份的工作区/左栏内容：须等待 actor、workspace、records
+  // 都完成新身份重取后再按新身份重判可见性（WB-STORE-05）。
+  const actorFetching = actorQuery.isFetching
+  if (actorFetching) actorSwitchingRef.current = true
+  const actor: DemoActor | null = actorFetching ? null : (actorQuery.data ?? null)
+  const actorSwitching = actor !== null && actorSwitchingRef.current
+  const waitingForActorData = Boolean(
+    actorSwitching &&
+      (workspaceQuery.isFetching ||
+        recordsQuery.isFetching ||
+        (workspaceQuery.data === undefined && !workspaceQuery.isError) ||
+        (recordsQuery.data === undefined && !recordsQuery.isError)),
+  )
+  if (actorSwitching && !waitingForActorData) actorSwitchingRef.current = false
   const rawDetail = workspaceQuery.data
   const detail =
-    rawDetail !== undefined && rawDetail.workspaceId === workspaceId ? rawDetail : null
-  const noAccess = Boolean(actorQuery.isError || workspaceQuery.isError)
+    !waitingForActorData &&
+    rawDetail !== undefined &&
+    rawDetail.workspaceId === workspaceId
+      ? rawDetail
+      : null
+  const noAccess = Boolean(
+    (!actorFetching && actorQuery.isError) ||
+      (!actorFetching &&
+        !waitingForActorData &&
+        !workspaceQuery.isFetching &&
+        workspaceQuery.isError),
+  )
 
   const accessDecision = useMemo(() => {
     if (!actor || !detail) return null
@@ -245,6 +262,53 @@ export function WorkbenchWorkspace({
     },
     { skip: detail === null || effectiveNoAccess },
   )
+  const workspaceRefetchRef = useRef(workspaceQuery.refetch)
+  workspaceRefetchRef.current = workspaceQuery.refetch
+  const recordsRefetchRef = useRef(recordsQuery.refetch)
+  recordsRefetchRef.current = recordsQuery.refetch
+  const supervisionsRefetchRef = useRef(supervisionsQuery.refetch)
+  supervisionsRefetchRef.current = supervisionsQuery.refetch
+
+  // 产品重置/个人清理派发同页事件（不触发 storage 事件）：复位本地 override 与个人派生状态，
+  // 重置时清空 summary override / 删除标记并重取种子数据（避免已打开工作区仍显示旧数据）。
+  const skipNextPanelPersistRef = useRef(false)
+  useEffect(() => {
+    const resetPersonalDerivedState = (): void => {
+      setDraftBots({})
+      setUnreadByBot({})
+      setUnreadTotalsByWorkspace({})
+    }
+    const handleReset = (): void => {
+      resetPersonalDerivedState()
+      setSummaryOverrides({})
+      setDeletedDeliverableIds([])
+      setBotLinkage(null)
+      setWorkspaceFeedback(null)
+      setReassignOpen(false)
+      setSuperviseOpen(false)
+      setConvertOpen(false)
+      setCloseOpen(false)
+      // 保留右栏开合（让已打开视图就地切回种子数据），清空陈旧选中并跳过自动回退回写，
+      // 避免重置后的首次回退把已清除的界面偏好又写回存储。
+      setPanelState((previous) => ({ ...previous, selectedDeliverableId: null }))
+      setDrawerSelectedDeliverableId(null)
+      skipNextPanelPersistRef.current = true
+      void workspaceRefetchRef.current()
+      void recordsRefetchRef.current()
+      void supervisionsRefetchRef.current()
+    }
+    const handlePersonalCleared = (event: Event): void => {
+      const cleared = (event as CustomEvent<DemoPersonalDataClearedDetail | undefined>).detail
+      if (cleared?.userId !== actorIdValue) return
+      resetPersonalDerivedState()
+    }
+    window.addEventListener(DEMO_DATA_RESET_EVENT, handleReset)
+    window.addEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+    return () => {
+      window.removeEventListener(DEMO_DATA_RESET_EVENT, handleReset)
+      window.removeEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
+    }
+  }, [actorIdValue])
 
   // 切换工作区或演示身份时清空上一工作区的弹窗与反馈状态。
   useEffect(() => {
@@ -380,6 +444,7 @@ export function WorkbenchWorkspace({
     const key = `${actor.id}:${workspaceId}`
     if (hydratedPanelKeyRef.current === key) return
     hydratedPanelKeyRef.current = key
+    skipNextPanelPersistRef.current = false
     const stored = readDeliverablePanelState(actor.id, workspaceId)
     setPanelState(stored ?? { isOpen: false, selectedDeliverableId: null })
     setDrawerSelectedDeliverableId(stored?.selectedDeliverableId ?? null)
@@ -591,6 +656,14 @@ export function WorkbenchWorkspace({
     if (isNarrow) return
     if (actor === null || detail === null || effectiveNoAccess || !panelState.isOpen) return
     if (panelState.selectedDeliverableId === resolvedSelectedId) return
+    if (skipNextPanelPersistRef.current) {
+      skipNextPanelPersistRef.current = false
+      setPanelState({
+        isOpen: true,
+        selectedDeliverableId: resolvedSelectedId,
+      })
+      return
+    }
     const next: DeliverablePanelState = {
       isOpen: true,
       selectedDeliverableId: resolvedSelectedId,
@@ -783,12 +856,25 @@ export function WorkbenchWorkspace({
   }
 
   const persistPanelState = (next: DeliverablePanelState): void => {
+    skipNextPanelPersistRef.current = false
     if (actor === null || effectiveNoAccess) return
     writeDeliverablePanelState(actor.id, workspaceId, next)
   }
 
+  // 窄屏抽屉开合是临时状态，不改写桌面内嵌开合记忆；但选中成果属于「用户 + 工作区」记忆，
+  // 卡片/新建/切换成果时只更新 selectedDeliverableId，保留既有 isOpen。
+  const persistSelectedDeliverableMemory = (selectedDeliverableId: string): void => {
+    if (actor === null || effectiveNoAccess) return
+    const next: DeliverablePanelState = {
+      isOpen: panelState.isOpen,
+      selectedDeliverableId,
+    }
+    setPanelState(next)
+    persistPanelState(next)
+  }
+
   // 统一打开右栏函数：卡片点击、新建成果与 #216 窄屏右抽屉入口共用同一选中/焦点语义；
-  // 仅桌面内嵌态写入「用户 + 工作区」记忆，窄屏抽屉开合/选中为临时状态。
+  // 窄屏仅更新选中记忆，不改写桌面内嵌开合记忆。
   const openDeliverablePanel = (
     deliverableId: string | null,
     options: { focusHeading?: boolean } = {},
@@ -803,6 +889,7 @@ export function WorkbenchWorkspace({
       pendingDrawerFocusRef.current = null
       setLeftDrawerOpen(false)
       setDrawerSelectedDeliverableId(target)
+      if (target !== null) persistSelectedDeliverableMemory(target)
       setRightDrawerOpen(true)
       setPendingHeadingFocus(options.focusHeading === true)
       return
@@ -850,6 +937,7 @@ export function WorkbenchWorkspace({
   const handleSelectDeliverable = (deliverableId: string): void => {
     if (isNarrow) {
       setDrawerSelectedDeliverableId(deliverableId)
+      persistSelectedDeliverableMemory(deliverableId)
       return
     }
     openDeliverablePanel(deliverableId, { focusHeading: false })
@@ -938,7 +1026,7 @@ export function WorkbenchWorkspace({
     )
   }
 
-  if (actor === null) {
+  if (actor === null || waitingForActorData) {
     return (
       <section
         className="ne-workbench ne-workbench__workspace-loading"
@@ -1050,7 +1138,7 @@ export function WorkbenchWorkspace({
   const handleConvertConflict = async (caseId: string | null): Promise<void> => {
     setConvertOpen(false)
     if (caseId === null) {
-      setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+      setWorkspaceFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
       refreshWorkspaceAfterConflict()
       return
     }
@@ -1178,7 +1266,7 @@ export function WorkbenchWorkspace({
               {detail ? (
                 <div className="ne-workbench__ws-meta">
                   <span className="ne-workbench__ws-no">{detail.record.recordNo}</span>
-                  <StatusTag tone={statusTone(detail.record.status)}>
+                  <StatusTag tone={workbenchStatusTone(detail.record.status)}>
                     {workbenchStatusLabel(detail.record.status)}
                   </StatusTag>
                 </div>
@@ -1342,7 +1430,7 @@ export function WorkbenchWorkspace({
         onConflict={() => {
           setReassignOpen(false)
           returnWorkspaceFocus()
-          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          setWorkspaceFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           refreshWorkspaceAfterConflict()
         }}
       />
@@ -1362,7 +1450,7 @@ export function WorkbenchWorkspace({
         onConflict={() => {
           setSuperviseOpen(false)
           returnWorkspaceFocus()
-          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          setWorkspaceFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           refreshWorkspaceAfterConflict()
         }}
       />
@@ -1383,7 +1471,7 @@ export function WorkbenchWorkspace({
         onConflict={() => {
           setCloseOpen(false)
           returnWorkspaceFocus()
-          setWorkspaceFeedback({ tone: 'error', text: WORKSPACE_STATE_CONFLICT_TEXT })
+          setWorkspaceFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           refreshWorkspaceAfterConflict()
         }}
       />

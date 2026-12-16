@@ -20,6 +20,8 @@ import {
   type WorkbenchStatusFilter,
   type WorkbenchView,
 } from '@ne/contracts'
+import { isWorkbenchApiPath } from './api-path.js'
+import { UUID_PATTERN } from './identifiers.js'
 import type { RefreshOutcome } from '../session/refresh.js'
 import { resolveDemoActor } from './actor.js'
 import { handleClueCloseApiRequest } from './api/close.js'
@@ -57,7 +59,6 @@ export interface WorkbenchDemoFetchOptions {
   conversationExceptionSwitches?: readonly WorkbenchConversationExceptionSwitch[]
 }
 
-const WORKBENCH_PATH_PREFIX = '/api/workbench'
 const WORKS_STATUS_FILTERS: readonly WorkbenchStatusFilter[] = [
   'unassigned',
   'assigned',
@@ -71,7 +72,6 @@ const WORKS_QUICK_FILTERS: readonly WorkbenchQuickFilter[] = [
   'verifying',
   'mine',
 ]
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function baseOrigin(): string {
   if (
@@ -88,10 +88,6 @@ function requestUrl(input: RequestInfo | URL): URL {
   if (typeof input === 'string') return new URL(input, baseOrigin())
   if (input instanceof URL) return new URL(input.href)
   return new URL(input.url, baseOrigin())
-}
-
-function isWorkbenchPath(pathname: string): boolean {
-  return pathname === WORKBENCH_PATH_PREFIX || pathname.startsWith(`${WORKBENCH_PATH_PREFIX}/`)
 }
 
 function requestHeaders(input: RequestInfo | URL, init?: RequestInit): Headers {
@@ -383,7 +379,7 @@ function createWorkbenchDemoHandler(
     } catch {
       return realFetch(input, init)
     }
-    if (!isWorkbenchPath(url.pathname)) return realFetch(input, init)
+    if (!isWorkbenchApiPath(url.pathname)) return realFetch(input, init)
 
     // HTTP 边界鉴权：只认 Authorization: Bearer；为空/缺失直接 401，不返回演示数据。
     if (bearerToken(requestHeaders(input, init)) === null) {

@@ -7,7 +7,7 @@ import { useWorkbenchStorageSync } from '../workbench/workbench-storage-sync.js'
 import { WorkbenchClueDetail } from '../workbench/WorkbenchClueDetail.js'
 import { WorkbenchList } from '../workbench/WorkbenchList.js'
 import { WorkbenchWorkspace } from '../workbench/WorkbenchWorkspace.js'
-import { matchWorkbenchRoute, type WorkbenchRoute } from './workbench-routes.js'
+import { matchWorkbenchRoute } from './workbench-routes.js'
 
 interface RouteView {
   testId: string
@@ -15,40 +15,10 @@ interface RouteView {
   description: string
 }
 
-function viewOf(route: WorkbenchRoute | null): RouteView {
-  if (route === null) {
-    return {
-      testId: 'business-not-found',
-      title: '页面不存在',
-      description: '该地址没有对应页面，请从工作台重新进入。',
-    }
-  }
-  switch (route.kind) {
-    case 'list':
-      return {
-        testId: 'workbench-list',
-        title: '线索与案件工作台',
-        description: '线索、案件与办案工作页将在这里展开。',
-      }
-    case 'clue':
-      return {
-        testId: 'workbench-clue-detail',
-        title: '线索详情',
-        description: `线索编号：${route.clueId}`,
-      }
-    case 'workspace':
-      return {
-        testId: 'workbench-workspace',
-        title: '办案工作页',
-        description: `工作区编号：${route.workspaceId}`,
-      }
-    case 'bot':
-      return {
-        testId: 'workbench-bot',
-        title: '办案工作页',
-        description: `工作区编号：${route.workspaceId} · 机器人编号：${route.botId}`,
-      }
-  }
+const NOT_FOUND_VIEW: RouteView = {
+  testId: 'business-not-found',
+  title: '页面不存在',
+  description: '该地址没有对应页面，请从工作台重新进入。',
 }
 
 /**
@@ -72,7 +42,7 @@ export function WorkbenchRouteView({ pathname }: { pathname: string }) {
   const isList = route?.kind === 'list'
   const isClue = route?.kind === 'clue'
   const isWorkspace = route?.kind === 'workspace' || route?.kind === 'bot'
-  const view = isList || isClue || isWorkspace ? null : viewOf(route)
+  const view = isList || isClue || isWorkspace ? null : NOT_FOUND_VIEW
   const title = view?.title
   const headingRef = useRef<HTMLHeadingElement>(null)
   // 左栏折叠是瞬态界面状态：由路由层持有，SPA 内切换页面保持，刷新（重新挂载）恢复展开。

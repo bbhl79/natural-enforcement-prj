@@ -19,6 +19,7 @@ import { DEMO_ACTOR_KEY } from '../src/workbench/storage.js'
 import { readDeliverablePanelState, writeDeliverablePanelState } from '../src/workbench/user-prefs.js'
 import { bootstrapWorkbenchDemoStorage } from '../src/workbench/bootstrap.js'
 import { readRecordsStore, writeRecordsStore } from '../src/workbench/records-store.js'
+import { readWorkspaceData } from '../src/workbench/workspace-store.js'
 import {
   WORKBENCH_ACTOR_IDS,
   WORKBENCH_CLUE_IDS,
@@ -396,7 +397,7 @@ describe('窄屏顶部操作条与左右抽屉焦点收口（WB-WS-07/09、WB-A1
 })
 
 describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
-  it('仅桌面内嵌开合/选中写入「用户 + 工作区」记忆；窄屏抽屉开合与选中不改写记忆，回桌面按记忆恢复', async () => {
+  it('窄屏抽屉只更新选中成果记忆、不改写桌面内嵌开合记忆；回桌面按最新选中恢复', async () => {
     const viewport = setViewport(1280)
     const handler1 = WORKBENCH_ACTOR_IDS.handler1
     renderDemo({ path: workspacePath(D.workspaceId, 'clue-verification'), actorId: handler1 })
@@ -426,7 +427,7 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
     expect(narrowToggle).toHaveAccessibleName('成果（3）')
     expect(narrowToggle).toHaveAttribute('aria-expanded', 'false')
 
-    // 打开窄屏抽屉，切换选中成果：不改写桌面记忆，不入 URL
+    // 打开窄屏抽屉，切换选中成果：只更新选中记忆，不改写桌面内嵌开合记忆，不入 URL
     fireEvent.click(narrowToggle)
     const drawer = await screen.findByRole('dialog', { name: '成果' })
     await waitFor(() =>
@@ -443,7 +444,7 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
     )
     expect(readDeliverablePanelState(handler1, D.workspaceId)).toEqual({
       isOpen: true,
-      selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
+      selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.filingForm,
     })
     expect(window.history.length).toBe(historyBefore)
     expect(window.location.pathname + window.location.search).toBe(urlBefore)
@@ -453,15 +454,15 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '成果' })).toBeNull())
     expect(readDeliverablePanelState(handler1, D.workspaceId)).toEqual({
       isOpen: true,
-      selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
+      selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.filingForm,
     })
 
-    // 回到桌面：按记忆恢复内嵌右栏并选中记忆中的成果
+    // 回到桌面：按记忆恢复内嵌右栏并选中更新后的成果
     act(() => viewport.setWidth(1280))
     const restored = await screen.findByRole('complementary', { name: '成果' })
     await waitFor(() =>
       expect(within(restored).getByTestId('deliverable-switcher-trigger').textContent).toContain(
-        '核查要点表',
+        '立案（不予立案）呈批表',
       ),
     )
     expect(screen.getByTestId('workbench-deliverables-toggle')).toHaveAccessibleName('成果')
@@ -490,7 +491,7 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
       selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
     })
 
-    // 窄屏新建成果：须打开右抽屉并选中新建成果；不改写桌面记忆
+    // 窄屏新建成果：须打开右抽屉并选中新建成果；只更新选中记忆、保留桌面开合记忆
     fireEvent.click(toggle)
     const drawer = await screen.findByRole('dialog', { name: '成果' })
     fireEvent.click(within(drawer).getByRole('button', { name: '新建成果' }))
@@ -505,9 +506,13 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
         '窄屏新建成果',
       ),
     )
+    const created = readWorkspaceData(D.workspaceId, { storage: window.localStorage }).data?.deliverables.find(
+      (item) => item.title === '窄屏新建成果',
+    )
+    expect(created).toBeDefined()
     expect(readDeliverablePanelState(handler1, D.workspaceId)).toEqual({
       isOpen: true,
-      selectedDeliverableId: WORKBENCH_DELIVERABLE_IDS.d.points,
+      selectedDeliverableId: created!.id,
     })
     // 刷新后仍只显示成果（n）入口，抽屉关闭
     cleanup()
@@ -522,7 +527,7 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
     expect(screen.queryByRole('complementary', { name: '成果' })).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('窄屏点击「成果已就绪」卡片：打开右抽屉并选中对应成果，不改写桌面记忆', async () => {
+  it('窄屏点击「成果已就绪」卡片：打开右抽屉、选中对应成果并更新选中记忆', async () => {
     setViewport(390)
     const handler2 = WORKBENCH_ACTOR_IDS.handler2
     renderDemo({ path: workspacePath(C.workspaceId, 'clue-verification'), actorId: handler2 })
@@ -544,7 +549,14 @@ describe('右栏记忆与抽屉临时状态分离（WB-WS-08）', () => {
     await waitFor(() =>
       expect(within(drawer).getByTestId('workbench-deliverables-title')).toHaveFocus(),
     )
-    expect(readDeliverablePanelState(handler2, C.workspaceId)).toBeNull()
+    const points = readWorkspaceData(C.workspaceId, { storage: window.localStorage }).data?.deliverables.find(
+      (item) => item.title === '核查要点表',
+    )
+    expect(points).toBeDefined()
+    expect(readDeliverablePanelState(handler2, C.workspaceId)).toEqual({
+      isOpen: false,
+      selectedDeliverableId: points!.id,
+    })
     expect(screen.getByTestId('workbench-deliverables-toggle')).toHaveAccessibleName('成果（2）')
   }, SLOW_QEMU_TIMEOUT_MS)
 })

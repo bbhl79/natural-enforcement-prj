@@ -7,6 +7,7 @@ import {
   ClueRecordSchema,
   DemoActorSchema,
   SupervisionRecordSchema,
+  WORKBENCH_CONVERSATION_SCRIPTS,
   WORKBENCH_ROUTES,
   type DemoActor,
 } from '@ne/contracts'
@@ -22,6 +23,7 @@ import {
   WORKBENCH_SEED_RECORDS,
   WORKBENCH_SEED_TIMESTAMPS,
   WORKBENCH_SEED_VERSION,
+  WORKBENCH_SEED_WORKSPACES,
   WORKBENCH_SUPERVISION_IDS,
   WORKBENCH_WORKSPACE_IDS,
   buildWorkbenchSeedRecords,
@@ -98,6 +100,24 @@ describe('3 个固定 Bot 目录', () => {
       '文书起草辅助',
       '法规检索辅助',
     ])
+  })
+
+  it('文书与术语采用规程口径：不出现「核查报告」，起草话术与脚本使用「核查材料」', () => {
+    const drafting = WORKBENCH_SEED_BOTS.find((bot) => bot.id === 'document-drafting')!
+    expect(drafting.intro).toContain('核查材料')
+    expect(drafting.suggestedPrompts).toContain('帮我起草一份核查材料')
+    expect(
+      WORKBENCH_CONVERSATION_SCRIPTS['document-drafting'].some((script) =>
+        script.keywords.includes('核查材料'),
+      ),
+    ).toBe(true)
+    expect(
+      JSON.stringify([
+        WORKBENCH_SEED_BOTS,
+        WORKBENCH_SEED_WORKSPACES,
+        WORKBENCH_CONVERSATION_SCRIPTS,
+      ]),
+    ).not.toContain('核查报告')
   })
 })
 

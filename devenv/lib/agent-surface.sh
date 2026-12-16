@@ -21,6 +21,10 @@
 #                  且导入目标必须存在
 #   i) 文档内链    docs/**/*.md 与根目录 *.md 的相对 Markdown 链接目标必须存在
 #                  (#73b5588 删除 docs/agents/ 后 ADR 内链断而门禁未报——补此检查）
+#   j) CI 轨道     .github/workflows/*.yml|yaml 不得调用 `devenv journey`
+#                  （journey 是显式验收命令，不在 CI 常规门禁）
+#   k) 迁移登记    旧点位/证据 UI 迁移登记（#195/#217）中的组件/API 测试、同源 smoke
+#                  脚本与 explore charter 与实际文件一致，且 charter 不落入 journey 目录
 #
 # agent_surface_orphans <root>：docs/agents/*.md 必须能从 AGENTS.md / CLAUDE.md 沿仓库相对
 # 引用传递到达（暂不接入 docs_check）。
@@ -470,6 +474,85 @@ _as_check_doc_links() { # <root>
   return 0
 }
 
+# --- j) CI 常规门禁不得调用 journey -----------------------------------------
+# journey 属实施验收显式命令：需要真实栈 + 留证，不作为常规 CI 门禁信号。
+# 只扫 YAML 非注释行，要求同一行出现 devenv 入口与 journey 子命令词。
+_as_check_ci_journey() { # <root>
+  local root="$1" f rel ln
+  for f in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
+    [[ -f "$f" ]] || continue
+    rel="${f#"$root"/}"
+    while IFS= read -r ln; do
+      [[ -n "$ln" ]] || continue
+      _as_add "CI 常规门禁不得调用 journey：${rel}:${ln}"
+    done < <(LC_ALL=C awk '
+      {
+        line = $0
+        sub(/#.*$/, "", line)
+        if (line ~ /(^|[^A-Za-z0-9_-])devenv([[:space:]]|$)/ \
+            && line ~ /(^|[^A-Za-z0-9_-])journey([^A-Za-z0-9_-]|$)/) {
+          print NR
+        }
+      }
+    ' "$f")
+  done
+  return 0
+}
+
+# --- k) 旧点位/证据 UI 迁移登记一致性（#195/#217） ---------------------------
+# 登记事实源在此：旧 UI 无真实浏览器覆盖，由组件测试 / jsdom 同源 smoke / API 集成承接；
+# explore charter 只保留同源通道自检，不随 journey。文档只留记录与到本检查的指针。
+AS_EVIDENCE_UI_MIGRATION_COMPONENT_TESTS='
+apps/web/test/evidence-panel.spec.tsx
+apps/web/test/nearby-table.spec.tsx
+apps/web/test/evidence-upload.spec.ts
+apps/web/test/form-uniqueness.spec.tsx
+'
+AS_EVIDENCE_UI_MIGRATION_API_TESTS='
+apps/api/test/evidence.spec.ts
+apps/api/test/point-guard.spec.ts
+apps/api/test/api-flow.spec.ts
+'
+AS_EVIDENCE_UI_SMOKE_SCRIPT='devenv/test/evidence-ui-smoke.sh'
+AS_EVIDENCE_UI_SMOKE_TEST='apps/web/test/evidence-ui-flow.spec.tsx'
+AS_EVIDENCE_UI_EXPLORE_CHARTER='apps/e2e/tests/explore/charter-ui-journey.spec.ts'
+
+_as_check_evidence_ui_migration() { # <root>
+  local root="$1" rel
+  local kind list
+  for kind in component api; do
+    case "$kind" in
+      component) list="$AS_EVIDENCE_UI_MIGRATION_COMPONENT_TESTS" ;;
+      api) list="$AS_EVIDENCE_UI_MIGRATION_API_TESTS" ;;
+    esac
+    while IFS= read -r rel; do
+      [[ -n "$rel" ]] || continue
+      [[ -f "$root/$rel" ]] \
+        || _as_add "旧点位/证据 UI 迁移登记缺测试文件：${rel}"
+    done <<< "$list"
+  done
+  [[ -f "$root/$AS_EVIDENCE_UI_SMOKE_TEST" ]] \
+    || _as_add "旧点位/证据 UI 迁移登记缺 smoke 测试文件：${AS_EVIDENCE_UI_SMOKE_TEST}"
+  if [[ ! -f "$root/$AS_EVIDENCE_UI_SMOKE_SCRIPT" ]]; then
+    _as_add "旧点位/证据 UI 迁移登记缺 smoke 脚本：${AS_EVIDENCE_UI_SMOKE_SCRIPT}"
+  else
+    local smoke_test_ref="test/${AS_EVIDENCE_UI_SMOKE_TEST##*/}"
+    if ! LC_ALL=C grep -Fq -- "$smoke_test_ref" "$root/$AS_EVIDENCE_UI_SMOKE_SCRIPT" \
+       && ! LC_ALL=C grep -Fq -- "$AS_EVIDENCE_UI_SMOKE_TEST" "$root/$AS_EVIDENCE_UI_SMOKE_SCRIPT"; then
+      _as_add "旧点位/证据 UI 迁移登记与 smoke 脚本不一致：${AS_EVIDENCE_UI_SMOKE_SCRIPT} 未引用 ${smoke_test_ref}"
+    fi
+  fi
+  if [[ ! -f "$root/$AS_EVIDENCE_UI_EXPLORE_CHARTER" ]]; then
+    _as_add "旧点位/证据 UI 迁移登记缺 explore charter：${AS_EVIDENCE_UI_EXPLORE_CHARTER}"
+  fi
+  local charter_base="${AS_EVIDENCE_UI_EXPLORE_CHARTER##*/}"
+  local journey_dup="apps/e2e/tests/journey/${charter_base}"
+  if [[ -e "$root/$journey_dup" ]]; then
+    _as_add "旧点位/证据 UI 迁移登记不一致：${journey_dup} 应由 explore 运行，不得出现在 journey 目录"
+  fi
+  return 0
+}
+
 # --- 主检查 ------------------------------------------------------------------
 agent_surface_check() { # <root>
   local root="${1:-${REPO_ROOT:-.}}"
@@ -483,6 +566,8 @@ agent_surface_check() { # <root>
   _as_check_worktreeinclude "$root"
   _as_check_claude_imports "$root"
   _as_check_doc_links "$root"
+  _as_check_ci_journey "$root"
+  _as_check_evidence_ui_migration "$root"
   [[ -z "$AGENT_SURFACE_VIOLATIONS" ]] && return 0
   return 1
 }

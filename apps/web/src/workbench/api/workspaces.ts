@@ -13,7 +13,6 @@ import {
   ClueRecordSchema,
   WORKBENCH_ERROR_CODES,
   WorkspaceDetailSchema,
-  type CaseRecord,
   type CaseWorkspace,
   type ClueRecord,
   type Conversation,
@@ -23,8 +22,20 @@ import {
   type SourceClueSummary,
   type WorkspaceDetail,
 } from '@ne/contracts'
-import { canViewClue, resolveCaseAccess, resolveClueAccess } from '../access.js'
-import { readRecordsStore, writeRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
+import {
+  canViewClue,
+  canViewWorkspaceRecord,
+  resolveCaseAccess,
+  resolveClueAccess,
+} from '../access.js'
+import {
+  findCaseRecord,
+  findClueRecord,
+  findWorkspaceRecordContext,
+  readRecordsStore,
+  writeRecordsStore,
+  type WorkbenchRecordsData,
+} from '../records-store.js'
 import {
   WORKBENCH_SEED_BOTS,
   buildInitialVerificationMaterialMarkdown,
@@ -44,7 +55,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
   return readRecordsStore({ storage: ctx.storage, now: ctx.now }).data
@@ -52,16 +62,6 @@ function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
 
 function writeRecords(ctx: WorkbenchApiContext, data: WorkbenchRecordsData): void {
   writeRecordsStore(data, { storage: ctx.storage, now: ctx.now })
-}
-
-function findClueById(data: WorkbenchRecordsData, clueId: string): ClueRecord | undefined {
-  if (!UUID_PATTERN.test(clueId)) return undefined
-  return data.clues.find((clue) => clue.id === clueId)
-}
-
-function findCaseById(data: WorkbenchRecordsData, caseId: string): CaseRecord | undefined {
-  if (!UUID_PATTERN.test(caseId)) return undefined
-  return data.cases.find((item) => item.id === caseId)
 }
 
 function summarizeClue(clue: ClueRecord): SourceClueSummary {
@@ -75,10 +75,6 @@ function summarizeClue(clue: ClueRecord): SourceClueSummary {
     workspaceId: clue.workspaceId,
     caseId: clue.caseId,
   }
-}
-
-function canViewWorkspaceRecord(actor: DemoActor, assigneeId: string | null): boolean {
-  return actor.demoRole === 'supervisor' || (assigneeId !== null && assigneeId === actor.id)
 }
 
 function buildAcceptedWorkspaceData(input: {
@@ -147,7 +143,7 @@ function buildAcceptedWorkspaceData(input: {
 
 async function acceptClueResponse(ctx: WorkbenchApiContext, clueId: string): Promise<Response> {
   const initial = readRecords(ctx)
-  const initialClue = findClueById(initial, clueId)
+  const initialClue = findClueRecord(initial, clueId)
   if (!initialClue || !canViewClue(ctx.actor, initialClue)) return notFoundResponse()
 
   const raw = await readJsonBody(ctx.input, ctx.init)
@@ -158,7 +154,7 @@ async function acceptClueResponse(ctx: WorkbenchApiContext, clueId: string): Pro
 
   // 写前重读，按最新状态/承办人/revision 复核；并发受理只允许一个成功，其余 409。
   const data = readRecords(ctx)
-  const clue = findClueById(data, clueId)
+  const clue = findClueRecord(data, clueId)
   if (!clue || !canViewClue(ctx.actor, clue)) return notFoundResponse()
   if (clue.status !== 'assigned') return stateConflictResponse(clue)
   if (clue.assigneeId !== ctx.actor.id) return forbiddenResponse()
@@ -192,23 +188,9 @@ async function acceptClueResponse(ctx: WorkbenchApiContext, clueId: string): Pro
   return jsonResponse(validated, 200)
 }
 
-function workspaceContext(
-  data: WorkbenchRecordsData,
-  workspaceId: string,
-): { clue: ClueRecord; caseRecord: CaseRecord | null } | null {
-  if (!UUID_PATTERN.test(workspaceId)) return null
-  const clue = data.clues.find((item) => item.workspaceId === workspaceId)
-  if (!clue) return null
-  const caseRecord =
-    (clue.caseId ? data.cases.find((item) => item.id === clue.caseId) : undefined) ??
-    data.cases.find((item) => item.workspaceId === workspaceId) ??
-    null
-  return { clue, caseRecord }
-}
-
 function workspaceDetailResponse(ctx: WorkbenchApiContext, workspaceId: string): Response {
   const data = readRecords(ctx)
-  const context = workspaceContext(data, workspaceId)
+  const context = findWorkspaceRecordContext(data, workspaceId)
   if (!context) return notFoundResponse()
   const { clue, caseRecord } = context
 
@@ -277,7 +259,7 @@ function workspaceDetailResponse(ctx: WorkbenchApiContext, workspaceId: string):
 
 function caseDetailResponse(ctx: WorkbenchApiContext, caseId: string): Response {
   const data = readRecords(ctx)
-  const caseRecord = findCaseById(data, caseId)
+  const caseRecord = findCaseRecord(data, caseId)
   if (!caseRecord) return notFoundResponse()
   if (!canViewWorkspaceRecord(ctx.actor, caseRecord.assigneeId)) return notFoundResponse()
 

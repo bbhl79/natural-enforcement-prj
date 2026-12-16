@@ -43,7 +43,7 @@ import { formatLocalTime } from '../lib/format.js'
 import { EmptyState } from '../ui/EmptyState.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { PageHeader } from '../ui/PageHeader.js'
-import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
+import { StatusTag } from '../ui/StatusTag.js'
 import {
   hasActiveListFilters,
   normalizeWorkbenchListState,
@@ -56,6 +56,7 @@ import {
   type WorkbenchListQueryState,
 } from './list-query.js'
 import { resolveDemoActor } from './actor.js'
+import { WORKBENCH_STATE_CONFLICT_TEXT, workbenchStatusTone } from './workbench-ui.js'
 import { resolveWorkbenchSummaryAccess } from './access.js'
 import {
   readRecentViewedRecord,
@@ -89,7 +90,6 @@ const COLUMNS = [
 const SUPERVISOR_EMPTY_TEXT = '暂无线索，可点击右上角『模拟接收线索』开始演示'
 const HANDLER_EMPTY_TEXT = '暂无分配给您的线索或案件'
 const FILTERED_EMPTY_TEXT = '未找到符合条件的记录'
-const STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
 const ASSIGNEE_OPTIONS = WORKBENCH_SEED_ACTOR_LIST.map((actor) => ({
   value: actor.id,
@@ -128,18 +128,6 @@ function navigateTo(path: string, onNavigate?: (path: string) => void): void {
   defaultNavigate(path)
 }
 
-function statusTone(status: WorkbenchRecordSummary['status']): StatusTone {
-  switch (status) {
-    case 'unassigned':
-      return 'warning'
-    case 'closed':
-      return 'success'
-    case 'converted':
-      return 'neutral'
-    default:
-      return 'brand'
-  }
-}
 
 function categoryLabel(recordType: WorkbenchRecordSummary['recordType']): string {
   return recordType === 'case' ? '案件' : '线索'
@@ -219,7 +207,7 @@ function RecordRow({
       </div>
       <div className="ne-workbench__category" data-label="类别与状态" role="cell">
         <span className="ne-workbench__category-label">{categoryLabel(record.recordType)}</span>
-        <StatusTag tone={statusTone(record.status)}>{workbenchStatusLabel(record.status)}</StatusTag>
+        <StatusTag tone={workbenchStatusTone(record.status)}>{workbenchStatusLabel(record.status)}</StatusTag>
       </div>
       <div className="ne-workbench__source" data-label="线索来源/违法类型" role="cell">
         {record.sourceLabel}
@@ -661,7 +649,7 @@ function WorkbenchListForActor({
     try {
       const detail = await triggerClueDetail(record.id).unwrap()
       if (detail.status !== 'unassigned') {
-        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
         void recordsQuery.refetch()
         return
       }
@@ -675,7 +663,7 @@ function WorkbenchListForActor({
     } catch (caught) {
       const failure = failureOfError(caught)
       if (failure.status === 404 || failure.status === 409) {
-        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
         void recordsQuery.refetch()
       } else {
         setFeedback({ tone: 'error', text: failureText(failure) })
@@ -686,7 +674,7 @@ function WorkbenchListForActor({
   const handleDetailActionFailure = (caught: unknown): void => {
     const failure = failureOfError(caught)
     if (failure.status === 404 || failure.status === 409) {
-      setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+      setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
       void recordsQuery.refetch()
     } else {
       setFeedback({ tone: 'error', text: failureText(failure) })
@@ -703,7 +691,7 @@ function WorkbenchListForActor({
       if (record.recordType === 'clue') {
         const detail = await triggerClueDetail(record.id).unwrap()
         if (detail.status !== 'assigned' && detail.status !== 'verifying') {
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
           return
         }
@@ -718,7 +706,7 @@ function WorkbenchListForActor({
       } else {
         const detail = await triggerCaseDetail(record.id).unwrap()
         if (detail.status !== 'in_progress') {
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
           return
         }
@@ -746,7 +734,7 @@ function WorkbenchListForActor({
       if (record.recordType === 'clue') {
         const detail = await triggerClueDetail(record.id).unwrap()
         if (detail.status !== 'assigned' && detail.status !== 'verifying') {
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
           return
         }
@@ -760,7 +748,7 @@ function WorkbenchListForActor({
       } else {
         const detail = await triggerCaseDetail(record.id).unwrap()
         if (detail.status !== 'in_progress') {
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
           return
         }
@@ -790,7 +778,7 @@ function WorkbenchListForActor({
         detail.status !== 'assigned' &&
         detail.status !== 'verifying'
       ) {
-        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
         void recordsQuery.refetch()
         return
       }
@@ -1014,7 +1002,7 @@ function WorkbenchListForActor({
         onConflict={() => {
           setSimulateOpen(false)
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
         }}
       />
@@ -1034,7 +1022,7 @@ function WorkbenchListForActor({
         onConflict={() => {
           setAssignTarget(null)
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
         }}
       />
@@ -1055,7 +1043,7 @@ function WorkbenchListForActor({
         onConflict={() => {
           setReassignTarget(null)
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
         }}
       />
@@ -1075,7 +1063,7 @@ function WorkbenchListForActor({
         onConflict={() => {
           setSuperviseTarget(null)
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
         }}
       />
@@ -1095,7 +1083,7 @@ function WorkbenchListForActor({
         onConflict={() => {
           setCloseTarget(null)
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void recordsQuery.refetch()
         }}
       />

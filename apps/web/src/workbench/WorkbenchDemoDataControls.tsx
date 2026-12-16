@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { Button, ConfigProvider, Modal } from 'antd'
 import type { AppDispatch } from '../store.js'
 import { resolveDemoActor } from './actor.js'
+import { queryFirstFocusable, useFocusTrap } from './focus-trap.js'
 import { invalidateWorkbenchCaches } from './actor-session.js'
 import {
   DEMO_DATA_CHANGED_EVENT,
@@ -31,9 +32,6 @@ export const WORKBENCH_DEMO_DATA_LABELS = {
   clearDone: '已清除我的草稿与界面偏好',
   resetNeeded: '本地演示数据已损坏或缺失，可重置演示数据。',
 } as const
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]):not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error && error.message.length > 0 ? error.message : '演示数据操作失败'
@@ -65,62 +63,17 @@ function DemoDialog({
   children,
 }: DemoDialogProps) {
   const contentRef = useRef<HTMLDivElement>(null)
-  const cancelRef = useRef(onCancel)
-  cancelRef.current = onCancel
+
+  useFocusTrap({
+    active: open,
+    rootRef: contentRef,
+    onEscape: onCancel,
+    returnFocusTo,
+  })
 
   useEffect(() => {
     if (!open) return
-    const fallbackTrigger =
-      returnFocusTo ??
-      (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-        ? document.activeElement
-        : null)
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        cancelRef.current()
-        return
-      }
-      if (event.key !== 'Tab') return
-      const root = contentRef.current
-      if (root === null) return
-      const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-      if (focusables.length === 0) {
-        event.preventDefault()
-        return
-      }
-      const first = focusables[0]!
-      const last = focusables[focusables.length - 1]!
-      const active = document.activeElement
-      if (!root.contains(active)) {
-        event.preventDefault()
-        first.focus()
-        return
-      }
-      if (event.shiftKey) {
-        if (active === first) {
-          event.preventDefault()
-          last.focus()
-        }
-      } else if (active === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      if (fallbackTrigger !== null && fallbackTrigger.isConnected) fallbackTrigger.focus()
-    }
-  }, [open, returnFocusTo])
-
-  useEffect(() => {
-    if (!open) return
-    const target =
-      initialFocusRef?.current ??
-      contentRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ??
-      null
+    const target = initialFocusRef?.current ?? queryFirstFocusable(contentRef.current)
     target?.focus()
   }, [open, focusKey, initialFocusRef])
 
@@ -135,7 +88,7 @@ function DemoDialog({
         closable={false}
         keyboard={false}
         maskClosable={false}
-        onCancel={() => cancelRef.current()}
+        onCancel={onCancel}
         width={480}
       >
         <div ref={contentRef} data-testid="workbench-demo-data-dialog">

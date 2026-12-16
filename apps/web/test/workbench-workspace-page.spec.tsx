@@ -41,6 +41,7 @@ function json(body: unknown, status = 200): Response {
 interface RenderOptions {
   path: string
   actorId?: string
+  wrapFetch?: (base: typeof fetch) => typeof fetch
 }
 
 function renderDemo(options: RenderOptions) {
@@ -66,6 +67,7 @@ function renderDemo(options: RenderOptions) {
     return json({})
   }
   const baseDemo = createWorkbenchDemoFetch({ realFetch })
+  const wrappedDemo = options.wrapFetch ? options.wrapFetch(baseDemo) : baseDemo
   const requests: Array<{ url: URL; method: string; body: unknown }> = []
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(
@@ -91,7 +93,7 @@ function renderDemo(options: RenderOptions) {
       }
     }
     requests.push({ url, method, body })
-    return baseDemo(input, init)
+    return wrappedDemo(input, init)
   }
   const view = render(
     <WebProviders store={createAppStore()}>
@@ -542,5 +544,54 @@ describe('线索详情分状态入口', () => {
     )
     expect(window.history.length).toBe(before + 1)
     await waitForWorkspaceTitle(E.caseNo, E.caseTitle)
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('切换演示身份时工作区等待新身份数据就绪（WB-STORE-05）', () => {
+  it('旧身份工作区详情在 workspace/records 新身份重取完成前不渲染；完成前只显示加载态', async () => {
+    let blockData = false
+    let releaseData!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      releaseData = resolve
+    })
+    renderDemo({
+      path: workspacePath(D.workspaceId, 'clue-verification'),
+      actorId: WORKBENCH_ACTOR_IDS.supervisor,
+      wrapFetch: (base) => async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        )
+        if (
+          blockData &&
+          (url.pathname === `/api/workbench/workspaces/${D.workspaceId}` ||
+            url.pathname === '/api/workbench/records')
+        ) {
+          await blocked
+        }
+        return base(input, init)
+      },
+    })
+    await waitForWorkspaceTitle(D.clueNo, D.title)
+    expect(screen.getByText('仅当前承办人可对话，当前为只读模式')).toBeInTheDocument()
+
+    blockData = true
+    fireEvent.click(screen.getByRole('radio', { name: /周敏/ }))
+
+    // 新身份 actor 已可返回，但 workspace/records 仍在重取：不得渲染上一身份详情
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-workspace-loading')).toBeInTheDocument(),
+    )
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('heading', { level: 1, name: new RegExp(D.title) }),
+      ).toBeNull()
+    })
+    expect(screen.queryByText('仅当前承办人可对话，当前为只读模式')).toBeNull()
+    expect(document.title).not.toContain(D.title)
+
+    releaseData()
+    await waitForWorkspaceTitle(D.clueNo, D.title)
+    expect(await screen.findByRole('textbox', { name: '输入消息' })).toBeInTheDocument()
+    expect(screen.queryByText('仅当前承办人可对话，当前为只读模式')).toBeNull()
   }, SLOW_QEMU_TIMEOUT_MS)
 })

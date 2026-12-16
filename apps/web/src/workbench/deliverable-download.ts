@@ -69,25 +69,31 @@ export function buildTableCsv(content: DeliverableTableContent): string {
   return lines.join('\r\n')
 }
 
-export function buildDeliverableDownload(
-  source: DeliverableDownloadSource,
+function buildContentDownloadPayload(
+  fileName: string,
+  content: DeliverableContent,
 ): DeliverableDownloadPayload {
-  const kind = source.content.kind
-  const fileName = deliverableDownloadFileName(
-    source.title,
-    source.versionNumber,
-    source.createdAt,
-    kind,
-  )
-  if (source.content.kind === 'table') {
-    const csv = buildTableCsv(source.content)
+  if (content.kind === 'table') {
+    const csv = buildTableCsv(content)
     const text = String.fromCharCode(0xfeff) + csv
     const mimeType = 'text/csv;charset=utf-8'
     return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
   }
-  const text = source.content.markdown
+  const text = content.markdown
   const mimeType = 'text/markdown;charset=utf-8'
   return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
+}
+
+export function buildDeliverableDownload(
+  source: DeliverableDownloadSource,
+): DeliverableDownloadPayload {
+  const fileName = deliverableDownloadFileName(
+    source.title,
+    source.versionNumber,
+    source.createdAt,
+    source.content.kind,
+  )
+  return buildContentDownloadPayload(fileName, source.content)
 }
 
 /** 通过临时 Blob URL 触发浏览器下载；只读用户同样可用。 */
@@ -126,17 +132,12 @@ export function editingDeliverableDownloadFileName(
 export function buildDeliverableEditingDownload(
   source: DeliverableEditingDownloadSource,
 ): DeliverableDownloadPayload {
-  const kind = source.content.kind
-  const fileName = editingDeliverableDownloadFileName(source.title, source.createdAt, kind)
-  if (source.content.kind === 'table') {
-    const csv = buildTableCsv(source.content)
-    const text = String.fromCharCode(0xfeff) + csv
-    const mimeType = 'text/csv;charset=utf-8'
-    return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
-  }
-  const text = source.content.markdown
-  const mimeType = 'text/markdown;charset=utf-8'
-  return { fileName, mimeType, text, blob: new Blob([text], { type: mimeType }) }
+  const fileName = editingDeliverableDownloadFileName(
+    source.title,
+    source.createdAt,
+    source.content.kind,
+  )
+  return buildContentDownloadPayload(fileName, source.content)
 }
 
 /** 恢复出口：触发「导出当前编辑内容」下载（不依赖已保存版本与本地存储）。 */

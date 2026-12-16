@@ -154,7 +154,7 @@ test('受理后展开三栏、流式完成与停止、成果预览编辑保存�
   await expect(draftingConversation.getByTestId('workbench-conversation-empty')).toBeVisible()
   await draftingConversation
     .getByTestId('workbench-conversation-input')
-    .fill('帮我起草一份核查情况报告')
+    .fill('帮我起草一份核查材料')
   await draftingConversation.getByRole('button', { name: '发送', exact: true }).click()
   await expect(draftingConversation).toHaveAttribute('data-generation-status', 'streaming')
   await advanceClock(page, 250)
@@ -162,7 +162,7 @@ test('受理后展开三栏、流式完成与停止、成果预览编辑保存�
   await expect(draftingConversation).toHaveAttribute('data-generation-status', 'idle')
   const stoppedAssistant = draftingConversation.locator('.ne-workbench__message--assistant').last()
   await expect(stoppedAssistant).toHaveAttribute('data-reply-status', 'stopped')
-  await expect(stoppedAssistant).toContainText('核查情况报告草稿可按以下结构起草')
+  await expect(stoppedAssistant).toContainText('核查材料草稿可按以下结构起草')
   await expect(stoppedAssistant).toContainText('已停止生成')
   await resumeClock(page)
 

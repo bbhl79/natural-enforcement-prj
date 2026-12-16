@@ -802,20 +802,13 @@ compose 健康检查读 Redis 心跳（证明已进入消费循环），不发�
   容器内以 `EVIDENCE_UI_BASE_URL=http://web:4173` 渲染真实 `EvidencePanel`，经
   preview proxy 完成 选择 unicode 文件 → 上传 → worker ready → 同源下载字节一致 →
   UI 展示；结束按记录 id 自清理。
-- **旧点位/证据 UI 步骤迁移登记（#195/#217，不随 `devenv journey`）**：
-  - 组件测试：`devenv test:unit`（覆盖 `apps/web/test/evidence-panel.spec.tsx`、
-    `nearby-table.spec.tsx`、`evidence-upload.spec.ts`、`form-uniqueness.spec.tsx`；
-    `labels.spec.tsx` 只作显示名回归）；
-  - 证据 UI 同源 smoke（jsdom，非真实浏览器）：`devenv up && devenv web` 后执行
-    `./devenv/test/evidence-ui-smoke.sh`；
-  - 既有 API 集成：`devenv up` 后执行 `devenv test`（含
-    `apps/api/test/evidence.spec.ts`、`point-guard.spec.ts`、`api-flow.spec.ts` 等）。
-  - `apps/e2e/tests/explore/charter-ui-journey.spec.ts` 只保留同源通道与隔离自检，
-    由 `devenv explore` 运行，不进 `devenv journey`；旧点位/证据 UI 不再有真实浏览器
-    覆盖（作为 #195/#217 取舍登记）。
-  - `devenv journey` 当前不在 CI 常规门禁：`verify` 不包含它，
-    `.github/workflows/quality-gate.yml` 只调用 `verify`/`test`；实施验收需显式执行
-    `devenv journey` 并把原始输出写入 `.artifacts/<票号>-<slug>/`。
+- **旧点位/证据 UI 迁移登记（#195/#217）**：旧点位/证据 UI 不再有真实浏览器覆盖
+  （取舍记录）；承接的组件测试、jsdom 证据 UI 同源 smoke、API 集成与 explore
+  charter 清单及一致性由 `devenv/lib/agent-surface.sh` 的 `agent_surface_check`
+  迁移登记检查校验（运行入口见该门禁脚本）。
+- **`devenv journey` 不在 CI 常规门禁**：由 `agent_surface_check` 的 CI 轨道检查
+  保证 `.github/workflows/` 不调用 journey；实施验收需显式执行 `devenv journey`
+  并把原始输出写入 `.artifacts/<票号>-<slug>/`。
 
 ## e2e 隔离并行 run（#70）
 

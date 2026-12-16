@@ -284,6 +284,50 @@ describe('逐项校验边界（单条损坏不拖垮同键其余条目）', () =
     expect(readRawValue(DEMO_STORAGE_KEYS.records, storage)).toBe(rawEnvelope(rawData))
   })
 
+  it('写入 records 时保留单条损坏原始条目与原位置，不因下一次写操作被永久丢弃', () => {
+    const storage = new MemoryStorage()
+    const seed = WORKBENCH_SEED_RECORDS
+    const corruptedClue = { ...seed.clues[0]!, title: '' }
+    const corruptedCase = { ...seed.cases[0]!, status: 'bogus' }
+    const rawData = {
+      actors: [...seed.actors],
+      clues: [seed.clues[1], corruptedClue, seed.clues[2]],
+      cases: [corruptedCase, seed.cases[0]],
+      supervisions: [...seed.supervisions],
+    }
+    storage.setItem(DEMO_STORAGE_KEYS.records, rawEnvelope(rawData))
+
+    const read = readRecordsStore({ storage, now: NOW })
+    expect(read.status).toBe('ok')
+    const updatedClue = {
+      ...seed.clues[1]!,
+      revision: seed.clues[1]!.revision + 1,
+      updatedAt: NOW,
+    }
+    const appendedClue = { ...seed.clues[3]! }
+    writeRecordsStore(
+      {
+        ...read.data,
+        clues: [updatedClue, ...read.data.clues.slice(1), appendedClue],
+      },
+      { storage, now: NOW },
+    )
+
+    const persisted = JSON.parse(
+      readRawValue(DEMO_STORAGE_KEYS.records, storage) ?? 'null',
+    ) as { data: { clues: unknown[]; cases: unknown[] } }
+    expect(persisted.data.clues).toEqual([
+      updatedClue,
+      corruptedClue,
+      seed.clues[2],
+      appendedClue,
+    ])
+    expect(persisted.data.cases).toEqual([corruptedCase, seed.cases[0]])
+    const reread = readRecordsStore({ storage, now: NOW })
+    expect(reread.corrupted.map((marker) => marker.kind)).toEqual(['clue', 'case'])
+    expect(reread.data.clues).toEqual([updatedClue, seed.clues[2], appendedClue])
+  })
+
   it('键级 JSON 损坏：readRecordsStore 返回 reset_needed 与备份，不抛异常', () => {
     const storage = new MemoryStorage()
     const raw = '{broken'

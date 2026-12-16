@@ -8,6 +8,7 @@
 // 接受边界：首版不新增跨标签登出监听。本页令牌确认有效后，他页登出不会立刻影响本页；
 // 本页纯本地演示读写持续可用，直到下一次真实已认证请求失败或整页刷新。
 import { AUTH_ROUTES } from '@ne/contracts'
+import { isWorkbenchApiPath } from './api-path.js'
 import { resolveApiBaseUrl } from '../api.js'
 import { refreshAccess as defaultRefreshAccess } from '../session/browser-refresh.js'
 import { backToLogin, SESSION_EXPIRED_NOTICE } from '../session/login-notice.js'
@@ -36,7 +37,6 @@ interface RequestTarget {
   init?: RequestInit
 }
 
-const WORKBENCH_PATH_PREFIX = '/api/workbench'
 const CONFIRM_UNAVAILABLE_STATUS = 503
 
 function baseOrigin(): string {
@@ -60,10 +60,6 @@ function parseTarget(input: RequestInfo | URL, init?: RequestInit): RequestTarge
   } catch {
     return null
   }
-}
-
-function isWorkbenchApiPath(pathname: string): boolean {
-  return pathname === WORKBENCH_PATH_PREFIX || pathname.startsWith(`${WORKBENCH_PATH_PREFIX}/`)
 }
 
 function requestHeaders(input: RequestInfo | URL, init?: RequestInit): Headers {
