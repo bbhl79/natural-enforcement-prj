@@ -403,15 +403,6 @@ export function WorkbenchWorkspace({
     }
   }, [actorIdValue, workspaceId, detailReady, effectiveNoAccess])
 
-  // 未保存成果草稿离开确认（#209）：仅在可编辑工作区且存在当前用户草稿时拦截
-  // 左栏切换工作区与页头返回工作台；同一工作区内切换 Bot/成果/关闭右栏不经过此守卫。
-  // #211/#212 的确认转案与线索结案可复用同一 requestLeave 入口。
-  const draftsGuard = useUnsavedDeliverableDraftsGuard({
-    userId: actor?.id ?? null,
-    workspaceId,
-    enabled: actor !== null && detail !== null && !effectiveNoAccess && accessMode === 'editable',
-  })
-
   const requestedBot = botId !== null && isWorkbenchBotId(botId) ? botId : null
   const fallbackBotId: BotId = actor
     ? resolveDefaultWorkbenchBotId(actor.id, workspaceId)
@@ -593,6 +584,23 @@ export function WorkbenchWorkspace({
     }
     return merged
   }, [detail?.deliverables, summaryOverrides, deletedDeliverableIds])
+
+  // 离开确认列出受影响成果标题（M11）：随工作区详情与本地成果摘要实时更新。
+  const deliverableTitles = useMemo<Record<string, string>>(() => {
+    const titles: Record<string, string> = {}
+    for (const item of effectiveDeliverables) titles[item.id] = item.title
+    return titles
+  }, [effectiveDeliverables])
+
+  // 未保存成果草稿离开确认（#209）：仅在可编辑工作区且存在当前用户草稿时拦截
+  // 左栏切换工作区与页头返回工作台；同一工作区内切换 Bot/成果/关闭右栏不经过此守卫。
+  // #211/#212 的确认转案与线索结案可复用同一 requestLeave 入口。
+  const draftsGuard = useUnsavedDeliverableDraftsGuard({
+    userId: actor?.id ?? null,
+    workspaceId,
+    enabled: actor !== null && detail !== null && !effectiveNoAccess && accessMode === 'editable',
+    deliverableTitles,
+  })
 
   // 桌面内嵌右栏按「用户 + 工作区」记忆；窄屏抽屉选中成果为临时状态，不写回桌面记忆。
   const resolvedSelectedId = useMemo(() => {

@@ -1,5 +1,6 @@
 // 办案工作页右栏成果面板（#206 / SPEC §7.6、§9）：
 // - 桌面内嵌右栏；成果切换器（非横向 Tab）显示当前标题/类型徽标 + 下拉项（标题、类型、版本、更新时间、未保存）；
+//   触发器支持 Enter/Space/ArrowDown 打开并聚焦当前项，列表方向键/Home/End/Enter/Space/Esc 与 roving tabindex，点外关闭；
 // - 列表按创建时间正序固定；无成果显示空态，可编辑用户有新建成果与 Bot 提示，只读仅空态；
 // - 可编辑用户新建 Markdown 空白成果（标题 1–50 字）后直接进入编辑态并聚焦右栏标题；
 // - 固定展示轻量演示边界说明；只读场景不加载遗留草稿、不显示写入口。
@@ -10,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type RefObject,
 } from 'react'
@@ -77,6 +79,11 @@ export function WorkspaceDeliverablesPanel({
 }: WorkspaceDeliverablesPanelProps) {
   const switcherListId = useId()
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [switcherActiveIndex, setSwitcherActiveIndex] = useState(0)
+  const switcherRef = useRef<HTMLDivElement>(null)
+  const switcherTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const switcherOptionRefs = useRef(new Map<string, HTMLLIElement>())
+  const pendingSwitcherFocusRef = useRef(false)
   const [newOpen, setNewOpen] = useState(false)
   const [autoEditId, setAutoEditId] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, DeliverableDraft>>({})
@@ -99,6 +106,43 @@ export function WorkspaceDeliverablesPanel({
     () => deliverables.find((item) => item.id === effectiveSelectedId) ?? null,
     [deliverables, effectiveSelectedId],
   )
+
+  const selectedIndex =
+    selected === null
+      ? 0
+      : Math.max(
+          0,
+          deliverables.findIndex((item) => item.id === selected.id),
+        )
+
+  // 打开后聚焦当前选中项（键盘/鼠标打开统一由 pending 标记触发一次）。
+  useEffect(() => {
+    if (!switcherOpen || !pendingSwitcherFocusRef.current) return
+    pendingSwitcherFocusRef.current = false
+    const targetId = deliverables[switcherActiveIndex]?.id ?? selected?.id
+    if (targetId !== undefined) switcherOptionRefs.current.get(targetId)?.focus()
+  }, [switcherOpen, switcherActiveIndex, deliverables, selected])
+
+  // 点击组件外部关闭切换器（不抢点击目标的焦点）。
+  useEffect(() => {
+    if (!switcherOpen) return
+    const handleOutside = (event: Event): void => {
+      const root = switcherRef.current
+      if (root === null) return
+      if (event.target instanceof Node && root.contains(event.target)) return
+      setSwitcherOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('pointerdown', handleOutside)
+    document.addEventListener('touchstart', handleOutside)
+    document.addEventListener('click', handleOutside)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('pointerdown', handleOutside)
+      document.removeEventListener('touchstart', handleOutside)
+      document.removeEventListener('click', handleOutside)
+    }
+  }, [switcherOpen])
 
   // 可编辑用户：读取当前用户 + 工作区下已存在的成果草稿，用于列表/标题「未保存」标记
   // 与 Bot 联动共存提示；只读场景不读取、不展示遗留草稿。
@@ -187,9 +231,97 @@ export function WorkspaceDeliverablesPanel({
     if (trigger !== null && trigger.isConnected) trigger.focus()
   }
 
+  const openSwitcher = (): void => {
+    setSwitcherActiveIndex(selectedIndex)
+    pendingSwitcherFocusRef.current = true
+    setSwitcherOpen(true)
+  }
+
+  const closeSwitcher = (restoreFocus: boolean): void => {
+    setSwitcherOpen(false)
+    if (restoreFocus) switcherTriggerRef.current?.focus()
+  }
+
+  const focusSwitcherOption = (index: number): void => {
+    const total = deliverables.length
+    if (total === 0) return
+    const nextIndex = ((index % total) + total) % total
+    setSwitcherActiveIndex(nextIndex)
+    const item = deliverables[nextIndex]
+    if (item !== undefined) switcherOptionRefs.current.get(item.id)?.focus()
+  }
+
   const chooseDeliverable = (deliverableId: string): void => {
     setSwitcherOpen(false)
     if (deliverableId !== effectiveSelectedId) onSelectDeliverable(deliverableId)
+    switcherTriggerRef.current?.focus()
+  }
+
+  const handleSwitcherTriggerKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ): void => {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (!switcherOpen) openSwitcher()
+      else if (event.key === 'ArrowDown') focusSwitcherOption(switcherActiveIndex + 1)
+      return
+    }
+    if (event.key === 'Escape' && switcherOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeSwitcher(true)
+    }
+  }
+
+  const handleSwitcherListKeyDown = (
+    event: ReactKeyboardEvent<HTMLUListElement>,
+  ): void => {
+    const total = deliverables.length
+    if (total === 0) return
+    const targetEl =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[role="option"]')
+        : null
+    const optionId = targetEl?.dataset.deliverableId ?? null
+    const focusedIndex =
+      optionId === null
+        ? switcherActiveIndex
+        : deliverables.findIndex((item) => item.id === optionId)
+    const currentIndex = focusedIndex >= 0 ? focusedIndex : switcherActiveIndex
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        focusSwitcherOption(currentIndex + 1)
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        focusSwitcherOption(currentIndex - 1)
+        break
+      case 'Home':
+        event.preventDefault()
+        focusSwitcherOption(0)
+        break
+      case 'End':
+        event.preventDefault()
+        focusSwitcherOption(total - 1)
+        break
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        if (optionId !== null) chooseDeliverable(optionId)
+        else {
+          const item = deliverables[currentIndex]
+          if (item !== undefined) chooseDeliverable(item.id)
+        }
+        break
+      case 'Escape':
+        event.preventDefault()
+        event.stopPropagation()
+        closeSwitcher(true)
+        break
+      default:
+        break
+    }
   }
 
   const selectedUnsaved = selected !== null ? isItemUnsaved(selected) : false
@@ -352,15 +484,20 @@ export function WorkspaceDeliverablesPanel({
       ) : (
         <>
           {selected !== null ? (
-            <div className="ne-deliverable-switcher">
+            <div className="ne-deliverable-switcher" ref={switcherRef}>
               <button
+                ref={switcherTriggerRef}
                 type="button"
                 className="ne-deliverable-switcher__trigger"
                 data-testid="deliverable-switcher-trigger"
                 aria-haspopup="listbox"
                 aria-expanded={switcherOpen}
                 aria-controls={switcherOpen ? switcherListId : undefined}
-                onClick={() => setSwitcherOpen((open) => !open)}
+                onClick={() => {
+                  if (switcherOpen) closeSwitcher(true)
+                  else openSwitcher()
+                }}
+                onKeyDown={handleSwitcherTriggerKeyDown}
               >
                 <span className="ne-deliverable-switcher__title">{selected.title}</span>
                 <span className="ne-tag">{DELIVERABLE_KIND_LABELS[selected.kind]}</span>
@@ -376,6 +513,13 @@ export function WorkspaceDeliverablesPanel({
                   {versionLabelOf(selected)}
                   {selectedUnsaved ? ' · 未保存' : ''}
                 </span>
+                <span
+                  className="ne-deliverable-switcher__caret"
+                  aria-hidden="true"
+                  data-testid="deliverable-switcher-caret"
+                >
+                  ▾
+                </span>
               </button>
               {switcherOpen ? (
                 <ul
@@ -384,29 +528,30 @@ export function WorkspaceDeliverablesPanel({
                   aria-label="成果切换器"
                   className="ne-deliverable-switcher__list"
                   data-testid="deliverable-switcher-list"
+                  onKeyDown={handleSwitcherListKeyDown}
                 >
-                  {deliverables.map((item) => {
+                  {deliverables.map((item, index) => {
                     const unsaved = isItemUnsaved(item)
                     const isSelected = item.id === selected.id
                     return (
                       <li
                         key={item.id}
+                        ref={(node) => {
+                          if (node) switcherOptionRefs.current.set(item.id, node)
+                          else switcherOptionRefs.current.delete(item.id)
+                        }}
                         role="option"
                         aria-selected={isSelected}
-                        tabIndex={0}
+                        tabIndex={index === switcherActiveIndex ? 0 : -1}
                         className={
                           isSelected
                             ? 'ne-deliverable-switcher__option ne-deliverable-switcher__option--selected'
                             : 'ne-deliverable-switcher__option'
                         }
                         data-testid={`deliverable-option-${item.id}`}
+                        data-deliverable-id={item.id}
+                        onFocus={() => setSwitcherActiveIndex(index)}
                         onClick={() => chooseDeliverable(item.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            chooseDeliverable(item.id)
-                          }
-                        }}
                       >
                         <span className="ne-deliverable-option__title">{item.title}</span>
                         <span className="ne-tag">{DELIVERABLE_KIND_LABELS[item.kind]}</span>

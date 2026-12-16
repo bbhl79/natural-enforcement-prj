@@ -951,8 +951,10 @@ describe('50 版上限（WB-DELIV-04）', () => {
     const restoreV2 = within(panel).getByRole('button', { name: '恢复 v2' })
     await waitFor(() => expect(restoreV2).not.toBeDisabled())
 
-    // 保留数 49 时恢复 v2 成功：新版本号 = 历史最大值 50 + 1 = 51
+    // 当前编辑态存在未保存草稿：恢复先二次确认（M10），确认后成功恢复；新版本号 = 历史最大值 50 + 1 = 51
     fireEvent.click(restoreV2)
+    const restoreConfirm = await screen.findByRole('dialog', { name: '恢复版本确认' })
+    fireEvent.click(within(restoreConfirm).getByRole('button', { name: '确认恢复为 v2' }))
     const restoreRequest = await waitFor(() => {
       const found = requests.find(
         (item) =>

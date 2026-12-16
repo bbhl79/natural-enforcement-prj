@@ -4,7 +4,8 @@
 // - 显式保存版本成功后更新正文、追加 vN 并清空草稿；当前正文恒等于最新已保存版本；
 // - 版本列表显示版本号/说明/保存人显示名/保存时间；点击历史版本进入只读快照预览（不做 diff），
 //   快照只存组件内存（不写 URL/记忆），刷新回最新正文预览；
-// - 仅当前承办人可编辑状态可追加式恢复旧版本（生成新版本并标「恢复自 vN」）与删除非最新历史版本（二次确认）；
+// - 仅当前承办人可编辑状态可追加式恢复旧版本（生成新版本并标「恢复自 vN」；存在未保存草稿时先二次确认）与删除非最新历史版本（二次确认）；
+// - 清理本地演示数据需二次确认并明确清除范围；
 // - 仅手动新建且从未保存过版本的空白成果可整份删除（二次确认）；已有版本不提供整份删除入口；
 // - 每成果最多保留 50 个版本：达上限时保存/恢复阻止并提示导出或删除旧版本；
 // - 支持下载当前正文或任一历史版本（.md / .csv）；只读场景不渲染写入口但可预览与下载；
@@ -64,9 +65,11 @@ import {
   savedDeliverableContent,
 } from '../deliverable-store.js'
 import {
+  ClearDemoCacheConfirmModal,
   DeleteDeliverableModal,
   DeleteDeliverableVersionModal,
   RenameDeliverableModal,
+  RestoreVersionConfirmModal,
   VersionConflictModal,
 } from './DeliverableDialogs.js'
 import { MarkdownPreview } from './MarkdownPreview.js'
@@ -213,6 +216,8 @@ export function DeliverableView({
   const [draftCorruptedNotice, setDraftCorruptedNotice] = useState(false)
   const [draftSaveFailed, setDraftSaveFailed] = useState(false)
   const [recoveryStatus, setRecoveryStatus] = useState<string | null>(null)
+  const [clearCacheOpen, setClearCacheOpen] = useState(false)
+  const [restoreConfirm, setRestoreConfirm] = useState<DeliverableVersion | null>(null)
   const initializedRef = useRef(false)
   const acceptResetDataRef = useRef(false)
   const draftActiveRef = useRef(false)
@@ -224,6 +229,8 @@ export function DeliverableView({
   const renameTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteVersionTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deleteDeliverableTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const clearCacheTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const restoreTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const onDraftPresenceChangeRef = useRef(onDraftPresenceChange)
   onDraftPresenceChangeRef.current = onDraftPresenceChange
   const detailStateRef = useRef<DeliverableDetail | null>(detailState)
@@ -355,6 +362,8 @@ export function DeliverableView({
     setDeleteVersionTarget(null)
     setDeleteDeliverableOpen(false)
     setRenameOpen(false)
+    setClearCacheOpen(false)
+    setRestoreConfirm(null)
     draftActiveRef.current = false
     lastLatestVersionIdRef.current = detailState.latestVersionId
     setEditBaseVersionId(detailState.latestVersionId)
@@ -493,6 +502,8 @@ export function DeliverableView({
     setDraftCorruptedNotice(false)
     setDraftSaveFailed(false)
     setRecoveryStatus(null)
+    setClearCacheOpen(false)
+    setRestoreConfirm(null)
   }, [deliverableId])
 
   const previewVersion =
@@ -636,6 +647,8 @@ export function DeliverableView({
       setRestoringVersionId(null)
       setDeleteVersionTarget(null)
       setDeleteDeliverableOpen(false)
+      setClearCacheOpen(false)
+      setRestoreConfirm(null)
       setRecoveryStatus(null)
       void refetchDetailRef.current()
       void refetchVersionsRef.current()
@@ -663,6 +676,8 @@ export function DeliverableView({
     setDeleteVersionTarget(null)
     setDeleteDeliverableOpen(false)
     setRenameOpen(false)
+    setClearCacheOpen(false)
+    setRestoreConfirm(null)
     if (context === 'save') setSaveError(message)
     else setActionError(message)
     onPermissionRejected?.(message)
@@ -782,6 +797,11 @@ export function DeliverableView({
     } catch {
       setRecoveryStatus('清理本地演示成果缓存失败')
     }
+  }
+
+  const handleClearCacheAfterClose = (): void => {
+    const trigger = clearCacheTriggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
   }
 
   const handleSave = async (): Promise<void> => {
@@ -1012,9 +1032,31 @@ export function DeliverableView({
     })
   }
 
+  const handleRestoreRequest = (
+    version: DeliverableVersion,
+    trigger: HTMLElement,
+  ): void => {
+    if (!editable || detailState === null) return
+    if (limitReached || restoreState.isLoading || restoringVersionId !== null) return
+    setActionError(null)
+    setSavedStatus(null)
+    restoreTriggerRef.current = trigger as HTMLButtonElement | HTMLAnchorElement
+    if (hasUnsavedDiff || draftActiveRef.current) {
+      setRestoreConfirm(version)
+      return
+    }
+    void handleRestore(version)
+  }
+
+  const handleRestoreAfterClose = (): void => {
+    const trigger = restoreTriggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
+  }
+
   const handleRestore = async (version: DeliverableVersion): Promise<void> => {
     if (!editable || detailState === null) return
     if (limitReached || restoreState.isLoading || restoringVersionId !== null) return
+    setRestoreConfirm(null)
     setActionError(null)
     setSavedStatus(null)
     setRestoringVersionId(version.id)
@@ -1547,8 +1589,9 @@ export function DeliverableView({
               htmlType="button"
               autoInsertSpace={false}
               size="small"
+              ref={clearCacheTriggerRef}
               data-testid="deliverable-clear-demo-cache"
-              onClick={handleClearDemoCache}
+              onClick={() => setClearCacheOpen(true)}
             >
               {DELIVERABLE_CLEAR_CACHE_LABEL}
             </Button>
@@ -1752,7 +1795,12 @@ export function DeliverableView({
                             disabled={limitReached || restoring}
                             aria-describedby={limitReached ? limitReasonId : undefined}
                             loading={restoringVersionId === version.id}
-                            onClick={() => void handleRestore(version)}
+                            onClick={(event) =>
+                              handleRestoreRequest(
+                                version,
+                                event.currentTarget as HTMLElement,
+                              )
+                            }
                           >
                             恢复
                           </Button>
@@ -1859,6 +1907,26 @@ export function DeliverableView({
             onKeepMineAsNew={() => void handleConflictKeepMine()}
             onDiscardAndLoadLatest={() => void handleConflictDiscard()}
             onCancel={handleConflictCancel}
+          />
+          <ClearDemoCacheConfirmModal
+            open={clearCacheOpen}
+            onCancel={() => setClearCacheOpen(false)}
+            onConfirm={() => {
+              setClearCacheOpen(false)
+              handleClearDemoCache()
+            }}
+            onAfterClose={handleClearCacheAfterClose}
+          />
+          <RestoreVersionConfirmModal
+            open={restoreConfirm !== null}
+            versionNumber={restoreConfirm?.versionNumber ?? 0}
+            onCancel={() => setRestoreConfirm(null)}
+            onConfirm={() => {
+              const target = restoreConfirm
+              setRestoreConfirm(null)
+              if (target !== null) void handleRestore(target)
+            }}
+            onAfterClose={handleRestoreAfterClose}
           />
         </>
       ) : null}

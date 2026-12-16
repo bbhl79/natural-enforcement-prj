@@ -10,6 +10,7 @@
 // - 停止保留已输出部分并标注「已停止生成」，确定性失败显示「回复生成失败」+「重试」；
 //   重试仅对最新一条 stopped/failed 助手回复原位重新生成；
 // - 只读场景保留历史浏览、未读定位与加载更早，隐藏输入/发送/停止/重试/建议提问并显示只读提示条；
+// - 发送/停止/重试失败与失权提示在输入区附近以可见 role="alert" 显示，下一次操作/成功/切换 Bot 时清除；
 // - 流式不逐字 aria-live、不抢焦点；仅完成/停止/失败与操作结果播报一次；
 // - prefers-reduced-motion 下保留静态「生成中」标记并关闭动效。
 import {
@@ -237,6 +238,7 @@ export function WorkspaceConversationPanel({
   const draftRef = useRef(draft)
   draftRef.current = draft
   const [announcement, setAnnouncement] = useState<Announcement | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [linkageNotice, setLinkageNotice] = useState<string | null>(null)
   const composingRef = useRef(false)
   const onDraftPresenceChangeRef = useRef(onDraftPresenceChange)
@@ -716,6 +718,20 @@ export function WorkspaceConversationPanel({
     setAnnouncement({ tone, text })
   }
 
+  const reportActionError = (error: unknown): void => {
+    const failure = failureOfError(error)
+    const permissionLost =
+      failure.status === 403 ||
+      (failure.status === 404 &&
+        failure.code === WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN)
+    if (permissionLost) {
+      setActionError(PERMISSION_PRIORITY_MESSAGE)
+      invalidateDeliverableAccessCaches(dispatch, workspaceId)
+      return
+    }
+    setActionError(failureText(failure))
+  }
+
   // 多标签同步（#215）：其他标签更新对话草稿/未读时按规则刷新或提示，不静默覆盖本地输入。
   useEffect(() => {
     if (!editable) return
@@ -760,8 +776,9 @@ export function WorkspaceConversationPanel({
   // 订阅无头运行时变更事件：同步 RTK Query cache（当前对话消息与工作区摘要），
   // 并且只在完成/停止/失败/操作结果时播报一次（切片不播报）。
   useLayoutEffect(() => {
-    // 切换 Bot/工作区后不保留上一对话的播报文案与 Bot 联动提示。
+    // 切换 Bot/工作区后不保留上一对话的播报文案、可见错误与 Bot 联动提示。
     setAnnouncement(null)
+    setActionError(null)
     setLinkageNotice(null)
     return subscribeConversationChanges((event) => {
       if (event.workspaceId !== workspaceId) return
@@ -803,14 +820,17 @@ export function WorkspaceConversationPanel({
       if (event.botId !== bot.id) return
       switch (event.kind) {
         case 'sent':
+          setActionError(null)
           setLinkageNotice(null)
           announce('status', '消息已发送')
           break
         case 'retried':
+          setActionError(null)
           setLinkageNotice(null)
           announce('status', '已开始重新生成')
           break
         case 'completed':
+          setActionError(null)
           setLinkageNotice(event.deliverableLinkage?.message ?? null)
           announce(
             'status',
@@ -820,6 +840,7 @@ export function WorkspaceConversationPanel({
           )
           break
         case 'stopped':
+          setActionError(null)
           setLinkageNotice(null)
           announce('status', '已停止生成')
           break
@@ -838,6 +859,7 @@ export function WorkspaceConversationPanel({
     const raw = contentOverride ?? draft
     const content = raw.trim()
     if (content.length === 0) return
+    setActionError(null)
     try {
       const result = await sendMessage({
         workspaceId,
@@ -858,38 +880,33 @@ export function WorkspaceConversationPanel({
       setDraft('')
       scrollToBottom()
       clearUnreadIfPresent()
+      setActionError(null)
     } catch (error) {
-      const failure = failureOfError(error)
-      const permissionLost =
-        failure.status === 403 ||
-        (failure.status === 404 &&
-          failure.code === WORKBENCH_ERROR_CODES.NOT_FOUND_OR_FORBIDDEN)
-      if (permissionLost) {
-        announce('alert', PERMISSION_PRIORITY_MESSAGE)
-        invalidateDeliverableAccessCaches(dispatch, workspaceId)
-        return
-      }
-      announce('alert', failureText(failure))
+      reportActionError(error)
     }
   }
 
   const handleStop = async (): Promise<void> => {
     if (!streamingAssistant || !editable || stopState.isLoading) return
+    setActionError(null)
     try {
       const result = await stopMessage(streamingAssistant.id).unwrap()
       patchMessagesCache(dispatch, messageQueryArgs, { message: result })
+      setActionError(null)
     } catch (error) {
-      announce('alert', failureText(failureOfError(error)))
+      reportActionError(error)
     }
   }
 
   const handleRetry = async (messageId: string): Promise<void> => {
     if (!editable || retryableMessageId !== messageId || retryState.isLoading) return
+    setActionError(null)
     try {
       const result = await retryMessage(messageId).unwrap()
       patchMessagesCache(dispatch, messageQueryArgs, { message: result })
+      setActionError(null)
     } catch (error) {
-      announce('alert', failureText(failureOfError(error)))
+      reportActionError(error)
     }
   }
 
@@ -1121,6 +1138,16 @@ export function WorkspaceConversationPanel({
         <div className="ne-workbench__readonly" role="note" data-testid="workbench-readonly-notice">
           {readonlyText}
         </div>
+      ) : null}
+
+      {actionError !== null ? (
+        <p
+          className="ne-workbench__conversation-action-error"
+          role="alert"
+          data-testid="workbench-conversation-action-error"
+        >
+          {actionError}
+        </p>
       ) : null}
 
       {editable ? (

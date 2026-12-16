@@ -2432,16 +2432,33 @@ select.ne-input {
 .ne-workbench__rail--collapsed .ne-workbench__rail-heading,
 .ne-workbench__rail--collapsed .ne-workbench__rail-bot-name,
 .ne-workbench__rail--collapsed .ne-workbench__rail-workspace-no,
-.ne-workbench__rail--collapsed .ne-workbench__rail-workspace-title,
-.ne-workbench__rail--collapsed .ne-workbench__rail-bot-status,
-.ne-workbench__rail--collapsed .ne-workbench__rail-unread {
+.ne-workbench__rail--collapsed .ne-workbench__rail-workspace-title {
   display: none;
 }
 
+/* 折叠态保留紧凑主标识/未读角标（不隐藏状态），纵向堆叠在字形下方。 */
 .ne-workbench__rail--collapsed .ne-workbench__rail-button {
+  flex-direction: column;
   justify-content: center;
-  gap: 0;
-  padding: 6px;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px;
+}
+
+.ne-workbench__rail--collapsed .ne-workbench__rail-bot-status,
+.ne-workbench__rail--collapsed .ne-workbench__rail-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  max-width: 100%;
+  margin-left: 0;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ne-workbench__rail-section {
@@ -2803,6 +2820,19 @@ select.ne-input {
   font-size: 13px;
   line-height: 1.6;
   color: var(--ne-color-danger);
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__conversation-action-error {
+  flex: none;
+  margin: 0 20px 12px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-danger);
+  background: var(--ne-color-danger-soft);
+  border: 1px solid var(--ne-color-danger-line);
+  border-radius: var(--ne-radius-md);
   overflow-wrap: anywhere;
 }
 
@@ -3316,6 +3346,18 @@ select.ne-input {
 .ne-deliverable-switcher__trigger:hover {
   border-color: var(--ne-color-brand);
   background: var(--ne-color-brand-tint);
+}
+
+.ne-deliverable-switcher__caret {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ne-color-text-secondary);
+}
+
+.ne-deliverable-switcher__trigger[aria-expanded='true'] .ne-deliverable-switcher__caret {
+  transform: rotate(180deg);
 }
 
 .ne-deliverable-switcher__title {
@@ -4086,6 +4128,18 @@ h6.ne-md-heading {
   font-size: 13px;
   line-height: 1.6;
   color: var(--ne-color-text);
+  overflow-wrap: anywhere;
+}
+
+.ne-workbench__dialog-list {
+  margin: 0 0 8px;
+  padding: 8px 10px 8px 24px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ne-color-text);
+  background: var(--ne-color-surface-alt);
+  border: 1px solid var(--ne-color-border);
+  border-radius: var(--ne-radius-md);
   overflow-wrap: anywhere;
 }
 
