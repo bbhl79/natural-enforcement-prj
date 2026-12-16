@@ -259,6 +259,7 @@ export function WorkspaceDeliverablesPanel({
       <div className="ne-workbench__deliverables-head">
         <h2
           ref={headingRef}
+          id={`${panelId}-title`}
           tabIndex={-1}
           className="ne-workbench__deliverables-title"
           data-testid="workbench-deliverables-title"

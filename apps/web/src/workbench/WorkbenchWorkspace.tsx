@@ -54,12 +54,15 @@ import {
 } from './user-prefs.js'
 import { WorkspaceConversationPanel } from './workspace/WorkspaceConversationPanel.js'
 import { WorkspaceDeliverablesPanel } from './workspace/WorkspaceDeliverablesPanel.js'
+import { WorkspaceDrawer } from './workspace/WorkspaceDrawer.js'
 import { UnsavedDraftsLeaveModal } from './workspace/UnsavedDraftsLeaveModal.js'
 import { useUnsavedDeliverableDraftsGuard } from './workspace/use-unsaved-deliverable-drafts-guard.js'
 import {
   WorkspaceLeftRail,
   type WorkspaceRailEntry,
 } from './workspace/WorkspaceLeftRail.js'
+import { useWorkbenchBreakpoint } from './responsive.js'
+import { useTextReveal } from './workspace/text-reveal.js'
 import {
   AssignClueModal,
   CloseClueModal,
@@ -75,6 +78,9 @@ import { SupervisionHistoryList } from './SupervisionHistory.js'
 export interface WorkbenchWorkspaceProps {
   readonly workspaceId: string
   readonly botId: string | null
+  /** 左栏折叠瞬态状态（由路由层持有，SPA 内跨路由保持；刷新重置） */
+  readonly railCollapsed?: boolean
+  readonly onToggleRailCollapsed?: () => void
 }
 
 function statusTone(status: string): StatusTone {
@@ -98,8 +104,14 @@ function readonlyHintOf(status: string, accessMode: 'editable' | 'readonly'): st
 
 const WORKSPACE_STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
-export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspaceProps) {
+export function WorkbenchWorkspace({
+  workspaceId,
+  botId,
+  railCollapsed: controlledRailCollapsed,
+  onToggleRailCollapsed,
+}: WorkbenchWorkspaceProps) {
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const titleReveal = useTextReveal()
   const lastFocusKeyRef = useRef<string | null>(null)
   const deliverablesPanelId = useId()
   const toggleRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
@@ -107,6 +119,28 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   const convertTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const deliverablesHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const hydratedPanelKeyRef = useRef<string | null>(null)
+  const { isNarrow, isMobile } = useWorkbenchBreakpoint()
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false)
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
+  // 左栏折叠为瞬态界面状态（默认展开、刷新恢复展开、不写存储键）；跨工作区/Bot 与断点保留。
+  const [internalRailCollapsed, setInternalRailCollapsed] = useState(false)
+  const railCollapsed = controlledRailCollapsed ?? internalRailCollapsed
+  const toggleRailCollapsed =
+    onToggleRailCollapsed ??
+    (() => setInternalRailCollapsed((current) => !current))
+  const [drawerSelectedDeliverableId, setDrawerSelectedDeliverableId] = useState<string | null>(
+    null,
+  )
+  const leftDrawerId = useId()
+  const leftDrawerTitleId = useId()
+  const leftDrawerTriggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
+  const leftDrawerRef = useRef<HTMLDivElement | null>(null)
+  const rightDrawerRef = useRef<HTMLDivElement | null>(null)
+  const leftDrawerHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const pendingDrawerFocusRef = useRef<'left-trigger' | 'right-trigger' | 'heading' | null>(null)
+  const lastBreakpointKeyRef = useRef(`${isNarrow}:${isMobile}`)
+  const leftDrawerFocusedRef = useRef(false)
+  const rightDrawerFocusedRef = useRef(false)
   const actorQuery = useGetWorkbenchActorQuery()
   const workspaceQuery = useGetWorkbenchWorkspaceQuery(workspaceId, {
     refetchOnMountOrArgChange: true,
@@ -332,6 +366,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     if (actor === null || detail === null || effectiveNoAccess) {
       hydratedPanelKeyRef.current = null
       setPanelState({ isOpen: false, selectedDeliverableId: null })
+      setDrawerSelectedDeliverableId(null)
+      setLeftDrawerOpen(false)
+      setRightDrawerOpen(false)
+      pendingDrawerFocusRef.current = null
       setPendingHeadingFocus(false)
       setSummaryOverrides({})
       setDeletedDeliverableIds([])
@@ -343,6 +381,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     hydratedPanelKeyRef.current = key
     const stored = readDeliverablePanelState(actor.id, workspaceId)
     setPanelState(stored ?? { isOpen: false, selectedDeliverableId: null })
+    setDrawerSelectedDeliverableId(stored?.selectedDeliverableId ?? null)
+    setLeftDrawerOpen(false)
+    setRightDrawerOpen(false)
+    pendingDrawerFocusRef.current = null
     setPendingHeadingFocus(false)
     setSummaryOverrides({})
     setDeletedDeliverableIds([])
@@ -369,6 +411,104 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     })
   }, [actorIdValue, workspaceId])
 
+  // 跨断点自动关闭已开抽屉：仅当焦点位于被关闭的抽屉内时，归还对应顶部触发入口。
+  useEffect(() => {
+    const key = `${isNarrow}:${isMobile}`
+    if (lastBreakpointKeyRef.current === key) return
+    lastBreakpointKeyRef.current = key
+    if (leftDrawerOpen) {
+      const focusInside = leftDrawerFocusedRef.current
+      setLeftDrawerOpen(false)
+      if (focusInside) {
+        pendingDrawerFocusRef.current = isNarrow ? 'left-trigger' : 'heading'
+      }
+    }
+    if (rightDrawerOpen) {
+      const focusInside = rightDrawerFocusedRef.current
+      setRightDrawerOpen(false)
+      if (focusInside) pendingDrawerFocusRef.current = 'right-trigger'
+    }
+    if (isNarrow) {
+      // 进入窄屏后右栏内嵌不可见，抽屉默认关闭（桌面记忆保持不动）。
+      setLeftDrawerOpen(false)
+      setRightDrawerOpen(false)
+    }
+  }, [isNarrow, isMobile, leftDrawerOpen, rightDrawerOpen])
+
+  // 记录焦点是否位于抽屉内：DOM 卸载前捕获，供跨断点关闭时判断是否归还触发入口。
+  useEffect(() => {
+    if (!leftDrawerOpen) {
+      leftDrawerFocusedRef.current = false
+      return undefined
+    }
+    const isInside = (): boolean =>
+      leftDrawerRef.current?.contains(document.activeElement) ?? false
+    leftDrawerFocusedRef.current = isInside()
+    const handleFocusIn = (): void => {
+      leftDrawerFocusedRef.current = isInside()
+    }
+    document.addEventListener('focusin', handleFocusIn)
+    return () => document.removeEventListener('focusin', handleFocusIn)
+  }, [leftDrawerOpen])
+
+  useEffect(() => {
+    if (!rightDrawerOpen) {
+      rightDrawerFocusedRef.current = false
+      return undefined
+    }
+    const isInside = (): boolean =>
+      rightDrawerRef.current?.contains(document.activeElement) ?? false
+    rightDrawerFocusedRef.current = isInside()
+    const handleFocusIn = (): void => {
+      rightDrawerFocusedRef.current = isInside()
+    }
+    document.addEventListener('focusin', handleFocusIn)
+    return () => document.removeEventListener('focusin', handleFocusIn)
+  }, [rightDrawerOpen])
+
+  const anyDrawerOpen = leftDrawerOpen || rightDrawerOpen
+
+  // 抽屉关闭后等 inert 移除再归还焦点，避免浏览器忽略 inert 子树外/内的 focus()。
+  useEffect(() => {
+    if (anyDrawerOpen) return
+    const target = pendingDrawerFocusRef.current
+    if (target === null) return
+    pendingDrawerFocusRef.current = null
+    if (target === 'left-trigger') {
+      const trigger = leftDrawerTriggerRef.current
+      if (trigger !== null && trigger.isConnected) {
+        trigger.focus()
+        return
+      }
+    } else if (target === 'right-trigger') {
+      const toggle = toggleRef.current
+      if (toggle !== null && toggle.isConnected) {
+        toggle.focus()
+        return
+      }
+    }
+    headingRef.current?.focus()
+  }, [anyDrawerOpen])
+
+  // 抽屉打开时背景 inert：工作区主体在 JSX 上设置，外壳顶栏与跳过链接在此同步。
+  useEffect(() => {
+    if (!anyDrawerOpen) return
+    const targets = [
+      document.querySelector<HTMLElement>('.ne-shell__header'),
+      document.querySelector<HTMLElement>('.ne-skip-link'),
+    ].filter((item): item is HTMLElement => item !== null)
+    for (const target of targets) {
+      target.setAttribute('inert', '')
+      target.setAttribute('aria-hidden', 'true')
+    }
+    return () => {
+      for (const target of targets) {
+        target.removeAttribute('inert')
+        target.removeAttribute('aria-hidden')
+      }
+    }
+  }, [anyDrawerOpen])
+
   const effectiveDeliverables = useMemo<DeliverableSummary[]>(() => {
     const source = detail?.deliverables ?? []
     const deleted = new Set(deletedDeliverableIds)
@@ -388,6 +528,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     return merged
   }, [detail?.deliverables, summaryOverrides, deletedDeliverableIds])
 
+  // 桌面内嵌右栏按「用户 + 工作区」记忆；窄屏抽屉选中成果为临时状态，不写回桌面记忆。
   const resolvedSelectedId = useMemo(() => {
     if (
       panelState.selectedDeliverableId !== null &&
@@ -397,6 +538,22 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     }
     return effectiveDeliverables[0]?.id ?? null
   }, [panelState.selectedDeliverableId, effectiveDeliverables])
+
+  const drawerResolvedSelectedId = useMemo(() => {
+    if (
+      drawerSelectedDeliverableId !== null &&
+      effectiveDeliverables.some((item) => item.id === drawerSelectedDeliverableId)
+    ) {
+      return drawerSelectedDeliverableId
+    }
+    return effectiveDeliverables[0]?.id ?? null
+  }, [drawerSelectedDeliverableId, effectiveDeliverables])
+
+  const panelVisible =
+    detail !== null &&
+    actor !== null &&
+    (isNarrow ? rightDrawerOpen : panelState.isOpen)
+  const panelSelectedId = isNarrow ? drawerResolvedSelectedId : resolvedSelectedId
 
   // Bot 联动成果（#209）：订阅无头运行时完成事件，保存最新联动提示并合并成果摘要；
   // 卡片点击与右栏开合仍走统一的 handleOpenDeliverableReady（#216 窄屏抽屉复用同一入口）。
@@ -418,17 +575,19 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     })
   }, [actor, detail, effectiveNoAccess, workspaceId])
 
-  // 由「成果已就绪」或新建成果打开右栏后，焦点移到右栏标题；点开关打开时焦点留在开关。
+  // 由「成果已就绪」或新建成果打开右栏后，焦点移到右栏标题；桌面点开关打开时焦点留在开关。
   useEffect(() => {
-    if (!panelState.isOpen || !pendingHeadingFocus) return
+    if (!panelVisible || !pendingHeadingFocus) return
     const heading = deliverablesHeadingRef.current
     if (heading === null) return
     heading.focus()
     setPendingHeadingFocus(false)
-  }, [panelState.isOpen, pendingHeadingFocus, resolvedSelectedId, effectiveDeliverables])
+  }, [panelVisible, pendingHeadingFocus, panelSelectedId, effectiveDeliverables])
 
-  // 选中的成果已删除或不存在时，回退到列表第一份（或空态）并同步修正记忆。
+  // 桌面内嵌右栏选中的成果已删除或不存在时，回退到列表第一份（或空态）并同步修正记忆。
+  // 窄屏抽屉为临时态，回退只影响当前展示，不改写桌面记忆。
   useEffect(() => {
+    if (isNarrow) return
     if (actor === null || detail === null || effectiveNoAccess || !panelState.isOpen) return
     if (panelState.selectedDeliverableId === resolvedSelectedId) return
     const next: DeliverablePanelState = {
@@ -438,6 +597,7 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     setPanelState(next)
     writeDeliverablePanelState(actor.id, workspaceId, next)
   }, [
+    isNarrow,
     actor,
     detail,
     effectiveNoAccess,
@@ -544,18 +704,58 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     )
   }
 
+  const openLeftDrawer = (): void => {
+    pendingDrawerFocusRef.current = null
+    setRightDrawerOpen(false)
+    setLeftDrawerOpen(true)
+  }
+
+  const closeLeftDrawer = (): void => {
+    pendingDrawerFocusRef.current = 'left-trigger'
+    setLeftDrawerOpen(false)
+  }
+
   const handleSelectBot = (nextBotId: BotId) => {
     if (!actor) return
-    if (nextBotId === effectiveBotId) return
+    if (nextBotId === effectiveBotId) {
+      if (isNarrow && leftDrawerOpen) {
+        pendingDrawerFocusRef.current = 'heading'
+        setLeftDrawerOpen(false)
+      }
+      return
+    }
     writeLastSelectedBot(actor.id, workspaceId, nextBotId)
+    if (isNarrow) {
+      // 窄屏抽屉选择后关闭并导航，焦点移入中栏页头标题；桌面左栏保持按钮焦点。
+      if (leftDrawerOpen) {
+        pendingDrawerFocusRef.current = 'heading'
+        setLeftDrawerOpen(false)
+      }
+      navigatePush(workbenchWorkspaceBotPath(workspaceId, nextBotId))
+      return
+    }
     navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(workspaceId, nextBotId))
   }
 
   const handleSelectWorkspace = (targetWorkspaceId: string, trigger?: HTMLElement | null) => {
-    if (!actor || targetWorkspaceId === workspaceId) return
+    if (!actor || targetWorkspaceId === workspaceId) {
+      if (isNarrow && leftDrawerOpen) {
+        pendingDrawerFocusRef.current = 'heading'
+        setLeftDrawerOpen(false)
+      }
+      return
+    }
     draftsGuard.requestLeave(
       () => {
         const targetBot = resolveDefaultWorkbenchBotId(actor.id, targetWorkspaceId)
+        if (isNarrow) {
+          if (leftDrawerOpen) {
+            pendingDrawerFocusRef.current = 'heading'
+            setLeftDrawerOpen(false)
+          }
+          navigatePush(workbenchWorkspaceBotPath(targetWorkspaceId, targetBot))
+          return
+        }
         navigateWorkspaceLeftRail(workbenchWorkspaceBotPath(targetWorkspaceId, targetBot))
       },
       { returnFocusTo: trigger ?? null },
@@ -581,16 +781,26 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     writeDeliverablePanelState(actor.id, workspaceId, next)
   }
 
-  // 统一打开右栏函数：卡片点击、新建成果与 #216 窄屏右抽屉入口共用同一选中/记忆/焦点语义。
+  // 统一打开右栏函数：卡片点击、新建成果与 #216 窄屏右抽屉入口共用同一选中/焦点语义；
+  // 仅桌面内嵌态写入「用户 + 工作区」记忆，窄屏抽屉开合/选中为临时状态。
   const openDeliverablePanel = (
     deliverableId: string | null,
     options: { focusHeading?: boolean } = {},
   ): void => {
     if (detail === null || actor === null) return
+    const fallbackSelected = isNarrow ? drawerResolvedSelectedId : resolvedSelectedId
     const target =
       deliverableId !== null && deliverableId.length > 0
         ? deliverableId
-        : (resolvedSelectedId ?? panelState.selectedDeliverableId)
+        : (fallbackSelected ?? panelState.selectedDeliverableId)
+    if (isNarrow) {
+      pendingDrawerFocusRef.current = null
+      setLeftDrawerOpen(false)
+      setDrawerSelectedDeliverableId(target)
+      setRightDrawerOpen(true)
+      setPendingHeadingFocus(options.focusHeading === true)
+      return
+    }
     const next: DeliverablePanelState = { isOpen: true, selectedDeliverableId: target }
     setPanelState(next)
     persistPanelState(next)
@@ -598,19 +808,32 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   }
 
   const closeDeliverablesPanel = (): void => {
+    setPendingHeadingFocus(false)
+    if (isNarrow) {
+      pendingDrawerFocusRef.current = 'right-trigger'
+      setRightDrawerOpen(false)
+      return
+    }
     const next: DeliverablePanelState = {
       isOpen: false,
       selectedDeliverableId: resolvedSelectedId ?? panelState.selectedDeliverableId,
     }
     setPanelState(next)
     persistPanelState(next)
-    setPendingHeadingFocus(false)
     const toggle = toggleRef.current
     if (toggle !== null && toggle.isConnected) toggle.focus()
   }
 
   const handleToggleDeliverables = (): void => {
     if (detail === null || actor === null) return
+    if (isNarrow) {
+      if (rightDrawerOpen) {
+        closeDeliverablesPanel()
+        return
+      }
+      openDeliverablePanel(null, { focusHeading: true })
+      return
+    }
     if (panelState.isOpen) {
       closeDeliverablesPanel()
       return
@@ -619,6 +842,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
   }
 
   const handleSelectDeliverable = (deliverableId: string): void => {
+    if (isNarrow) {
+      setDrawerSelectedDeliverableId(deliverableId)
+      return
+    }
     openDeliverablePanel(deliverableId, { focusHeading: false })
   }
 
@@ -851,39 +1078,97 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
     </div>
   ) : null
 
+  const leftRailProps = {
+    bots: WORKBENCH_BOT_CATALOG,
+    activeBotId: effectiveBotId,
+    hasSelectedWorkspace: detail !== null,
+    currentWorkspaceId: detail ? workspaceId : null,
+    workspaces: railWorkspaces,
+    unreadTotal: unreadTotalsByWorkspace[workspaceId] ?? 0,
+    botStatuses,
+    unreadByBot,
+    draftBots: editableWorkspace ? draftBots : {},
+    unreadTotalsByWorkspace,
+    onSelectBot: handleSelectBot,
+    onSelectWorkspace: handleSelectWorkspace,
+  }
+
+  const sourceClueLink =
+    detail && detail.record.recordType === 'case' ? (
+      <a
+        className="ne-workbench__source-link"
+        href={workbenchCluePath(detail.sourceClue.id)}
+        onClick={(event) => handleSourceClueClick(event, detail.sourceClue.id)}
+      >
+        来源线索 {detail.sourceClue.clueNo}
+      </a>
+    ) : null
+
+  const deliverablesPanelElement = (key: string) =>
+    detail !== null && actor !== null ? (
+      <WorkspaceDeliverablesPanel
+        key={key}
+        panelId={deliverablesPanelId}
+        workspaceId={workspaceId}
+        userId={actor.id}
+        deliverables={effectiveDeliverables}
+        selectedDeliverableId={panelSelectedId}
+        editable={accessMode === 'editable'}
+        botLinkage={botLinkage}
+        headingRef={deliverablesHeadingRef}
+        onSelectDeliverable={handleSelectDeliverable}
+        onDeliverableCreated={handleDeliverableCreated}
+        onSummaryUpdated={handleSummaryUpdated}
+        onDeliverableDeleted={handleDeliverableDeleted}
+        onPermissionRejected={handlePermissionRejected}
+        onClose={closeDeliverablesPanel}
+      />
+    ) : null
+
   return (
     <div
       className="ne-workbench__workspace-root"
       data-testid="workbench-workspace"
       data-access-mode={detail ? accessMode : undefined}
     >
-      <div className="ne-workbench__workspace">
-        <WorkspaceLeftRail
-          bots={WORKBENCH_BOT_CATALOG}
-          activeBotId={effectiveBotId}
-          hasSelectedWorkspace={detail !== null}
-          currentWorkspaceId={detail ? workspaceId : null}
-          workspaces={railWorkspaces}
-          unreadTotal={unreadTotalsByWorkspace[workspaceId] ?? 0}
-          botStatuses={botStatuses}
-          unreadByBot={unreadByBot}
-          draftBots={editableWorkspace ? draftBots : {}}
-          unreadTotalsByWorkspace={unreadTotalsByWorkspace}
-          onSelectBot={handleSelectBot}
-          onSelectWorkspace={handleSelectWorkspace}
-        />
+      <div
+        className="ne-workbench__workspace"
+        inert={anyDrawerOpen}
+        aria-hidden={anyDrawerOpen ? true : undefined}
+      >
+        {!isNarrow ? (
+          <WorkspaceLeftRail
+            {...leftRailProps}
+            collapsed={railCollapsed}
+            onToggleCollapsed={toggleRailCollapsed}
+          />
+        ) : null}
         <section className="ne-workbench__center" aria-label="对话">
           <header className="ne-workbench__ws-header">
             <div className="ne-workbench__ws-heading">
-              <h1
-                ref={headingRef}
-                tabIndex={-1}
-                className="ne-page-head__title ne-workbench__ws-title"
-                data-testid="workbench-title"
-                title={recordTitle ?? undefined}
-              >
-                {recordTitle ?? '办案工作页'}
-              </h1>
+              <div className="ne-workbench__ws-title-wrap">
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="ne-page-head__title ne-workbench__ws-title"
+                  data-testid="workbench-title"
+                  title={recordTitle ?? undefined}
+                  onClick={titleReveal.show}
+                  onFocus={titleReveal.onFocus}
+                  onBlur={titleReveal.onBlur}
+                >
+                  {recordTitle ?? '办案工作页'}
+                </h1>
+                {titleReveal.revealed ? (
+                  <span
+                    className="ne-truncated__full"
+                    role="tooltip"
+                    data-testid="workbench-title-full"
+                  >
+                    {recordTitle ?? '办案工作页'}
+                  </span>
+                ) : null}
+              </div>
               {detail ? (
                 <div className="ne-workbench__ws-meta">
                   <span className="ne-workbench__ws-no">{detail.record.recordNo}</span>
@@ -892,17 +1177,10 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
                   </StatusTag>
                 </div>
               ) : null}
-              {detail && detail.record.recordType === 'case' ? (
-                <a
-                  className="ne-workbench__source-link"
-                  href={workbenchCluePath(detail.sourceClue.id)}
-                  onClick={(event) => handleSourceClueClick(event, detail.sourceClue.id)}
-                >
-                  来源线索 {detail.sourceClue.clueNo}
-                </a>
-              ) : null}
+              {!isNarrow ? sourceClueLink : null}
             </div>
             <div className="ne-workbench__ws-actions">
+              {isNarrow ? sourceClueLink : null}
               {showWorkspaceConvert ? (
                 <Button
                   ref={convertTriggerRef}
@@ -923,17 +1201,30 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
               >
                 返回工作台
               </Button>
+              {isNarrow ? (
+                <Button
+                  ref={leftDrawerTriggerRef}
+                  data-testid="workbench-left-drawer-trigger"
+                  htmlType="button"
+                  autoInsertSpace={false}
+                  aria-expanded={leftDrawerOpen}
+                  aria-controls={leftDrawerId}
+                  onClick={openLeftDrawer}
+                >
+                  工作区 / Bot
+                </Button>
+              ) : null}
               <Button
                 ref={toggleRef}
                 data-testid="workbench-deliverables-toggle"
                 htmlType="button"
                 autoInsertSpace={false}
-                aria-expanded={panelState.isOpen}
+                aria-expanded={panelVisible}
                 aria-controls={deliverablesPanelId}
                 disabled={detail === null}
                 onClick={handleToggleDeliverables}
               >
-                成果
+                {isNarrow ? `成果（${effectiveDeliverables.length}）` : '成果'}
               </Button>
               {moreMenuItems.length > 0 ? (
                 <ConfigProvider theme={{ token: { motion: false } }}>
@@ -984,26 +1275,37 @@ export function WorkbenchWorkspace({ workspaceId, botId }: WorkbenchWorkspacePro
             </div>
           )}
         </section>
-        {panelState.isOpen && detail && actor !== null ? (
-          <WorkspaceDeliverablesPanel
-            key={`${workspaceId}:${actor.id}`}
-            panelId={deliverablesPanelId}
-            workspaceId={workspaceId}
-            userId={actor.id}
-            deliverables={effectiveDeliverables}
-            selectedDeliverableId={resolvedSelectedId}
-            editable={accessMode === 'editable'}
-            botLinkage={botLinkage}
-            headingRef={deliverablesHeadingRef}
-            onSelectDeliverable={handleSelectDeliverable}
-            onDeliverableCreated={handleDeliverableCreated}
-            onSummaryUpdated={handleSummaryUpdated}
-            onDeliverableDeleted={handleDeliverableDeleted}
-            onPermissionRejected={handlePermissionRejected}
-            onClose={closeDeliverablesPanel}
-          />
-        ) : null}
+        {!isNarrow && panelVisible && actor !== null
+          ? deliverablesPanelElement(`${workspaceId}:${actor.id}`)
+          : null}
       </div>
+      {isNarrow && leftDrawerOpen ? (
+        <WorkspaceDrawer
+          side="left"
+          testId="workbench-left-drawer"
+          drawerId={leftDrawerId}
+          title="工作区与 Bot"
+          titleId={leftDrawerTitleId}
+          titleRef={leftDrawerHeadingRef}
+          initialFocusRef={leftDrawerHeadingRef}
+          drawerRef={leftDrawerRef}
+          onClose={closeLeftDrawer}
+        >
+          <WorkspaceLeftRail {...leftRailProps} collapsed={false} />
+        </WorkspaceDrawer>
+      ) : null}
+      {isNarrow && panelVisible && actor !== null ? (
+        <WorkspaceDrawer
+          side="right"
+          testId="workbench-right-drawer"
+          labelledBy={`${deliverablesPanelId}-title`}
+          initialFocusRef={deliverablesHeadingRef}
+          drawerRef={rightDrawerRef}
+          onClose={closeDeliverablesPanel}
+        >
+          {deliverablesPanelElement(`${workspaceId}:${actor.id}:drawer`)}
+        </WorkspaceDrawer>
+      ) : null}
       <ConvertToCaseModal
         open={convertOpen && workspaceConvertTarget !== null}
         clue={workspaceConvertTarget}

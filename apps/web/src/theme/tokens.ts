@@ -42,6 +42,7 @@ export const tint = {
   dangerTint: withAlpha(color.danger, 0.1),
   dangerLine: withAlpha(color.danger, 0.2),
   dangerRing: withAlpha(color.danger, 0.12),
+  backdrop: withAlpha(color.text, 0.45),
 } as const
 
 export const font = {
