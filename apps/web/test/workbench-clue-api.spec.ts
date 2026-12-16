@@ -325,6 +325,38 @@ describe('POST /api/workbench/clues 模拟接收', () => {
     expect(readRecordsStore({ storage: local, now: NOW }).data.clues.length).toBe(before)
   })
 
+  it('写操作覆盖 records 时保留同键中其他损坏条目（不被静默丢弃）', async () => {
+    const { fetch: demoFetch, local } = makeFetch()
+    await request(demoFetch, '/api/workbench/actor')
+    const raw = JSON.parse(
+      local.getItem('ne:workbench-demo:v1:records') ?? 'null',
+    ) as {
+      data: { clues: Array<Record<string, unknown>>; cases: Array<Record<string, unknown>> }
+    }
+    const corruptedClue = { ...raw.data.clues[0], title: '' }
+    const corruptedCase = { ...raw.data.cases[0], status: 'bogus' }
+    raw.data.clues[0] = corruptedClue
+    raw.data.cases[0] = corruptedCase
+    local.setItem('ne:workbench-demo:v1:records', JSON.stringify(raw))
+
+    const created = await request(demoFetch, '/api/workbench/clues', {
+      method: 'POST',
+      body: { title: '损坏共存时新建线索', source: 'patrol', description: '描述' },
+    })
+    expect(created.res.status).toBe(201)
+
+    const persisted = JSON.parse(
+      local.getItem('ne:workbench-demo:v1:records') ?? 'null',
+    ) as { data: { clues: Array<Record<string, unknown>>; cases: Array<Record<string, unknown>> } }
+    expect(persisted.data.clues[0]).toEqual(corruptedClue)
+    expect(persisted.data.cases[0]).toEqual(corruptedCase)
+    const reread = readRecordsStore({ storage: local, now: NOW })
+    expect(reread.corrupted.map((marker) => marker.kind)).toEqual(['clue', 'case'])
+    expect(reread.data.clues.some((clue) => clue.id === ClueRecordSchema.parse(created.body).id)).toBe(
+      true,
+    )
+  })
+
   it('办案人员调用模拟接收返回 403 FORBIDDEN 且不写入', async () => {
     const { fetch: handlerFetch, local } = makeFetch(WORKBENCH_ACTOR_IDS.handler1)
     await request(handlerFetch, '/api/workbench/actor')

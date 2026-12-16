@@ -21,6 +21,7 @@ import {
   type WorkbenchStatusFilter,
   type WorkbenchView,
 } from '@ne/contracts'
+import { UUID_PATTERN } from './identifiers.js'
 
 export interface WorkbenchListQueryState {
   view: WorkbenchView
@@ -77,7 +78,6 @@ export function workbenchQuickFilterOptions(
   return role === 'supervisor' ? SUPERVISOR_QUICK_OPTIONS : HANDLER_QUICK_OPTIONS
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function parseEnum<T extends string>(raw: string | null | undefined, values: readonly T[]): T | null {
   if (raw === null || raw === undefined) return null

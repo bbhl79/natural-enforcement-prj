@@ -121,7 +121,9 @@ import { validated } from './lib/validate.js'
 import { accessToken } from './session/memory.js'
 import { refreshAccess } from './session/browser-refresh.js'
 
-// 工作台缓存按变更键精准失效（#215）：records 键、单个工作区键与单个成果键分别提供标签。
+// 工作台缓存标签（#215）：records 键、单个工作区键与单个成果键分别提供细粒度标签，
+// 供多标签 storage 变更按变更键精准失效；动作 mutation 以 WorkbenchRecords 类型标签
+// 失效相关工作台查询（不调用 resetApiState）。
 const workbenchRecordsTag = { type: 'WorkbenchRecords' as const, id: 'records' as const }
 const workbenchWorkspaceTag = (workspaceId: string) => ({
   type: 'WorkbenchRecords' as const,

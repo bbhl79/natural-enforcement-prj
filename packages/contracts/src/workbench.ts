@@ -977,10 +977,10 @@ export const WORKBENCH_CONVERSATION_SCRIPTS: ConversationScriptCatalog = {
   ],
   'document-drafting': [
     {
-      id: 'drafting-verification-report',
-      keywords: ['核查情况报告', '起草', '核查报告'],
+      id: 'drafting-verification-material',
+      keywords: ['核查情况', '起草', '核查材料'],
       chunks: [
-        '核查情况报告草稿可按以下结构起草：\n',
+        '核查材料草稿可按以下结构起草：\n',
         '一、线索来源与基本情况；\n',
         '二、核查经过与现场情况；\n',
         '三、核查结论与处理建议。\n',

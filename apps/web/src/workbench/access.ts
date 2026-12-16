@@ -259,9 +259,16 @@ export function deriveClueAccessMode(
 }
 
 /** 查看可见范围：主管全部可见；办案人员仅本人承办记录可见；未分派/他人记录不可见。 */
+export function canViewWorkspaceRecord(
+  actor: WorkbenchActorIdentity,
+  assigneeId: string | null,
+): boolean {
+  return actor.demoRole === 'supervisor' || (assigneeId !== null && assigneeId === actor.id)
+}
+
 export function canViewClue(
   actor: WorkbenchActorIdentity,
   clue: { readonly assigneeId: string | null },
 ): boolean {
-  return actor.demoRole === 'supervisor' || (clue.assigneeId !== null && clue.assigneeId === actor.id)
+  return canViewWorkspaceRecord(actor, clue.assigneeId)
 }

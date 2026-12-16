@@ -5,7 +5,7 @@
 // - 缺工作区键、键级解析失败与未知 schemaVersion 提示可重置，确认后保留隔离备份并恢复种子；
 // - 清除后下次进入对话定位到底部。
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
@@ -16,6 +16,7 @@ import { bootstrapWorkbenchDemoStorage } from '../src/workbench/bootstrap.js'
 import {
   clearWorkbenchPersonalDemoData,
   diagnoseWorkbenchDemoStorage,
+  resetWorkbenchDemoData,
 } from '../src/workbench/demo-governance.js'
 import {
   WORKBENCH_DEMO_DATA_LABELS,
@@ -36,13 +37,19 @@ import {
 } from '../src/workbench/storage.js'
 import { readRecordsStore } from '../src/workbench/records-store.js'
 import { readWorkspaceData } from '../src/workbench/workspace-store.js'
-import { writeConversationDraft } from '../src/workbench/conversation-drafts.js'
+import {
+  readConversationDraft,
+  writeConversationDraft,
+} from '../src/workbench/conversation-drafts.js'
 import { writeConversationUnreadEntry } from '../src/workbench/conversation-unread.js'
 import {
   readConversationScrollPosition,
   writeConversationScrollPosition,
 } from '../src/workbench/conversation-scroll.js'
-import { writeDeliverableDraft } from '../src/workbench/deliverable-drafts.js'
+import {
+  readDeliverableDraft,
+  writeDeliverableDraft,
+} from '../src/workbench/deliverable-drafts.js'
 import { readUserPrefs, writeUserPrefs } from '../src/workbench/user-prefs.js'
 import { writeWorkbenchListContext } from '../src/workbench/list-context.js'
 import {
@@ -588,4 +595,115 @@ describe('WorkbenchDemoDataControls / WorkbenchDemoStorageAlert 组件可独立�
     render(<WorkbenchDemoStorageAlert pathname="/workbench" />)
     expect(screen.getByTestId('workbench-demo-storage-alert')).toBeInTheDocument()
   })
+})
+
+describe('清除我的草稿与界面偏好：已挂载视图内存草稿复位', () => {
+  it('清除后对话输入与成果编辑区内存草稿复位为已保存内容，不把旧草稿写回存储', async () => {
+    const handler2 = WORKBENCH_ACTOR_IDS.handler2
+    const workspaceId = C_WORKSPACE
+    const deliverableId = WORKBENCH_DELIVERABLE_IDS.c.material
+    const botId = 'clue-verification' as const
+    bootstrapWorkbenchDemoStorage({ storage: window.localStorage, now: NOW })
+    renderDemo(`/workbench/workspaces/${workspaceId}/bots/${botId}`, handler2)
+
+    const input = (await screen.findByRole('textbox', { name: '输入消息' })) as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '未发送的旧对话草稿' } })
+    const toggle = await screen.findByTestId('workbench-deliverables-toggle')
+    fireEvent.click(toggle)
+    const panel = await screen.findByTestId('workbench-deliverables')
+    fireEvent.click(await within(panel).findByRole('button', { name: '编辑' }))
+    const textarea = (await within(panel).findByLabelText(
+      'Markdown 正文',
+    )) as HTMLTextAreaElement
+    const savedMarkdown = textarea.value
+    fireEvent.change(textarea, { target: { value: '# 旧的成果草稿' } })
+    await waitFor(() =>
+      expect(readDeliverableDraft(handler2, workspaceId, deliverableId)?.content).toEqual({
+        kind: 'markdown',
+        markdown: '# 旧的成果草稿',
+      }),
+    )
+    expect(readConversationDraft(handler2, workspaceId, botId)?.content).toBe(
+      '未发送的旧对话草稿',
+    )
+
+    act(() => {
+      clearWorkbenchPersonalDemoData(handler2, {
+        localStorage: window.localStorage,
+        sessionStorage: window.sessionStorage,
+      })
+    })
+
+    expect(input.value).toBe('')
+    expect(readConversationDraft(handler2, workspaceId, botId)).toBeNull()
+    expect(readDeliverableDraft(handler2, workspaceId, deliverableId)).toBeNull()
+    await waitFor(() => {
+      const current = within(panel).queryByLabelText(
+        'Markdown 正文',
+      ) as HTMLTextAreaElement | null
+      expect(current?.value ?? '').toBe(savedMarkdown)
+    })
+    expect(within(panel).getByLabelText('Markdown 正文')).not.toHaveValue('# 旧的成果草稿')
+
+    // 清除后再输入只写回新内容，不会复活旧草稿
+    fireEvent.change(input, { target: { value: '清除后的新草稿' } })
+    await waitFor(() =>
+      expect(readConversationDraft(handler2, workspaceId, botId)?.content).toBe(
+        '清除后的新草稿',
+      ),
+    )
+  }, SLOW_QEMU_TIMEOUT_MS)
+})
+
+describe('重置演示数据：已打开工作区接受重置后的种子数据', () => {
+  it('工作区 override 清空，DeliverableView 接受 revision 变小的种子数据并回到种子版本', async () => {
+    const handler1 = WORKBENCH_ACTOR_IDS.handler1
+    const workspaceId = D_WORKSPACE
+    bootstrapWorkbenchDemoStorage({ storage: window.localStorage, now: NOW })
+    renderDemo(`/workbench/workspaces/${workspaceId}/bots/${BOT_VERIFY}`, handler1)
+    await waitForConversationMessagesLoaded()
+
+    const toggle = await screen.findByTestId('workbench-deliverables-toggle')
+    fireEvent.click(toggle)
+    const panel = await screen.findByTestId('workbench-deliverables')
+    await waitFor(() =>
+      expect(within(panel).getByTestId('deliverable-version').textContent).toContain('v3'),
+    )
+    fireEvent.click(within(panel).getByRole('button', { name: '编辑' }))
+    const textarea = (await within(panel).findByLabelText(
+      'Markdown 正文',
+    )) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '# 重置前新增的版本正文' } })
+    fireEvent.click(within(panel).getByRole('button', { name: '保存版本' }))
+    await waitFor(() =>
+      expect(within(panel).getByTestId('deliverable-version').textContent).toContain('v4'),
+    )
+    await within(panel).findByTestId('deliverable-version-row-4')
+
+    act(() => {
+      resetWorkbenchDemoData({
+        localStorage: window.localStorage,
+        sessionStorage: window.sessionStorage,
+      })
+    })
+
+    await waitFor(() =>
+      expect(within(panel).getByTestId('deliverable-version').textContent).toContain('v3'),
+    )
+    await waitFor(() =>
+      expect(within(panel).queryByTestId('deliverable-version-row-4')).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(within(panel).getByTestId('deliverable-preview').textContent).toContain('核查材料'),
+    )
+    expect(within(panel).getByTestId('deliverable-preview').textContent).not.toContain(
+      '重置前新增的版本正文',
+    )
+    expect(readWorkspaceData(workspaceId, { storage: window.localStorage }).data).toEqual(
+      WORKBENCH_SEED_WORKSPACES[workspaceId],
+    )
+    expect(within(panel).getByTestId('deliverable-switcher-trigger').textContent).toContain(
+      '核查材料',
+    )
+  }, SLOW_QEMU_TIMEOUT_MS)
 })

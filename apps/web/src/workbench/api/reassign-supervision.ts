@@ -17,7 +17,13 @@ import {
   type SupervisionTargetType,
 } from '@ne/contracts'
 import { canViewClue, resolveCaseAccess, resolveClueAccess } from '../access.js'
-import { readRecordsStore, writeRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
+import {
+  findCaseRecord,
+  findClueRecord,
+  readRecordsStore,
+  writeRecordsStore,
+  type WorkbenchRecordsData,
+} from '../records-store.js'
 import {
   decodeSegment,
   forbiddenResponse,
@@ -32,7 +38,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CLUES_PREFIX = '/api/workbench/clues/'
 const CASES_PREFIX = '/api/workbench/cases/'
 
@@ -44,17 +49,10 @@ function writeRecords(ctx: WorkbenchApiContext, data: WorkbenchRecordsData): voi
   writeRecordsStore(data, { storage: ctx.storage, now: ctx.now })
 }
 
-function findClue(data: WorkbenchRecordsData, clueId: string): ClueRecord | undefined {
-  if (!UUID_PATTERN.test(clueId)) return undefined
-  return data.clues.find((clue) => clue.id === clueId)
-}
-
-function findCase(data: WorkbenchRecordsData, caseId: string): CaseRecord | undefined {
-  if (!UUID_PATTERN.test(caseId)) return undefined
-  return data.cases.find((item) => item.id === caseId)
-}
-
-function canViewCaseRecord(actor: WorkbenchApiContext['actor'], caseRecord: CaseRecord): boolean {
+function canViewCaseRecord(
+  actor: WorkbenchApiContext['actor'],
+  caseRecord: CaseRecord,
+): boolean {
   return resolveCaseAccess(actor, {
     status: caseRecord.status,
     assigneeId: caseRecord.assigneeId,
@@ -77,7 +75,7 @@ function supervisionAllowedStatus(targetType: SupervisionTargetType, status: str
 
 async function reassignClueResponse(ctx: WorkbenchApiContext, clueId: string): Promise<Response> {
   const initial = readRecords(ctx)
-  const initialClue = findClue(initial, clueId)
+  const initialClue = findClueRecord(initial, clueId)
   if (!initialClue || !canViewClue(ctx.actor, initialClue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
 
@@ -89,7 +87,7 @@ async function reassignClueResponse(ctx: WorkbenchApiContext, clueId: string): P
 
   // 写前重读：按最新状态/revision 复核，过期或状态不允许返回 409 不覆盖。
   const data = readRecords(ctx)
-  const clue = findClue(data, clueId)
+  const clue = findClueRecord(data, clueId)
   if (!clue || !canViewClue(ctx.actor, clue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
   if (!resolveClueAccess(ctx.actor, clue).actions.reassign.enabled) {
@@ -116,7 +114,7 @@ async function reassignClueResponse(ctx: WorkbenchApiContext, clueId: string): P
 
 async function reassignCaseResponse(ctx: WorkbenchApiContext, caseId: string): Promise<Response> {
   const initial = readRecords(ctx)
-  const initialCase = findCase(initial, caseId)
+  const initialCase = findCaseRecord(initial, caseId)
   if (!initialCase || !canViewCaseRecord(ctx.actor, initialCase)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
 
@@ -127,7 +125,7 @@ async function reassignCaseResponse(ctx: WorkbenchApiContext, caseId: string): P
   const body = parsed.data
 
   const data = readRecords(ctx)
-  const caseRecord = findCase(data, caseId)
+  const caseRecord = findCaseRecord(data, caseId)
   if (!caseRecord || !canViewCaseRecord(ctx.actor, caseRecord)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
   const decision = resolveCaseAccess(ctx.actor, {
@@ -182,10 +180,10 @@ function findSupervisionTarget(
   targetId: string,
 ): SupervisionTarget | null {
   if (targetType === 'clue') {
-    const clue = findClue(data, targetId)
+    const clue = findClueRecord(data, targetId)
     return clue ? { targetType, record: clue } : null
   }
-  const caseRecord = findCase(data, targetId)
+  const caseRecord = findCaseRecord(data, targetId)
   return caseRecord ? { targetType, record: caseRecord } : null
 }
 

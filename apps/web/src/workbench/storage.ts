@@ -512,6 +512,31 @@ export interface CorruptedItemMarker {
   readonly issues: readonly string[]
 }
 
+/** 损坏条目的原始值与在原聚合数组中的位置（写回时按原位合并，不让损坏条目被静默丢弃）。 */
+export interface OrderedRawItem {
+  readonly order: number
+  readonly raw: unknown
+}
+
+/**
+ * 将损坏原始条目按原位置并回健康条目数组：
+ * healthy 只包含合法条目且保持原相对顺序，追加的新条目位于末尾；
+ * 按 order 升序插入后，原数组中的每条损坏项回到原位，健康条目顺序不变。
+ */
+export function mergeOrderedRawItems<T>(
+  healthy: readonly T[],
+  corrupted: readonly OrderedRawItem[] | undefined,
+): unknown[] {
+  if (corrupted === undefined || corrupted.length === 0) return [...healthy]
+  const merged: unknown[] = [...healthy]
+  const ordered = [...corrupted].sort((a, b) => a.order - b.order)
+  for (const item of ordered) {
+    const at = Math.min(Math.max(0, item.order), merged.length)
+    merged.splice(at, 0, item.raw)
+  }
+  return merged
+}
+
 /**
  * 逐条校验集合：健康条目照常返回，损坏条目只进入诊断标记（标记 corrupted/跳过），
  * 不把整个键判为损坏。供 records 以及后续工作区聚合（对话/成果）共用。

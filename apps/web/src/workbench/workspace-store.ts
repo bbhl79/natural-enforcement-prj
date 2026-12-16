@@ -21,7 +21,9 @@ import {
   type DeliverableSummary,
   type DeliverableVersion,
 } from '@ne/contracts'
+import { UUID_PATTERN } from './identifiers.js'
 import {
+  mergeOrderedRawItems,
   readWorkspaceStore,
   validateItemList,
   writeWorkspaceStore,
@@ -68,7 +70,6 @@ export interface WorkspaceReadResult {
   readonly deliverableSummaries: DeliverableSummary[]
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 
 /**
@@ -356,27 +357,13 @@ export function readWorkspaceData(
   }
 }
 
-function mergeRawItems(
-  healthy: readonly unknown[],
-  corrupted: readonly CorruptedRawItem[] | undefined,
-): unknown[] {
-  if (corrupted === undefined || corrupted.length === 0) return [...healthy]
-  const merged = [...healthy]
-  const ordered = [...corrupted].sort((a, b) => a.order - b.order)
-  for (const item of ordered) {
-    const at = Math.min(Math.max(0, item.order), merged.length)
-    merged.splice(at, 0, item.raw)
-  }
-  return merged
-}
-
 function persistedWorkspaceData(data: WorkspaceData): WorkspaceAggregate {
   return {
     workspace: data.workspace,
     conversations: data.conversations,
     messages: data.messages,
-    deliverables: mergeRawItems(data.deliverables, data.corruptedDeliverables),
-    versions: mergeRawItems(data.versions, data.corruptedVersions),
+    deliverables: mergeOrderedRawItems(data.deliverables, data.corruptedDeliverables),
+    versions: mergeOrderedRawItems(data.versions, data.corruptedVersions),
   }
 }
 

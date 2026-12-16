@@ -3,16 +3,8 @@
 // - 打开时焦点移入标题或首个控件；Tab/Shift+Tab 在抽屉内循环、不逃出；
 // - Esc、遮罩或关闭按钮统一走 onClose，由父级决定焦点归还顶部触发入口；
 // - 背景 inert 由父级设置；此处只负责抽屉自身语义与焦点陷阱。
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled]):not([aria-disabled="true"])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ')
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { FOCUSABLE_SELECTOR, useFocusTrap } from '../focus-trap.js'
 
 export interface WorkspaceDrawerProps {
   readonly side: 'left' | 'right'
@@ -54,9 +46,7 @@ export function WorkspaceDrawer({
     const target =
       initialFocusRef?.current ??
       titleRef?.current ??
-      root.querySelector<HTMLElement>(
-        'h2, h3, button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )
+      root.querySelector<HTMLElement>(`h2, h3, ${FOCUSABLE_SELECTOR}`)
     target?.focus()
     return () => {
       if (drawerRef) {
@@ -65,48 +55,14 @@ export function WorkspaceDrawer({
     }
   }, [drawerRef, initialFocusRef, titleRef])
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      const root = internalRef.current
-      if (root === null) return
-      const active = document.activeElement
-      const activeInside = active !== null && root.contains(active)
-      const targetInside =
-        event.target instanceof Node ? root.contains(event.target) : false
-      if (!activeInside && !targetInside) return
-
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onCloseRef.current()
-        return
-      }
-      if (event.key !== 'Tab') return
-      const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-      if (focusables.length === 0) {
-        event.preventDefault()
-        return
-      }
-      const first = focusables[0]!
-      const last = focusables[focusables.length - 1]!
-      if (!activeInside) {
-        event.preventDefault()
-        ;(event.shiftKey ? last : first).focus()
-        return
-      }
-      if (event.shiftKey) {
-        if (active === first) {
-          event.preventDefault()
-          last.focus()
-        }
-      } else if (active === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [])
+  useFocusTrap({
+    active: true,
+    rootRef: internalRef,
+    onEscape: () => onCloseRef.current(),
+    restoreFocus: false,
+    capture: true,
+    requireInside: true,
+  })
 
   return (
     <div

@@ -25,21 +25,28 @@ import {
   RestoreDeliverableVersionRequestSchema,
   SaveDeliverableVersionRequestSchema,
   WORKBENCH_ERROR_CODES,
-  type CaseRecord,
   type ClueAccessMode,
-  type ClueRecord,
   type Deliverable,
   type DeliverableDetail,
   type DeliverableSummary,
   type DeliverableVersion,
   type DemoActor,
 } from '@ne/contracts'
-import { resolveCaseAccess, resolveClueAccess } from '../access.js'
+import { UUID_PATTERN } from '../identifiers.js'
+import {
+  canViewWorkspaceRecord,
+  resolveCaseAccess,
+  resolveClueAccess,
+} from '../access.js'
 import {
   blankDeliverableContent,
   deliverableContentEquals,
 } from '../deliverable-store.js'
-import { readRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
+import {
+  findWorkspaceRecordContext,
+  readRecordsStore,
+  type WorkbenchRecordsData,
+} from '../records-store.js'
 import {
   bumpCorruptedDeliverableRevision,
   corruptedDeliverableSummaryOf,
@@ -65,7 +72,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PERMISSION_PRIORITY_MESSAGE = '你已不是当前承办人或记录已只读'
 
 /** 成果写入口被拒：被转派走/只读/已结案统一给出权限优先提示（#215）。 */
@@ -85,24 +91,6 @@ interface WorkspaceAccessContext {
   readonly editable: boolean
 }
 
-function workspaceContext(
-  records: WorkbenchRecordsData,
-  workspaceId: string,
-): { clue: ClueRecord; caseRecord: CaseRecord | null } | null {
-  if (!UUID_PATTERN.test(workspaceId)) return null
-  const clue = records.clues.find((item) => item.workspaceId === workspaceId)
-  if (!clue) return null
-  const caseRecord =
-    (clue.caseId ? records.cases.find((item) => item.id === clue.caseId) : undefined) ??
-    records.cases.find((item) => item.workspaceId === workspaceId) ??
-    null
-  return { clue, caseRecord }
-}
-
-function canViewWorkspaceRecord(actor: DemoActor, assigneeId: string | null): boolean {
-  return actor.demoRole === 'supervisor' || (assigneeId !== null && assigneeId === actor.id)
-}
-
 function resolveWorkspaceAccess(
   records: WorkbenchRecordsData,
   actor: DemoActor,
@@ -110,7 +98,7 @@ function resolveWorkspaceAccess(
   storage: Storage,
   now: string,
 ): WorkspaceAccessContext | null {
-  const context = workspaceContext(records, workspaceId)
+  const context = findWorkspaceRecordContext(records, workspaceId)
   if (!context) return null
   const { clue, caseRecord } = context
   const recordAssigneeId = caseRecord ? caseRecord.assigneeId : clue.assigneeId

@@ -226,6 +226,8 @@ export function WorkspaceConversationPanel({
   const messagesQuery = useGetWorkbenchMessagesQuery(messageQueryArgs, {
     refetchOnMountOrArgChange: true,
   })
+  const messagesRefetchRef = useRef(messagesQuery.refetch)
+  messagesRefetchRef.current = messagesQuery.refetch
   const [loadEarlierPage] = useLazyGetWorkbenchMessagesQuery()
   const [sendMessage, sendState] = useSendWorkbenchMessageMutation()
   const [stopMessage, stopState] = useStopWorkbenchMessageMutation()
@@ -485,17 +487,15 @@ export function WorkspaceConversationPanel({
     })
   }, [userId, workspaceId, bot.id])
 
-  // 产品「清除我的草稿与界面偏好」/「重置演示数据」后不再把旧滚动位置写回存储：
-  // 清除当前对话的内存滚动记忆，离开时清理检查不命中，下次进入按无记录定位到底部。
+  // 产品「清除我的草稿与界面偏好」/「重置演示数据」后同步复位已挂载视图的内存状态：
+  // 清空当前对话内存草稿（避免后续输入把旧草稿写回已清空的存储）、未读与滚动记忆；
+  // 离开时清理检查不命中，下次进入按无记录定位到底部。
   useEffect(() => {
     const forgetScrollMemory = (): void => {
       scrollReadyKeyRef.current = null
       lastScrollTopRef.current = 0
     }
-    const handlePersonalCleared = (event: Event): void => {
-      const detail = (event as CustomEvent<DemoPersonalDataClearedDetail | undefined>).detail
-      if (detail?.userId !== userId) return
-      forgetScrollMemory()
+    const clearLocalUnread = (): void => {
       unreadRef.current = null
       setUnread(null)
       keepDividerRef.current = false
@@ -504,13 +504,36 @@ export function WorkspaceConversationPanel({
         setDividerId(null)
       }
     }
+    const clearLocalDraft = (): void => {
+      loadedDraftKeyRef.current = null
+      draftRef.current = ''
+      setDraft('')
+      onDraftPresenceChangeRef.current?.(bot.id, false)
+    }
+    const handlePersonalCleared = (event: Event): void => {
+      const detail = (event as CustomEvent<DemoPersonalDataClearedDetail | undefined>).detail
+      if (detail?.userId !== userId) return
+      forgetScrollMemory()
+      clearLocalDraft()
+      clearLocalUnread()
+    }
+    const handleReset = (): void => {
+      forgetScrollMemory()
+      clearLocalDraft()
+      clearLocalUnread()
+      loadingOlderRef.current = false
+      loadingOlderKeyRef.current = null
+      scrollAnchorRef.current = null
+      setOlderState(emptyOlderState(conversationKey))
+      void messagesRefetchRef.current()
+    }
     window.addEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
-    window.addEventListener(DEMO_DATA_RESET_EVENT, forgetScrollMemory)
+    window.addEventListener(DEMO_DATA_RESET_EVENT, handleReset)
     return () => {
       window.removeEventListener(DEMO_PERSONAL_DATA_CLEARED_EVENT, handlePersonalCleared)
-      window.removeEventListener(DEMO_DATA_RESET_EVENT, forgetScrollMemory)
+      window.removeEventListener(DEMO_DATA_RESET_EVENT, handleReset)
     }
-  }, [userId])
+  }, [userId, bot.id, conversationKey])
 
   const clearUnreadIfPresent = useCallback((): void => {
     if (unreadRef.current === null && dividerIdRef.current === null) return

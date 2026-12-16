@@ -21,6 +21,7 @@ import {
   useRenameWorkbenchDeliverableMutation,
 } from '../../api.js'
 import { failureOfError, failureText, type Failure } from '../../session/failure.js'
+import { useFocusTrap } from '../focus-trap.js'
 
 interface NewDeliverableFormValues {
   title: string
@@ -511,61 +512,19 @@ export function VersionConflictModal({
   const cancelRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const onCancelRef = useRef(onCancel)
   onCancelRef.current = onCancel
-  const onAfterCloseRef = useRef(onAfterClose)
-  onAfterCloseRef.current = onAfterClose
   const limitReasonId = useId()
+
+  useFocusTrap({
+    active: open,
+    rootRef: contentRef,
+    onEscape: () => onCancelRef.current(),
+    onAfterClose,
+  })
 
   useEffect(() => {
     if (!open) return
     setPhase('choose')
-    const fallbackTrigger =
-      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-        ? document.activeElement
-        : null
     cancelRef.current?.focus()
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onCancelRef.current()
-        return
-      }
-      if (event.key !== 'Tab') return
-      const root = contentRef.current
-      if (root === null) return
-      const focusables = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]):not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      )
-      if (focusables.length === 0) {
-        event.preventDefault()
-        return
-      }
-      const first = focusables[0]!
-      const last = focusables[focusables.length - 1]!
-      const active = document.activeElement
-      if (!root.contains(active)) {
-        event.preventDefault()
-        first.focus()
-        return
-      }
-      if (event.shiftKey) {
-        if (active === first) {
-          event.preventDefault()
-          last.focus()
-        }
-      } else if (active === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      onAfterCloseRef.current?.()
-      if (fallbackTrigger !== null && fallbackTrigger.isConnected) fallbackTrigger.focus()
-    }
   }, [open])
 
   if (!open) return null

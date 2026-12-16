@@ -4,6 +4,7 @@
 // - 关闭/确认后由 returnFocusTo 把焦点归还触发按钮（未提供时退回弹出前焦点）。
 import { useEffect, useRef } from 'react'
 import { Button, ConfigProvider, Modal } from 'antd'
+import { useFocusTrap } from '../focus-trap.js'
 
 export const UNSAVED_DRAFTS_LEAVE_LABELS = {
   title: '离开确认',
@@ -37,63 +38,18 @@ export function UnsavedDraftsLeaveModal({
   discardRef.current = onDiscard
   const cancelCallbackRef = useRef(onCancel)
   cancelCallbackRef.current = onCancel
-  const afterCloseRef = useRef(onAfterClose)
-  afterCloseRef.current = onAfterClose
+  useFocusTrap({
+    active: open,
+    rootRef: contentRef,
+    onEscape: () => cancelCallbackRef.current(),
+    onAfterClose,
+    returnFocusTo,
+  })
 
   useEffect(() => {
     if (!open) return
-    const fallbackTrigger =
-      returnFocusTo ??
-      (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-        ? document.activeElement
-        : null)
     cancelRef.current?.focus()
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        cancelCallbackRef.current()
-        return
-      }
-      if (event.key !== 'Tab') return
-      const root = contentRef.current
-      if (root === null) return
-      const focusables = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]):not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      )
-      if (focusables.length === 0) {
-        event.preventDefault()
-        return
-      }
-      const first = focusables[0]!
-      const last = focusables[focusables.length - 1]!
-      const active = document.activeElement
-      if (!root.contains(active)) {
-        event.preventDefault()
-        first.focus()
-        return
-      }
-      if (event.shiftKey) {
-        if (active === first) {
-          event.preventDefault()
-          last.focus()
-        }
-      } else if (active === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      afterCloseRef.current?.()
-      if (fallbackTrigger !== null && fallbackTrigger.isConnected) {
-        fallbackTrigger.focus()
-      }
-    }
-  }, [open, returnFocusTo])
+  }, [open])
 
   if (!open) return null
 

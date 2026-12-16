@@ -13,7 +13,12 @@ import {
   type ClueRecord,
 } from '@ne/contracts'
 import { canViewClue, resolveClueAccess } from '../access.js'
-import { readRecordsStore, writeRecordsStore, type WorkbenchRecordsData } from '../records-store.js'
+import {
+  findClueRecord,
+  readRecordsStore,
+  writeRecordsStore,
+  type WorkbenchRecordsData,
+} from '../records-store.js'
 import {
   decodeSegment,
   forbiddenResponse,
@@ -26,7 +31,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CLUES_PREFIX = '/api/workbench/clues/'
 
 function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
@@ -35,11 +39,6 @@ function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
 
 function writeRecords(ctx: WorkbenchApiContext, data: WorkbenchRecordsData): void {
   writeRecordsStore(data, { storage: ctx.storage, now: ctx.now })
-}
-
-function findClue(data: WorkbenchRecordsData, clueId: string): ClueRecord | undefined {
-  if (!UUID_PATTERN.test(clueId)) return undefined
-  return data.clues.find((clue) => clue.id === clueId)
 }
 
 function normalizeReason(reason: ClueCloseReason): ClueCloseReason {
@@ -58,7 +57,7 @@ function normalizeDisposition(disposition: ClueCloseDisposition): ClueCloseDispo
 
 async function closeClueResponse(ctx: WorkbenchApiContext, clueId: string): Promise<Response> {
   const initial = readRecords(ctx)
-  const initialClue = findClue(initial, clueId)
+  const initialClue = findClueRecord(initial, clueId)
   if (!initialClue || !canViewClue(ctx.actor, initialClue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
 
@@ -70,7 +69,7 @@ async function closeClueResponse(ctx: WorkbenchApiContext, clueId: string): Prom
 
   // 写前重读：状态/可见性/revision 复核，冲突返回 409 不覆盖最新状态。
   const data = readRecords(ctx)
-  const clue = findClue(data, clueId)
+  const clue = findClueRecord(data, clueId)
   if (!clue || !canViewClue(ctx.actor, clue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
   if (!resolveClueAccess(ctx.actor, clue).actions.closeClue.enabled) {

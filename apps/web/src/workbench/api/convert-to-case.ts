@@ -15,6 +15,7 @@ import {
 } from '@ne/contracts'
 import { canViewClue } from '../access.js'
 import {
+  findClueRecord,
   readRecordsStore,
   writeRecordsStore,
   type WorkbenchRecordsData,
@@ -34,7 +35,6 @@ import {
   type WorkbenchApiContext,
 } from './http.js'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CLUES_PREFIX = '/api/workbench/clues/'
 
 function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
@@ -43,11 +43,6 @@ function readRecords(ctx: WorkbenchApiContext): WorkbenchRecordsData {
 
 function writeRecords(ctx: WorkbenchApiContext, data: WorkbenchRecordsData): void {
   writeRecordsStore(data, { storage: ctx.storage, now: ctx.now })
-}
-
-function findClue(data: WorkbenchRecordsData, clueId: string): ClueRecord | undefined {
-  if (!UUID_PATTERN.test(clueId)) return undefined
-  return data.clues.find((clue) => clue.id === clueId)
 }
 
 /** 案件标题默认沿用线索标题，去掉常见的「线索」后缀（与种子 E 一致）；不改变线索记录。 */
@@ -101,7 +96,7 @@ async function convertClueToCaseResponse(
   clueId: string,
 ): Promise<Response> {
   const initial = readRecords(ctx)
-  const initialClue = findClue(initial, clueId)
+  const initialClue = findClueRecord(initial, clueId)
   if (!initialClue || !canViewClue(ctx.actor, initialClue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
 
@@ -113,7 +108,7 @@ async function convertClueToCaseResponse(
 
   // 写前重读：按最新状态/可见性/revision 复核；并发重复只允许创建一套案件。
   const data = readRecords(ctx)
-  const clue = findClue(data, clueId)
+  const clue = findClueRecord(data, clueId)
   if (!clue || !canViewClue(ctx.actor, clue)) return notFoundResponse()
   if (ctx.actor.demoRole !== 'supervisor') return forbiddenResponse()
 

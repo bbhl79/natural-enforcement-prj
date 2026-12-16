@@ -24,10 +24,11 @@ import {
 import { failureOfError, failureText } from '../session/failure.js'
 import { formatLocalTime } from '../lib/format.js'
 import { PageHeader } from '../ui/PageHeader.js'
-import { StatusTag, type StatusTone } from '../ui/StatusTag.js'
+import { StatusTag } from '../ui/StatusTag.js'
 import { SYSTEM_NAME } from '../ui/system-name.js'
 import { ACCEPT_DISABLED_REASON, resolveClueAccess } from './access.js'
 import { resolveDemoActor } from './actor.js'
+import { WORKBENCH_STATE_CONFLICT_TEXT, workbenchStatusTone } from './workbench-ui.js'
 import { resolveWorkbenchBackPath, writeRecentViewedRecord } from './list-context.js'
 import { navigatePush } from './navigation.js'
 import { WORKBENCH_SEED_ACTOR_LIST } from './seeds.js'
@@ -43,20 +44,7 @@ import {
 } from './WorkbenchDialogs.js'
 import { SupervisionHistoryList } from './SupervisionHistory.js'
 
-const STATE_CONFLICT_TEXT = '记录状态已变更，请刷新后重试'
 
-function statusTone(status: ClueDetail['status']): StatusTone {
-  switch (status) {
-    case 'unassigned':
-      return 'warning'
-    case 'closed':
-      return 'success'
-    case 'converted':
-      return 'neutral'
-    default:
-      return 'brand'
-  }
-}
 
 function assigneeNameOf(assigneeId: string | null): string | null {
   if (assigneeId === null) return null
@@ -234,7 +222,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
     } catch (caught) {
       const failure = failureOfError(caught)
       if (failure.status === 409) {
-        setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+        setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
         void clueQuery.refetch()
       } else {
         setFeedback({ tone: 'error', text: failureText(failure) })
@@ -566,7 +554,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
                   <div>
                     <dt>状态</dt>
                     <dd>
-                      <StatusTag tone={statusTone(clue.status)}>
+                      <StatusTag tone={workbenchStatusTone(clue.status)}>
                         {workbenchStatusLabel(clue.status)}
                       </StatusTag>
                     </dd>
@@ -661,7 +649,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
           setAssignOpen(false)
           pendingRefocusRef.current = true
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
         }}
       />
@@ -685,7 +673,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
           setReassignOpen(false)
           pendingRefocusRef.current = true
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
         }}
       />
@@ -708,7 +696,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
           setSuperviseOpen(false)
           pendingRefocusRef.current = true
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
           void supervisionsQuery.refetch()
         }}
@@ -731,7 +719,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
           setReturnOpen(false)
           pendingRefocusRef.current = true
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
         }}
       />
@@ -753,7 +741,7 @@ export function WorkbenchClueDetail({ clueId }: WorkbenchClueDetailProps) {
           setCloseOpen(false)
           pendingRefocusRef.current = true
           returnFocusToTrigger()
-          setFeedback({ tone: 'error', text: STATE_CONFLICT_TEXT })
+          setFeedback({ tone: 'error', text: WORKBENCH_STATE_CONFLICT_TEXT })
           void clueQuery.refetch()
         }}
       />
