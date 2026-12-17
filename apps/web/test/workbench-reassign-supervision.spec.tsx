@@ -608,11 +608,16 @@ describe('线索详情页：督办历史可读与转派/督办入口', () => {
     const { requests } = renderDemo({ path: `/workbench/clues/${WORKBENCH_CLUE_IDS.b}` })
     const title = '海珠区南洲街道居民反映夜间施工噪声扰民线索'
     await screen.findByRole('heading', { level: 1, name: title }, { timeout: 5000 })
-    const historySection = screen.getByRole('region', { name: '督办记录' })
-    expect(within(historySection).getByText('暂无督办记录')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '转派' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '督办' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '受理' })).toHaveAttribute('aria-disabled', 'true')
+    const historySection = await screen.findByRole('region', { name: '督办记录' })
+    expect(
+      await within(historySection).findByText('暂无督办记录', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '转派' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '督办' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '受理' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
 
     // 追加督办
     const superviseTrigger = screen.getByRole('button', { name: '督办' })
