@@ -42,7 +42,9 @@ ev_default() { printf 'EVIDENCE_DIR="$REPO_ROOT/%s"\n' "$1"; }
 build_base() {
   rm -rf "$BASE"
   mkdir -p "$BASE/devenv/lib" "$BASE/devenv/test" "$BASE/docs/agents" \
-    "$BASE/docs/adr" "$BASE/docs/research" "$BASE/apps/web/src"
+    "$BASE/docs/adr" "$BASE/docs/research" "$BASE/apps/web/src" \
+    "$BASE/apps/web/test" "$BASE/apps/api/test" \
+    "$BASE/apps/e2e/tests/explore" "$BASE/apps/e2e/tests/journey"
   cat > "$BASE/AGENTS.md" <<'MD'
 # 入口
 
@@ -65,6 +67,16 @@ MD
   printf '基线决策\n' > "$BASE/docs/adr/2026-01-02-03-04-基线决策.md"
   ev_default '.artifacts/12-sample' > "$BASE/devenv/test/sample.sh"
   ev_default '.artifacts/e2e/<run-id>' > "$BASE/devenv/lib/sample.sh"
+  for f in evidence-panel.spec.tsx nearby-table.spec.tsx evidence-upload.spec.ts \
+    form-uniqueness.spec.tsx evidence-ui-flow.spec.tsx; do
+    printf '// fixture\n' > "$BASE/apps/web/test/$f"
+  done
+  for f in evidence.spec.ts point-guard.spec.ts api-flow.spec.ts; do
+    printf '// fixture\n' > "$BASE/apps/api/test/$f"
+  done
+  printf '// fixture: explore charter\n' > "$BASE/apps/e2e/tests/explore/charter-ui-journey.spec.ts"
+  printf '#!/usr/bin/env bash\n# fixture smoke references test/evidence-ui-flow.spec.tsx\n' \
+    > "$BASE/devenv/test/evidence-ui-smoke.sh"
   cat > "$BASE/devenv/compose.yaml" <<'YAML'
 services:
   tools:
@@ -458,6 +470,52 @@ expect_clean "T36 标为可选的悬空指针不判违规" "$F"
 F=$(new_case optional-pointer-control)
 printf '\n必读：`docs/agents/not-created-yet.md`。\n' >> "$F/AGENTS.md"
 expect_violation "T37 未标可选的悬空指针仍被检出" "$F" '指针悬空：AGENTS.md 引用 docs/agents/not-created-yet.md'
+
+# ---------------------------------------------------------------------------
+# j) CI 常规门禁不得调用 journey
+# ---------------------------------------------------------------------------
+F=$(new_case ci-journey)
+mkdir -p "$F/.github/workflows"
+cat > "$F/.github/workflows/quality-gate.yml" <<'YAML'
+jobs:
+  quality-gate:
+    steps:
+      - name: 显式验收
+        run: ./devenv/devenv journey --run-id ci
+YAML
+expect_violation "T38 CI workflow 调用 journey 被检出" "$F" 'CI 常规门禁不得调用 journey：.github/workflows/quality-gate.yml'
+
+F=$(new_case ci-journey-comment)
+mkdir -p "$F/.github/workflows"
+cat > "$F/.github/workflows/quality-gate.yml" <<'YAML'
+# 说明：journey 不在 CI；不要在 CI 调用 ./devenv/devenv journey
+jobs:
+  quality-gate:
+    steps:
+      - name: 常规门禁
+        run: ./devenv/devenv verify
+YAML
+expect_clean "T39 CI workflow 注释提及 journey 且只跑常规门禁不误报" "$F"
+
+# ---------------------------------------------------------------------------
+# k) 旧点位/证据 UI 迁移登记一致性
+# ---------------------------------------------------------------------------
+F=$(new_case migration-missing-test)
+rm -f "$F/apps/web/test/evidence-upload.spec.ts"
+expect_violation "T40 迁移登记缺组件测试文件被检出" "$F" '旧点位/证据 UI 迁移登记缺测试文件：apps/web/test/evidence-upload.spec.ts'
+
+F=$(new_case migration-api-missing)
+rm -f "$F/apps/api/test/point-guard.spec.ts"
+expect_violation "T41 迁移登记缺 API 集成文件被检出" "$F" '旧点位/证据 UI 迁移登记缺测试文件：apps/api/test/point-guard.spec.ts'
+
+F=$(new_case migration-smoke-mismatch)
+printf '#!/usr/bin/env bash\necho no-flow\n' > "$F/devenv/test/evidence-ui-smoke.sh"
+expect_violation "T42 smoke 脚本未引用登记测试被检出" "$F" '旧点位/证据 UI 迁移登记与 smoke 脚本不一致'
+
+F=$(new_case migration-charter-journey)
+mv "$F/apps/e2e/tests/explore/charter-ui-journey.spec.ts" \
+  "$F/apps/e2e/tests/journey/charter-ui-journey.spec.ts"
+expect_violation "T43 explore charter 落入 journey 目录被检出" "$F" '旧点位/证据 UI 迁移登记不一致：apps/e2e/tests/journey/charter-ui-journey.spec.ts'
 
 printf '\n智能体界面离线测试：%d 通过，%d 失败\n' "$PASS_COUNT" "$FAILURES"
 (( FAILURES == 0 ))

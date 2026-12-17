@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 import { SafetyOutlined } from '@ant-design/icons'
 import type { Portal } from '@ne/contracts'
 import { PageHeader } from './PageHeader.js'
@@ -32,6 +32,8 @@ export interface AppShellProps {
   pageDescription?: string
   pageExtra?: ReactNode
   navTestId?: string
+  /** 满宽满高内容模式（办案工作页）：突破 1280px 容器与默认 padding */
+  fullBleed?: boolean
   children: ReactNode
 }
 
@@ -59,13 +61,22 @@ export function AppShell({
   pageDescription,
   pageExtra,
   navTestId,
+  fullBleed = false,
   children,
 }: AppShellProps) {
   const navigate = onNavigate ?? defaultNavigate
   const userName = user?.name ?? '当前用户'
+  const generatedId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const mainId = `ne-main-${generatedId}`
 
   return (
-    <div className="ne-shell" data-testid={portal === 'admin' ? 'admin-shell' : 'business-shell'}>
+    <div
+      className={fullBleed ? 'ne-shell ne-shell--workbench' : 'ne-shell'}
+      data-testid={portal === 'admin' ? 'admin-shell' : 'business-shell'}
+    >
+      <a className="ne-skip-link" href={`#${mainId}`}>
+        跳到主要内容
+      </a>
       <header className="ne-shell__header">
         <div className="ne-shell__brand">
           <span className="ne-shell__mark" aria-hidden="true">
@@ -129,8 +140,12 @@ export function AppShell({
           </aside>
         ) : null}
 
-        <main className="ne-shell__content">
-          <div className="ne-shell__page">
+        <main id={mainId} tabIndex={-1} className="ne-shell__content">
+          <div
+            className={
+              fullBleed ? 'ne-shell__page ne-shell__page--fill' : 'ne-shell__page'
+            }
+          >
             {pageTitle ? (
               <PageHeader title={pageTitle} description={pageDescription} extra={pageExtra} />
             ) : null}

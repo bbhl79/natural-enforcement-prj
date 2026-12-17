@@ -1,5 +1,5 @@
 // 业务登录屏（#165，规格 §22）：只提交 portal=business 与口令。
-// 直接建会话进入 /。changePassword 去强制改密屏，不建立会话（#168）。
+// 直接建会话进入 /workbench。changePassword 去强制改密屏，不建立会话（#168）。
 import { afterEach, describe, expect, it } from 'vitest'
 import { SLOW_QEMU_TIMEOUT_MS } from './timeouts.js'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -7,6 +7,7 @@ import { WebProviders } from '../src/lib/root.js'
 import { createAppStore } from '../src/store.js'
 import { BusinessApp } from '../src/session/BusinessApp.js'
 import { accessToken, forgetAccessToken } from '../src/session/memory.js'
+import { DEMO_LIST_CONTEXT_PREFIX } from '../src/workbench/list-context.js'
 
 const LOGIN_NAME = 'typed-on-the-login-screen'
 const PASSWORD = 'typed-on-the-login-screen'
@@ -29,7 +30,7 @@ function renderAt(path: string, fetchImpl: typeof fetch = fetch): void {
 }
 
 describe('业务登录屏', () => {
-  it('口令直接建会话时进入 /，且只提交 portal=business', async () => {
+  it('口令直接建会话时进入 /workbench，且只提交 portal=business', async () => {
     const seen: Array<{ url: string; body: unknown }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
@@ -70,10 +71,18 @@ describe('业务登录屏', () => {
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
     fireEvent.click(screen.getByTestId('login-submit'))
 
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(accessToken()).toBe('access-from-login')
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    // 落到 /workbench 后允许存在非敏感的按用户列表上下文；不得留下令牌或步骤凭证。
+    const sessionKeys = Array.from(
+      { length: window.sessionStorage.length },
+      (_, index) => window.sessionStorage.key(index) ?? '',
+    )
+    expect(sessionKeys.filter((key) => !key.startsWith(DEMO_LIST_CONTEXT_PREFIX))).toEqual([])
+    for (const key of sessionKeys) {
+      expect(window.sessionStorage.getItem(key)).not.toContain('access-from-login')
+    }
     expect(document.cookie).toBe('')
     expect(window.location.href).not.toContain('access-from-login')
     expect(seen.filter((call) => call.url === '/auth/login')).toEqual([
@@ -107,7 +116,7 @@ describe('业务登录屏', () => {
     expect(window.location.pathname).toBe('/login')
   }, SLOW_QEMU_TIMEOUT_MS)
 
-  it('已持有业务会话时再打开 /login 去 /', async () => {
+  it('已持有业务会话时再打开 /login 去 /workbench', async () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
       const path = new URL(request.url).pathname
@@ -144,11 +153,11 @@ describe('业务登录屏', () => {
     fireEvent.change(screen.getByTestId('login-name'), { target: { value: LOGIN_NAME } })
     fireEvent.change(screen.getByTestId('login-password'), { target: { value: PASSWORD } })
     fireEvent.click(screen.getByTestId('login-submit'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
 
     window.history.pushState(null, '', '/login')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    await waitFor(() => expect(window.location.pathname).toBe('/workbench'))
     expect(screen.queryByTestId('login-form')).not.toBeInTheDocument()
   }, SLOW_QEMU_TIMEOUT_MS)
 })

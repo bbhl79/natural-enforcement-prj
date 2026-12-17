@@ -11,6 +11,7 @@ import {
   stepFailureText,
   UNAVAILABLE_TEXT,
 } from './failure.js'
+import { completeLoginNavigation } from './landing.js'
 import { backToLogin } from './login-notice.js'
 import { rememberAccessToken } from './memory.js'
 import { forcedPasswordPath, recoveryCodesPath, secondFactorPath } from './paths.js'
@@ -130,7 +131,7 @@ export function SecondFactorScreen({
         go(recoveryCodesPath(portal))
         return
       }
-      go(portal === 'admin' ? '/admin' : '/')
+      completeLoginNavigation(portal)
     } finally {
       busy.current = false
       setSubmitting(false)

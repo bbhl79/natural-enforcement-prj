@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
 import { AUTH_ROUTES } from '@ne/contracts'
-import {
-  resolveApiBaseUrl,
-  setApiFetch,
-  useCallerScopesQuery,
-  useCurrentUserQuery,
-  useHealthQuery,
-} from '../api.js'
-import App from '../App.js'
+import { resolveApiBaseUrl, setApiFetch, useCurrentUserQuery, useHealthQuery } from '../api.js'
 import { AppShell } from '../ui/AppShell.js'
+import { useAppDispatch } from '../store.js'
+import { WorkbenchActorSwitcher } from '../workbench/WorkbenchActorSwitcher.js'
+import {
+  WorkbenchDemoDataControls,
+  WorkbenchDemoStorageAlert,
+} from '../workbench/WorkbenchDemoDataControls.js'
+import { clearWorkbenchSessionForLogout, onDemoActorSwitched } from '../workbench/actor-session.js'
+import { resolveDemoActor } from '../workbench/actor.js'
 import { ConfirmAction } from '../ui/ConfirmAction.js'
 import { DesignGallery } from '../ui/DesignGallery.js'
 import { ErrorNotice } from '../ui/ErrorNotice.js'
@@ -19,12 +20,17 @@ import { failureOfError, leaveFailureText, readFailure } from './failure.js'
 import { accessToken, forgetAccessToken } from './memory.js'
 import { accountRecoveryPath, loginPath } from './paths.js'
 import { PortalApp } from './PortalApp.js'
+import { clearBusinessReturnTo } from './return-to.js'
+import { WorkbenchRouteView } from './WorkbenchRoutes.js'
+import { BUSINESS_HOME, isNonBusinessPath, matchWorkbenchRoute } from './workbench-routes.js'
 
 export interface BusinessAppProps {
   fetchImpl?: typeof fetch
+  /** 显式演示装配标记：只有注入 demo fetch 的入口才传 true */
+  demo?: boolean
 }
 
-export function BusinessApp({ fetchImpl }: BusinessAppProps) {
+export function BusinessApp({ fetchImpl, demo = false }: BusinessAppProps) {
   if (fetchImpl) setApiFetch(fetchImpl)
   const [path, setPath] = useState(() => window.location.pathname)
   useEffect(() => {
@@ -49,16 +55,29 @@ export function BusinessApp({ fetchImpl }: BusinessAppProps) {
     <PortalApp
       portal="business"
       fetchImpl={fetchImpl}
-      signedInLanding="/"
-      home={<BusinessShell fetchImpl={fetchImpl} />}
+      signedInLanding={BUSINESS_HOME}
+      home={<BusinessShell fetchImpl={fetchImpl} demo={demo} />}
     />
   )
 }
 
-function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
+function BusinessShell({ fetchImpl, demo }: { fetchImpl?: typeof fetch; demo: boolean }) {
+  const dispatch = useAppDispatch()
+  const [actorId, setActorId] = useState(() => resolveDemoActor().id)
   const current = useCurrentUserQuery()
-  const scopes = useCallerScopesQuery()
   const health = useHealthQuery(undefined, { pollingInterval: 10_000 })
+  const [pathname, setPathname] = useState(() => window.location.pathname)
+  useEffect(() => {
+    const sync = (): void => setPathname(window.location.pathname)
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
+  // 旧业务首页（/ 与 /?tab=...）不再挂载：已登录访问时原地替换成工作台落点，不新增历史记录。
+  useEffect(() => {
+    if (pathname !== '/') return
+    window.history.replaceState(null, '', BUSINESS_HOME)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [pathname])
   const [leaving, setLeaving] = useState(false)
   const leavingRef = useRef(false)
   const [leaveError, setLeaveError] = useState<string | null>(null)
@@ -78,6 +97,8 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         return
       }
       forgetAccessToken()
+      clearBusinessReturnTo()
+      clearWorkbenchSessionForLogout()
       window.history.pushState(null, '', loginPath('business'))
       window.dispatchEvent(new PopStateEvent('popstate'))
     } catch (caught) {
@@ -87,11 +108,23 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       setLeaving(false)
     }
   }
-  const online = health.data?.status === 'ok'
+  const healthState: 'pending' | 'online' | 'offline' =
+    health.data?.status === 'ok' ? 'online' : health.isError ? 'offline' : health.data !== undefined ? 'offline' : 'pending'
+  const healthText =
+    healthState === 'online' ? '服务正常' : healthState === 'offline' ? '服务不可用' : '服务检查中'
+  const healthDotClass =
+    healthState === 'online'
+      ? 'ne-shell__dot'
+      : healthState === 'offline'
+        ? 'ne-shell__dot ne-shell__dot--off'
+        : 'ne-shell__dot ne-shell__dot--pending'
+  const route = matchWorkbenchRoute(pathname)
+  const fullBleed = route?.kind === 'workspace' || route?.kind === 'bot'
 
   return (
     <AppShell
       portal="business"
+      fullBleed={fullBleed}
       user={
         current.data
           ? {
@@ -103,13 +136,36 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           : { name: '正在载入', loginName: '', meta: '业务端', testId: 'current-user' }
       }
       status={
-        <span className="ne-shell__status" data-testid="api-status" data-online={online ? 'true' : 'false'}>
-          <span className={online ? 'ne-shell__dot' : 'ne-shell__dot ne-shell__dot--off'} />
-          {online ? 'api 在线' : 'api 不可达'}
+        <span
+          className="ne-shell__status"
+          data-testid="api-status"
+          data-online={healthState === 'online' ? 'true' : 'false'}
+          data-state={healthState}
+        >
+          <span className={healthDotClass} />
+          {healthText}
         </span>
       }
       headerExtra={
-        <div className="ne-session">
+        <>
+          {demo ? (
+            <>
+              <WorkbenchActorSwitcher
+                value={actorId}
+                onChange={(nextActorId) => {
+                  const result = onDemoActorSwitched(dispatch, nextActorId)
+                  setActorId(result.nextActorId)
+                  // 列表页切换身份时重置为无 query 的 /workbench；详情/办案深链保留原地址。
+                  if (window.location.pathname === BUSINESS_HOME) {
+                    window.history.replaceState(null, '', BUSINESS_HOME)
+                    window.dispatchEvent(new PopStateEvent('popstate'))
+                  }
+                }}
+              />
+              <WorkbenchDemoDataControls actorId={actorId} dispatch={dispatch} />
+            </>
+          ) : null}
+          <div className="ne-session">
           {current.data?.mfaBound ? (
             <Button
               data-testid="recovery-codes"
@@ -155,12 +211,16 @@ function BusinessShell({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             </Button>
           </ConfirmAction>
           {leaveError ? <ErrorNotice testId="logout-error">{leaveError}</ErrorNotice> : null}
-        </div>
+          </div>
+        </>
       }
-      pageTitle="执法点位"
-      pageDescription="查看附近点位、上传证据文件，并按当前账号的作用域筛选。"
     >
-      <App scopes={scopes.data?.scopes ?? []} />
+      {demo && pathname !== '/' && !isNonBusinessPath(pathname) ? (
+        <WorkbenchDemoStorageAlert pathname={pathname} dispatch={dispatch} />
+      ) : null}
+      {pathname !== '/' && !isNonBusinessPath(pathname) ? (
+        <WorkbenchRouteView pathname={pathname} />
+      ) : null}
     </AppShell>
   )
 }

@@ -9,6 +9,7 @@ import { ErrorNotice } from '../ui/ErrorNotice.js'
 import { authedFetch } from './authed-fetch.js'
 import { failureText, NETWORK_TEXT, readFailure, UNAVAILABLE_TEXT } from './failure.js'
 import { useThrottle } from './throttle.js'
+import { BUSINESS_HOME } from './workbench-routes.js'
 
 export interface AccountRecoveryScreenProps {
   portal: Portal
@@ -88,7 +89,7 @@ export function AccountRecoveryScreen({
       pageTitle="恢复码"
       pageDescription="恢复码用于认证器不可用时完成二次验证。重新生成后，旧恢复码立即失效。"
       pageExtra={
-        <Button htmlType="button" onClick={() => go(portal === 'admin' ? '/admin' : '/')}>
+        <Button htmlType="button" onClick={() => go(portal === 'admin' ? '/admin' : BUSINESS_HOME)}>
           返回
         </Button>
       }

@@ -10,16 +10,16 @@ export const color = {
   surface: '#FFFFFF',
   surfaceAlt: '#FAFBFA',
   text: '#1F2A27',
-  textSecondary: '#5B6B66',
-  textMuted: '#8A9691',
-  border: '#E3E8E6',
-  borderStrong: '#CDD7D3',
-  success: '#2E7D5B',
-  warning: '#B7791F',
-  danger: '#C0392B',
+  textSecondary: '#4C5B57',
+  textMuted: '#586661',
+  border: '#7C8783',
+  borderStrong: '#66736F',
+  success: '#286E50',
+  warning: '#875810',
+  danger: '#B53225',
   onBrand: '#FFFFFF',
   brandLine: 'rgba(255, 255, 255, 0.18)',
-  brandMuted: 'rgba(255, 255, 255, 0.72)',
+  brandMuted: 'rgba(255, 255, 255, 0.82)',
   brandFill: 'rgba(255, 255, 255, 0.08)',
 } as const
 
@@ -42,6 +42,7 @@ export const tint = {
   dangerTint: withAlpha(color.danger, 0.1),
   dangerLine: withAlpha(color.danger, 0.2),
   dangerRing: withAlpha(color.danger, 0.12),
+  backdrop: withAlpha(color.text, 0.45),
 } as const
 
 export const font = {

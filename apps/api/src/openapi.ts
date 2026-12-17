@@ -12,11 +12,14 @@ import {
   type OpenAPIObject,
   type OperationObject,
   type ParameterObject,
+  type ResponseObject,
+  type SchemaObject,
 } from '@nestjs/swagger'
 import { z } from 'zod'
 import {
   API_CONTRACT_ENDPOINTS,
   isMediaType,
+  WORKBENCH_API_PREFIX,
   type ApiContractEndpoint,
   type ApiContractRequestBody,
   type ApiContractResponseBody,
@@ -41,7 +44,80 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setVersion('0.1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'bearer')
     .build()
-  return SwaggerModule.createDocument(app, config)
+  return withContractOnlyWorkbenchEndpoints(SwaggerModule.createDocument(app, config))
+}
+
+function isWorkbenchContractPath(path: string): boolean {
+  return path === WORKBENCH_API_PREFIX || path.startsWith(`${WORKBENCH_API_PREFIX}/`)
+}
+
+function contractParameters(
+  kind: 'query' | 'header' | 'path',
+  schema: z.ZodObject,
+): ParameterObject[] {
+  return Array.from(expectedParams(schema).values()).map((param) => ({
+    name: param.name,
+    in: kind,
+    required: param.required,
+    schema: param.schema as SchemaObject,
+  }))
+}
+
+/**
+ * 工作台首版没有真实后端控制器，但端点契约必须进入公开 API 契约与 OpenAPI 文档。
+ * 仅对未由 Nest 控制器产出的 `/api/workbench/*` 端点按同一份 zod 契约补齐文档；
+ * 其它端点仍由控制器派生并经完整性检查双向核对，不放宽已有门禁。
+ */
+function contractOnlyOperation(ep: ApiContractEndpoint): OperationObject {
+  const parameters: ParameterObject[] = []
+  if (ep.query) parameters.push(...contractParameters('query', ep.query))
+  if (ep.headers) parameters.push(...contractParameters('header', ep.headers))
+  if (ep.pathParams) parameters.push(...contractParameters('path', ep.pathParams))
+
+  const operation: OperationObject = {
+    summary: '工作台未来 HTTP 契约（首版由前端演示 fetch 接管）',
+    responses: {},
+    ...(parameters.length > 0 ? { parameters } : {}),
+    ...(ep.bearer ? { security: [{ bearer: [] }] } : {}),
+  }
+
+  if (ep.requestBody) {
+    const media = resolveMedia(ep.requestBody, 'input')
+    operation.requestBody = {
+      required: true,
+      content: { [media.contentType]: { schema: media.schema as SchemaObject } },
+    }
+  }
+
+  for (const [status, resContract] of Object.entries(ep.responses)) {
+    const media = resolveMedia(resContract, 'output')
+    const response: ResponseObject = {
+      description: '',
+      content: { [media.contentType]: { schema: media.schema as SchemaObject } },
+    }
+    const headerContract = ep.responseHeaders?.[Number(status)]
+    if (headerContract) {
+      response.headers = Object.fromEntries(
+        Array.from(expectedParams(headerContract).values()).map((header) => [
+          header.name,
+          { required: header.required, schema: header.schema as SchemaObject },
+        ]),
+      )
+    }
+    operation.responses[status] = response
+  }
+  return operation
+}
+
+function withContractOnlyWorkbenchEndpoints(doc: OpenAPIObject): OpenAPIObject {
+  const paths = structuredClone(doc.paths ?? {})
+  for (const ep of API_CONTRACT_ENDPOINTS) {
+    if (!isWorkbenchContractPath(ep.path)) continue
+    const docPath = openApiPath(ep.path)
+    const pathItem = (paths[docPath] ??= {})
+    if (!pathItem[ep.method]) pathItem[ep.method] = contractOnlyOperation(ep)
+  }
+  return { ...doc, paths }
 }
 
 export function expectedOpenApiSchema(

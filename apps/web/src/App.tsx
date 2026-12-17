@@ -1,3 +1,5 @@
+// 旧业务主页（执法点位 / 证据文件页签）自 #198 起不再挂载于业务端外壳；
+// 工作台路由接管业务落点。组件本体保留供直接组件测试与后续清理。
 import { useState } from 'react'
 import { Tabs } from 'antd'
 import type { TabsProps } from 'antd'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #69 真实 UI 同源证据旅程（浏览器路径）：需先 `devenv up` + `devenv web`。
+# #69 真实 UI 同源证据旅程（浏览器路径）：需先 `devenv up` + `devenv seed` + `devenv web`。
 # 在 tools 容器内以 EVIDENCE_UI_BASE_URL=http://web:4173 渲染 EvidencePanel，
 # 经 vite preview proxy（同源）完成 上传 → worker 处理 → 下载字节一致 → UI 展示；
 # 测试输出记录 id，容器退出后按 id 自清理 DB 行与对象。

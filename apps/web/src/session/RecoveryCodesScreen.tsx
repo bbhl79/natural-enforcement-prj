@@ -1,6 +1,7 @@
 import { Button } from 'antd'
 import type { Portal } from '@ne/contracts'
 import { AuthLayout } from '../ui/AuthLayout.js'
+import { completeLoginNavigation } from './landing.js'
 
 export interface RecoveryCodesScreenProps {
   portal: Portal
@@ -33,8 +34,7 @@ export function RecoveryCodesScreen({ portal, codes, onContinue, landing }: Reco
           block
           onClick={() => {
             onContinue(portal)
-            window.history.pushState(null, '', landing)
-            window.dispatchEvent(new PopStateEvent('popstate'))
+            completeLoginNavigation(portal, landing)
           }}
         >
           继续

@@ -9,6 +9,7 @@ import { LoginScreen } from './LoginScreen.js'
 import { RecoveryCodesScreen } from './RecoveryCodesScreen.js'
 import { SecondFactorScreen } from './SecondFactorScreen.js'
 import { refreshAccess } from './browser-refresh.js'
+import { signedInLandingFor } from './landing.js'
 import { accessToken } from './memory.js'
 import {
   accountPasswordPath,
@@ -19,6 +20,7 @@ import {
   recoveryCodesPath,
   secondFactorPath,
 } from './paths.js'
+import { rememberBusinessReturnTo } from './return-to.js'
 import type { ShownRecoveryCodes, StepCredential } from './step.js'
 
 export interface PortalAppProps {
@@ -104,6 +106,7 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
           !showingCodes &&
           !accountPath)
       if (!hasSession && unfinished) {
+        if (portal === 'business') rememberBusinessReturnTo()
         window.history.replaceState(null, '', loginPath(portal))
       } else if (hasSession && showingCodes && heldCodes) {
         hold(null)
@@ -113,7 +116,8 @@ export function PortalApp({ portal, fetchImpl, home, signedInLanding }: PortalAp
       ) {
         hold(null)
         showCodes(null)
-        window.history.replaceState(null, '', signedInLanding)
+        window.history.replaceState(null, '', signedInLandingFor(portal, signedInLanding))
+        window.dispatchEvent(new PopStateEvent('popstate'))
       }
       if (next !== accountRecoveryPath(portal)) setAccountCodes(null)
       setAt(currentPath())
